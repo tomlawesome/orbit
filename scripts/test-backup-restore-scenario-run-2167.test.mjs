@@ -88,7 +88,7 @@ function runHarness({ group = "", failAt = "", kind = "command", sleepAt = "", s
         STUB_FAIL_AT: failAt,
         STUB_KIND: kind,
         STUB_SLEEP_AT: sleepAt,
-        STUB_SLEEP: "2",
+        STUB_SLEEP: "1",
       },
       ...processGuard(),
     }),
@@ -96,6 +96,57 @@ function runHarness({ group = "", failAt = "", kind = "command", sleepAt = "", s
   );
   const logLines = readFileSync(log, "utf8").split("\n").filter(Boolean);
   return { ...result, stderr: `${result.stderr}${result.stdout}`, dir, logLines, ran: logLines.filter((l) => l.startsWith("ran ")).map((l) => l.slice(4)) };
+}
+
+const BUNDLE_HARNESS = String.raw`
+set -Eeuo pipefail
+eval "$(awk '/^bundle_case\(\) \{/ {p=1} p {print} p && /^}/ {exit}' "$DRILL_SRC")"
+make_fn="$1"; expect_fn="$2"; file="$3"; label="$4"
+test_directory=/td
+eval "$make_fn() { printf 'make %s\n' \"$make_fn\" >> \"$LOG\"; }"
+eval "$expect_fn() { printf 'expect %s %s | %s\n' \"$expect_fn\" \"\$1\" \"\$2\" >> \"$LOG\"; [[ \"$EXPECT_FAIL\" == 0 ]]; }"
+bundle_case "$make_fn" "$expect_fn" "$file" "$label"
+printf 'after\n' >> "$LOG"
+`;
+
+/** The nine bundle_case rows of the script's table: scenario name, make function, expectation, file, label. */
+function bundleRows() {
+  const rows = [...readFileSync(drillPath, "utf8").matchAll(/^ {2}"\$1" \d (\S+) bundle_case (\S+) (\S+) (\S+) '([^']*)'$/gmu)];
+  return rows.map(([, name, make, expectFn, file, label]) => ({ name, make, expectFn, file, label }));
+}
+
+function runBundleCase(row, { expectFails = false, src = drillPath } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), "orbit-drill-2167-bundle-"));
+  scratchDirs.push(dir);
+  const harness = join(dir, "harness.sh");
+  const log = join(dir, "log");
+  writeFileSync(harness, BUNDLE_HARNESS);
+  writeFileSync(log, "");
+  const result = failOnProcessDeadline(
+    spawnSync("bash", [harness, row.make, row.expectFn, row.file, row.label], {
+      encoding: "utf8",
+      env: { PATH: process.env.PATH, DRILL_SRC: src, LOG: log, EXPECT_FAIL: expectFails ? "1" : "0" },
+      ...processGuard(),
+    }),
+    { label: `bundle_case ${row.name}` },
+  );
+  return { ...result, logLines: readFileSync(log, "utf8").split("\n").filter(Boolean) };
+}
+
+/** What must hold for one bundle row; an empty list means it all does. */
+function bundleProblems(row, ok, failing) {
+  const problems = [];
+  const wanted = row.name === "extra-object-accepted" ? "expect_restore_acceptance" : "expect_preflight_rejection";
+  if (row.expectFn !== wanted) problems.push(`the table gives ${row.name} ${row.expectFn}, not ${wanted}`);
+  const expects = ok.logLines.filter((l) => l.startsWith("expect "));
+  if (ok.status !== 0) problems.push(`a passing bundle case exits ${ok.status}`);
+  if (ok.logLines.filter((l) => l.startsWith("make ")).length !== 1) problems.push("the bundle is not made exactly once");
+  if (expects.length !== 1) problems.push(`the expectation is called ${expects.length} times, not once`);
+  else if (expects[0] !== `expect ${row.expectFn} /td/${row.file} | ${row.label}`) problems.push(`the expectation is called as "${expects[0]}"`);
+  if (ok.logLines.findIndex((l) => l.startsWith("make ")) > ok.logLines.findIndex((l) => l.startsWith("expect "))) problems.push("the expectation runs before the bundle is made");
+  if (failing.status === 0) problems.push("a failing expectation does not fail the scenario");
+  if (failing.logLines.includes("after")) problems.push("the scenario went on past a failing expectation");
+  return problems;
 }
 
 function listed(group) {
@@ -124,10 +175,10 @@ describe("each scenario prints a start line and an end line with whole seconds (
       expect(end, `end line of ${name}`).not.toBeNull();
       expect(lines.slice(start + 1).join("\n").indexOf(end[0]), "end comes after its start").toBeGreaterThanOrEqual(0);
       if (index > 0) expect(start, "scenarios run in table order").toBeGreaterThan(lines.indexOf(startLine(names[index - 1])));
-      // whole seconds only, and the slow one took at least the 2 s it slept.
+      // whole seconds only, and the slow one took at least the 1 s it slept.
       expect(end[1]).toMatch(/^\d+$/u);
       if (name === slow) {
-        expect(Number(end[1])).toBeGreaterThanOrEqual(2);
+        expect(Number(end[1])).toBeGreaterThanOrEqual(1);
         expect(Number(end[1])).toBeLessThan(30);
       } else {
         expect(Number(end[1])).toBeLessThan(30);
@@ -180,7 +231,7 @@ function failureProblems(result, group, failAt, mid) {
   const failed = failLine(result.stderr, failAt);
   if (failed === null) problems.push("no did-not-pass line naming the scenario and its seconds");
   else {
-    if (Number(failed[1]) < 2) problems.push(`failing scenario's seconds are ${failed[1]}, below its 2 s sleep`);
+    if (Number(failed[1]) < 1) problems.push(`failing scenario's seconds are ${failed[1]}, below its 1 s sleep`);
     if (failed[2] === "0") problems.push("reported exit status is 0");
   }
   if (endLine(result.stderr, failAt)) problems.push("the failing scenario has a passed line");
@@ -242,5 +293,31 @@ describe("a failing scenario ends the run (#2167 point 8, #2167 teardown)", () =
       expect(problems.length, "the broken copy passed every check").toBeGreaterThan(0);
       expect(problems.join("; ")).toContain("went on past");
     });
+  });
+});
+
+describe("bundle_case calls its expectation on its bundle (#2167 point 3)", () => {
+  const rows = bundleRows();
+
+  it("finds the ten bundle rows of the table, nine rejections and one acceptance", () => {
+    expect(rows).toHaveLength(10);
+    expect(rows.filter((r) => r.expectFn === "expect_restore_acceptance").map((r) => r.name)).toEqual(["extra-object-accepted"]);
+  });
+
+  it.each(bundleRows().map((r) => [r.name, r]))("%s: makes its bundle, calls its expectation once on it, and a failing expectation fails the scenario", (_name, row) => {
+    expect(bundleProblems(row, runBundleCase(row), runBundleCase(row, { expectFails: true }))).toEqual([]);
+  });
+
+  it("flags a copy of the script whose bundle_case no longer calls the expectation", () => {
+    const dir = mkdtempSync(join(tmpdir(), "orbit-drill-2167-nocall-"));
+    scratchDirs.push(dir);
+    const path = join(dir, "test-backup-restore.sh");
+    const text = readFileSync(drillPath, "utf8");
+    expect(text).toContain('  "$2" "$test_directory/$3" "$4"\n');
+    writeFileSync(path, text.replace('  "$2" "$test_directory/$3" "$4"\n', "  :\n"));
+    const row = rows[0];
+    const problems = bundleProblems(row, runBundleCase(row, { src: path }), runBundleCase(row, { expectFails: true, src: path }));
+    expect(problems.join("; ")).toContain("not once");
+    expect(problems.join("; ")).toContain("does not fail the scenario");
   });
 });

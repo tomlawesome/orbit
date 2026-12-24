@@ -420,6 +420,7 @@ chunks:kit:
       scripts/stable-promotion-policy.test.mjs
       scripts/supply-chain-policy-stale-package.test.mjs
       scripts/test-backend-shard-1933.test.mjs
+      scripts/test-backup-restore-scenario-run-2167.test.mjs
       scripts/test-backup-restore-scenarios-2167.test.mjs
       scripts/test-backup-restore.test.mjs
       scripts/test-e2e-local.test.mjs
