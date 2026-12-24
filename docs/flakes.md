@@ -1371,3 +1371,7 @@ timeout on this one case rather than a global raise.
 ## scripts/install.update-resume-1988.test.mjs:844 "a resumed update that is itself killed (#1988, L) > killed during the rollback's health gate: the record stays in its own folder as `rolling-back` at step=health, and a third run, unasked, finishes putting the previous version back with no restore (ruling S)"
 
 - 2026-11-30 · local run, fix/2023-staging-tombstone d09e2c0c8, this file alone · host load average about 22, run-gate log 20261130-202811-3310453.log · `runInstallSignalled: the child was still producing output 30000ms after it started and was killed`. Passed in the next run of the same code (log 20261130-204328-3619036.log). First sighting.
+
+## scripts/clamav-first-update.test.mjs "ClamAV first signature update before clamd starts (#1295) > still downloads the main database with no time limit, after the bounded update, when only a daily file is present"
+
+- 2026-12-24 · !1655 feat/v0314 f479133e3 · pipeline 8359 / test:node:scripts (job 100298, retried as job 100538) · for `daily.cld`, the second stand-in download logged its start and never its end, so clamd's stand-in never started. The log shows about 7 s around this test where its neighbours took under 1 s, which fits the helper's own 6 s limit ending the script on a loaded runner; not proven, since the test does not print how the script ended. The change touches neither the file nor the entrypoint. First sighting.

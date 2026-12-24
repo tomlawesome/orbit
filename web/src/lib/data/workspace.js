@@ -15,23 +15,16 @@
 /* ---------------------------------------------------------------------------
  * The shapes this seam speaks in (#624).
  *
- * Copies of the engine's own schemas in src/lib/workspace.ts, not imports of
- * them: web/ is a separate package that has to build without the server's
- * TypeScript — the same reason the URLs are written out here rather than
- * shared. Where the two can drift the schema is the truth and this is the
- * copy, so a field added there belongs here too.
+ * The engine's answers are the engine's own types, imported, never copied
+ * (#1357), through the one types-only file src/lib/contract.ts, which gives
+ * each route's answer as JSON carries it. A hand-written copy drifted (it
+ * listed fields the engine never sends), so a new field is added in the
+ * engine and reaches this file by the import.
  *
- * Nullable-and-optional where the schema says only optional: the fixtures
- * write `null` for absent text (`provider: null`), so both reach the screens
- * and a type that admitted only `undefined` would be describing a stricter
- * world than the one the code actually runs in.
- */
-
-/*
- * The workspace's own types are the engine's, imported, never copied
- * (#1357), through the one types-only file src/lib/contract.ts, which gives each
- * route's answer as JSON carries it. A hand-written copy drifted
- * (it listed fields the engine never sends).
+ * The shapes still written out here are the ones contract.ts does not give
+ * yet, the sign-in answers among them (#2145), and the screens' own. Where
+ * one of them is both optional and nullable, a value can be missing or null,
+ * and the screens treat both as absent.
  */
 
 /** One entry in a household's manifest — workspaceItemSchema.
