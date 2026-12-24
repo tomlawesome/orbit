@@ -4883,7 +4883,10 @@ update_aside_reset() {
 # update_aside_copy_accepted <staging>: B4's state 1, where Repair's
 # restore-transaction accepts the unmarked folder today: the test today's
 # reading applies (a signed whole copy whose .env-orbit names the record's
-# to-image), against the first marked record.
+# to-image), against the first marked record. install.sh sends the copies
+# this accepts to Repair (its stopped-again line) and every other signed copy
+# under one record to the forward run (update_staging_known_shape), but for a
+# `backed-up` record with no files/ (its stopped-while-writing line).
 update_aside_copy_accepted() {
   local copy_text copy_image
   [[ "${update_aside_states[0]}" != backed-up ]] || return 1

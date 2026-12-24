@@ -2925,6 +2925,7 @@ chunks:
         - "scripts/update-and-start.test.mjs"
         - "scripts/update-case6-2028-shapes.mjs"
         - "scripts/update-forward-2028-fixture.mjs"
+        - "scripts/update-repair-no-loop-2170.test.mjs"
         - "scripts/update-rolled-back-leftovers-1990-shapes.mjs"
         - "scripts/update.sh"
         - "scripts/update.test.mjs"
@@ -3798,7 +3799,7 @@ chunks:
     tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils]
     release: true
     always: false
-  # 9 files, wall not measured in CI yet
+  # 10 files, wall not measured in CI yet
   "test:node:repair-update":
     tests:
       paths:
@@ -3811,6 +3812,7 @@ chunks:
         - "scripts/repair-set-update-aside-2021.test.mjs"
         - "scripts/repair-staging-tombstone-2023.test.mjs"
         - "scripts/repair.update-not-ready-2050.test.mjs"
+        - "scripts/update-repair-no-loop-2170.test.mjs"
     inputs:
       paths:
         - ".env-orbit.example"
@@ -3877,6 +3879,7 @@ chunks:
         - "scripts/test-workers.mjs"
         - "scripts/update-case6-2028-shapes.mjs"
         - "scripts/update-forward-2028-fixture.mjs"
+        - "scripts/update-repair-no-loop-2170.test.mjs"
         - "scripts/update-rolled-back-leftovers-1990-shapes.mjs"
         - "scripts/update.sh"
         - "scripts/vitest-cli-bundle-setup.mjs"

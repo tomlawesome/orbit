@@ -364,7 +364,7 @@ describe("an installed folder with no update record, stopped inside the copy (#1
 });
 
 describe("a whole copy whose .env-orbit names another image than the record's to-image (#1988, Q with M b)", () => {
-  it("install.sh gives the does-not-match refusal, not the stopped-again line", () => {
+  it("install.sh gives the staging-unknown refusal with the forward command (#2170), not the stopped-again line", () => {
     const folder = killedFolder();
     const original = join(folder.staging, "rollback", "original");
     rmSync(join(original, "..", "original.partial"), { recursive: true, force: true });
@@ -374,8 +374,13 @@ describe("a whole copy whose .env-orbit names another image than the record's to
     const before = exactTree(folder.dir);
     const result = update(folder.dir);
     expect(result.status).toBe(1);
-    expect(stderrOrbit(result)).toContain(refusalLine("staging-folder"));
-    expect(stderrOrbit(result).join("\n")).not.toContain("stopped again");
+    const lines = stderrOrbit(result);
+    const at = lines.findIndex((line) => F1(["staging-unknown"]).test(line));
+    expect(at, `F1 (staging-unknown) in\n${lines.join("\n")}`).toBeGreaterThanOrEqual(0);
+    expect(lines[at + 1], "the command, on the line after").toBe(F1_COMMAND);
+    expect(recoveryCommands(result.stdout)).toEqual([`recovery-command: ${FORWARD_COMMAND}`]);
+    expect(terminalFailure(result.stdout) ?? "", "the outcome action (F1: retry)").toMatch(/ action=retry( |$)/u);
+    expect(lines.join("\n")).not.toContain("stopped again");
     expectRefusedFolder(folder.dir, [folder.recordPath], "staging-folder", before, exactTree);
   });
 });

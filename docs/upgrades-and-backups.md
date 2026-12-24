@@ -409,7 +409,9 @@ Some unfinished updates have no way back: a rollback stopped part way whose
 record no longer matches the folder, a record that cannot be read beside
 what a rollback leaves, a `.orbit-install-staging.rollback` guard with no
 record, a staging folder in a shape no update leaves, or an update whose
-backup is gone after the new version may have started. The update then changes
+backup is gone after the new version may have started. A working copy of
+the previous files that Repair cannot put back is one of these staging
+folders. The update then changes
 nothing and ends with the command to run. When it is the backup that is
 gone, it also says: "If that backup was only moved, or its disk is not
 attached, put it back and run the update again instead."
@@ -443,7 +445,7 @@ is a newer release, run the same way.
 On a folder that does not need it, `ORBIT_UPDATE_FORWARD=yes` changes
 nothing: the update says so in one line and runs as an ordinary update.
 Where another way out stands (setting the update aside, or Repair putting
-the previous files back), the update refuses as above, unchanged.
+the previous files back where it can), the update refuses as above, unchanged.
 
 ## Restore
 

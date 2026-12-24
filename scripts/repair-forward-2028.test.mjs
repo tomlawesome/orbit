@@ -98,7 +98,7 @@ function repairFolder(folder) {
 }
 
 describe("repair.sh: a no-way-back state (#2028 forward)", () => {
-  it.each(FOLDERS.map((folder) => [folder.id, folder.label, folder]))("%s: %s: update-unfinished, RF with the command, every other action manual, nothing started, unchanged", (_id, _label, folder) => {
+  it.each(FOLDERS.filter((folder) => folder.repairHolds !== false).map((folder) => [folder.id, folder.label, folder]))("%s: %s: update-unfinished, RF with the command, every other action manual, nothing started, unchanged", (_id, _label, folder) => {
     const targetDir = repairFolder(folder);
     const rfPlan = expectRF(targetDir, STOPPED, { parenthetical: folder.usable });
     if (!folder.usable) expectNoRecordDetails(rfPlan, targetDir);
@@ -223,6 +223,7 @@ describe("repair.sh: R3's, R4's and R2's no-way-back folders now give RF (#2028 
       false,
     ],
     ["R2: an unmarked staging copy restore-transaction does not accept (its .env-orbit names another image)", () => markedFolder({ fields: { state: "committed" }, files: false, staging: copyStaging({ image: OTHER_IMAGE }) }), true],
+    ["S2: a `backed-up` record with files/ and an unmarked signed staging copy (its .env-orbit names the record's to-image)", () => markedFolder({ fields: { state: "backed-up" }, files: true, staging: copyStaging({ image: NEW_IMAGE }) }), true],
   ])("%s: RF with the command, not the old line, nothing offered, nothing moved", (_label, build, parenthetical) => {
     const targetDir = build();
     const before = treeSnapshot(targetDir);

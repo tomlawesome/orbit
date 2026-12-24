@@ -150,7 +150,8 @@ function ownBackup(folder) {
 
 /**
  * One entry per folder: { id, code, label, entry (a staging name the phrase names, or null), usable (a usable record
- * stands, so #2021's marker is written first), build() → { dir, ... } }.
+ * stands, so #2021's marker is written first), repairHolds (false: Repair, run before the update's refusal marker is
+ * written, does not give RF), build() → { dir, ... } }.
  */
 export const FOLDERS = [
   {
@@ -190,6 +191,41 @@ export const FOLDERS = [
     build: () => {
       const folder = stoppedFolder();
       writeFileSync(join(folder.dir, STAGING), "not a folder\n", { mode: 0o600 });
+      return folder;
+    },
+  },
+  {
+    // #2170 S1: Repair's restore-transaction does not accept the copy (its .env-orbit is not the record's to-image), so
+    // the update must not send it there.
+    id: "signed-copy-other-image",
+    code: "staging-unknown",
+    label: "an interrupted update (record `started`) beside a whole signed copy whose .env-orbit does not name the record's to-image",
+    entry: STAGING,
+    usable: true,
+    // Repair with no marker (the update not yet run) plans restore-transaction or gives its general line, not RF.
+    repairHolds: false,
+    build: () => {
+      const folder = stoppedFolder();
+      stagingFolder(folder, { marker: false, original: true });
+      return folder;
+    },
+  },
+  {
+    // #2170 S2: a `backed-up` record with its files/ standing and a signed copy beside it.
+    id: "signed-copy-backed-up-files",
+    code: "staging-unknown",
+    label: "an interrupted update (record `backed-up`, files/ standing) beside a whole signed copy",
+    entry: STAGING,
+    usable: true,
+    // Repair with no marker (the update not yet run) plans restore-transaction or gives its general line, not RF.
+    repairHolds: false,
+    build: () => {
+      const folder = stoppedFolder();
+      writeRecord(folder, { state: "backed-up" });
+      const staging = join(folder.dir, STAGING);
+      mkdirSync(join(staging, "rollback"), { recursive: true, mode: 0o700 });
+      cpSync(folder.filesDir, join(staging, "rollback", "original"), { recursive: true, preserveTimestamps: true });
+      writeFileSync(join(staging, "rollback", "original.whole"), "", { mode: 0o600 });
       return folder;
     },
   },
