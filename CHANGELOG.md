@@ -4,6 +4,44 @@ What changed in each Orbit release, for the people who run and use it.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and Orbit uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.13] - 2026-12-24
+
+Nothing to do before or after this update: there is no new setting and no database change.
+
+One exception: if you added `FRESHCLAM_*` or `CLAMAV_NO_FRESHCLAMD` variables to `orbit-clamav` in your own Compose override, to use a private mirror for example, they no longer work. Mount your own `freshclam.conf` at `/etc/clamav/freshclam.conf` instead (#2123).
+
+### Added
+
+- Administration shows what needs you in one box at the top: one row for each thing that is wrong or not set up, such as mail that has stopped, a document that couldn't be read or a missing recovery bundle, with what it means and a button to deal with it (#2131).
+- A person you invited who has not signed in yet is marked in Administration, and their card says until when their setup link works, or that it has run out (#2131).
+
+### Changed
+
+- Administration is rebuilt as five sections: People, Systems, Mail, Documents and This Orbit. On the desk they are a list on the left; on a phone each opens as its own page and shows its state in the list (#2131).
+- Everything you can do for a person is on one card, which opens when you pick them: place them in a system, change their address, send a new setup link, give or remove admin access, and disable them or let them sign in again (#2131).
+- Some settings have moved in Administration: the size limit for documents and the exports kept are under Documents, the largest message is under Mail in the mailbox's connection details, the public contact and the state of the services are under This Orbit, and an old sign-in provider that still has people linked is under People (#2131).
+- Some buttons have new names: "pause ingest" is now "Pause collecting", "run setup probe" is "Run the setup check", "rotate every address" is "Change every system's address", and "verify and save" is "check and save". The "Upload size limit" is now called "Largest document" (#2131).
+- Inviting someone is one form, with your password in it; before, the password was asked for in a second step (#2131).
+- The mailbox's and sending's test buttons now stand with the half they test, and each answer appears beneath its button (#2131).
+- A new system is yours unless you choose another owner in the form; before, you picked the owner each time (#2131).
+- Ollama is updated to 0.40.25 (was 0.40.24), and Orbit's own image is built on a newer base image (#2019, #2094, #2112).
+- Tika, which reads documents, is updated to 4.3.0 (was 4.2.0) (#2019, #2094).
+
+### Removed
+
+- The welcome tour is switched off: it no longer starts by itself, and "watch the tour" is gone from the menu and Settings (#1254).
+
+### Fixed
+
+- When you save a size limit, the exports kept, the public contact or the sending settings in Administration, the new value shows at once, instead of after the whole page has been read again (#2012, #2131).
+- On a phone, the date an archive is ready until is shown in full instead of being cut off (#2108).
+- The links to other sites on the About page no longer tell those sites your Orbit's address (#2139).
+- If the virus scanner stops, it now starts again by itself. Before, it stayed down, and new documents were held, until somebody restarted it (#2123).
+- When a restore fails and the backups disk is full, Orbit now starts again with your old data and says to free some space. Before, it put the data back but stayed stopped, and `restore.sh --recover` failed too (#2134).
+- On a phone, the "try again" button on the error page shows its words again; it was a blank yellow bar (#2149).
+- A theme, text size or other personal setting that could not be saved is no longer sent again with your next change (#2143).
+- In Settings on a phone, a screen reader no longer hears "Remove null" on the button that removes a sending address Orbit can't read (#1357).
+
 ## [0.3.12] - 2026-12-22
 
 ### Changed
