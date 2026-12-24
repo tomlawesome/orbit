@@ -15,7 +15,7 @@
 import { randomBytes } from "node:crypto";
 import type { Algorithm, Options } from "@node-rs/argon2";
 import { AuthError } from "@/lib/auth/errors";
-import { VerificationGateRefusedError, verificationGate } from "@/lib/auth/verification-gate";
+import { VerificationGateRefusedError, verificationGate, type VerificationLane } from "@/lib/auth/verification-gate";
 import { MIN_PASSWORD_LENGTH, passwordLength } from "@/lib/password-length";
 
 export { MIN_PASSWORD_LENGTH, passwordLength };
@@ -129,18 +129,21 @@ export function assertPasswordBounds(password: string): void {
  * Hashes a new or changed password at the current policy, returning the PHC
  * string to store. Refuses an out-of-bounds password before spending a
  * derivation on it, and may be refused by the verification gate.
+ *
+ * In the proven lane by default: every caller has already been shown a
+ * session, a live setup link, the claim cookie or the right password.
  */
-export async function hashPassword(password: string): Promise<string> {
+export async function hashPassword(password: string, lane: VerificationLane = "proven"): Promise<string> {
   const rejection = checkPasswordBounds(password);
   if (rejection) throw new PasswordRejectedError(rejection);
   const normalized = normalizePassword(password);
   const { hash } = await loadArgon2();
-  return verificationGate.run(() => hash(normalized, PASSWORD_POLICY));
+  return verificationGate.run(() => hash(normalized, PASSWORD_POLICY), lane);
 }
 
 /**
  * {@link hashPassword} for a route. A saturated gate (ADR-0021 §4) gets the
- * same generic answer as the sign-in backoff: a refusal costs a request and
+ * same generic answer as a sign-in then does: a refusal costs a request and
  * says nothing.
  */
 export async function hashNewPassword(password: string): Promise<string> {
@@ -208,7 +211,11 @@ export function needsRehash(storedHash: string): boolean {
  * refusal depends solely on the attacker's own input, so it reveals nothing
  * about whether the account exists.
  */
-export async function verifyPassword(storedHash: string, password: string): Promise<PasswordVerification> {
+export async function verifyPassword(
+  storedHash: string,
+  password: string,
+  lane: VerificationLane = "open",
+): Promise<PasswordVerification> {
   if (passwordLength(password) > MAX_PASSWORD_LENGTH) {
     return { verified: false, needsRehash: false };
   }
@@ -222,7 +229,7 @@ export async function verifyPassword(storedHash: string, password: string): Prom
       // 500: the credential row is simply unusable.
       return false;
     }
-  });
+  }, lane);
   return { verified, needsRehash: verified && needsRehash(storedHash) };
 }
 
@@ -238,7 +245,7 @@ let decoy: Promise<string> | null = null;
  * The process's fixed decoy hash, made once at the current policy. Awaiting
  * this at boot moves its one-off cost off the first sign-in.
  */
-export function decoyHash(): Promise<string> {
+export function decoyHash(lane: VerificationLane = "open"): Promise<string> {
   /* A refusal must not be memoised. `??=` keeps whatever promise it assigned,
      so a gate refusal on the first-ever decoy would stay cached for the life
      of the process: every sign-in naming an unknown address would answer
@@ -247,7 +254,7 @@ export function decoyHash(): Promise<string> {
      the next caller make the decoy properly. */
   decoy ??= (async () => {
     const { hash } = await loadArgon2();
-    return verificationGate.run(() => hash(randomBytes(32), PASSWORD_POLICY));
+    return verificationGate.run(() => hash(randomBytes(32), PASSWORD_POLICY), lane);
   })().catch((error: unknown) => {
     decoy = null;
     throw error;
@@ -261,7 +268,7 @@ export function decoyHash(): Promise<string> {
  * same. Gate refusals still propagate — an unknown account must not be the
  * one request the gate lets through.
  */
-export async function verifyAgainstDecoy(password: string): Promise<void> {
-  const hashed = await decoyHash();
-  await verifyPassword(hashed, password);
+export async function verifyAgainstDecoy(password: string, lane: VerificationLane = "open"): Promise<void> {
+  const hashed = await decoyHash(lane);
+  await verifyPassword(hashed, password, lane);
 }

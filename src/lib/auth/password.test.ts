@@ -1,5 +1,5 @@
 import { hash } from "@node-rs/argon2";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   MAX_PASSWORD_LENGTH,
   MIN_PASSWORD_LENGTH,
@@ -13,6 +13,7 @@ import {
   verifyAgainstDecoy,
   verifyPassword,
 } from "./password";
+import { verificationGate } from "./verification-gate";
 
 // Every hashing test here runs Argon2id at the real policy (64 MiB, t=3),
 // a second or more each on an idle runner and several on a shared one, so
@@ -128,5 +129,34 @@ describe("the decoy hash", () => {
 
   it("verifies a supplied password against it and reports nothing back", async () => {
     await expect(verifyAgainstDecoy(password)).resolves.toBeUndefined();
+  });
+});
+
+describe("the verification lane of each password call", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("hashes in the proven lane and verifies in the open lane when no lane is given", async () => {
+    const run = vi.spyOn(verificationGate, "run");
+
+    await hashPassword(password);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run.mock.calls[0][1]).toBe("proven");
+
+    run.mockClear();
+    await verifyPassword("not-a-phc-string", password);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run.mock.calls[0][1]).toBe("open");
+  });
+
+  it("verifies against the decoy in the open lane when no lane is given", async () => {
+    await decoyHash();
+    const run = vi.spyOn(verificationGate, "run");
+
+    await verifyAgainstDecoy(password);
+
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run.mock.calls[0][1]).toBe("open");
   });
 });

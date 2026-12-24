@@ -140,7 +140,9 @@ a new setup link.
 An administrator who changes their own address to one they cannot read is locked
 out once the session ends, because the next sign-in waits on an approval mailed
 to it; the change is armed and must be confirmed for that reason. The way back
-is the recovery link above, or another administrator setting the address.
+is another administrator setting the address. The primary administrator's
+address and setup link are theirs alone, so for them it is only the recovery
+link above.
 
 ## Adding OIDC later
 
@@ -199,7 +201,8 @@ freshness window: a session left open at an unlocked screen is never itself
 enough to take one of these actions.
 
 - A user with a local password re-enters it inline, next to the action. It is
-  checked under the same backoff and pacing as ordinary sign-in.
+  checked under the same backoff as ordinary sign-in, but a locked password
+  is answered here with a plain request to wait.
 - A user with only an OIDC identity is sent back to the provider to sign in
   again. Orbit asks the provider for a fresh sign-in (it sends `max_age=0`)
   and accepts the result only if the provider says the sign-in happened
@@ -358,8 +361,10 @@ for readers who want to check it, is in
   instance is already claimed.
 - `credentials_invalid`: the email, password, or account state did not match —
   Orbit does not say which, on purpose.
-- `too_many_attempts`: the credential is temporarily locked from repeated
-  failures; wait for the backoff to clear.
+- `too_many_attempts`: too many passwords are being checked at once; try again
+  shortly. When confirming an action inside Orbit it can also mean your
+  password is locked for up to 15 minutes after repeated wrong tries. A locked
+  account signing in gets `credentials_invalid`, like any other failed sign-in.
 - `password_unchanged`: the new password is the one a refused sign-in marked;
   choose a different one (see "Approving each password sign-in by email").
 - `password_mismatch`: the two new-password entries do not match, or the
