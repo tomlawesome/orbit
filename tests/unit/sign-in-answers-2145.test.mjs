@@ -14,7 +14,7 @@ import { describe, expect, it } from "vitest";
  *  - a `configured` key beside `phase`, `claimed` or `methods` on the same line.
  * Not matched: `x-csrf-token`, `.csrfToken` read off a response, a function
  * named csrfTokenFor..., a type annotation (`{ csrfToken: string }`), a comment,
- * and an expectation (`expect(`, `.toEqual(` ... on the line or the one above)
+ * a change asked of a stored answer (`answerWith(` on the line), and an expectation (`expect(`, `.toEqual(` ... on the line or the one above)
  * about the engine's own route.
  */
 
@@ -33,7 +33,7 @@ function handWritten(text) {
   const lines = text.split("\n");
   const found = [];
   lines.forEach((source, index) => {
-    if (/^\s*(?:\/\/|\*|\/\*)/.test(source) || EXPECTATION.test(source) || EXPECTATION.test(lines[index - 1] ?? "")) return;
+    if (/^\s*(?:\/\/|\*|\/\*)/.test(source) || /\banswerWith\(/.test(source) || EXPECTATION.test(source) || EXPECTATION.test(lines[index - 1] ?? "")) return;
     const matches = (KEY.test(source) && !TYPE_ONLY.test(source)) || (DOOR.test(source) && DOOR_BESIDE.test(source));
     if (!matches) return;
     const above = lines[index - 1] ?? "";
@@ -77,6 +77,7 @@ describe("the scan for hand-written sign-in answers (#2145)", () => {
     expect(hits("expect(availabilityOf(body)).toEqual({ configured: true, phase: 'running' });")).toEqual([]);
     expect(hits("sendingView = { configured: true, host: 'smtp.example' };")).toEqual([]);
     expect(hits("// reply(200, { csrfToken: 't' })")).toEqual([]);
+    expect(hits('json(answerWith(SESSION_FIXTURE, { csrfToken: "t1" }))')).toEqual([]);
     expect(hits("const { csrfToken } = (await r.json()) as { csrfToken: string };")).toEqual([]);
     expect(hits("expect(await response.json()).toEqual({\n  authenticated: false,\n});")).toEqual([]);
   });

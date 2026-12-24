@@ -20,6 +20,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { until } from "../../../scripts/test-wait.mjs";
 import { settled } from "./settled.js";
+import { AVAILABILITY_FIXTURES } from "../../src/lib/data/fixtures/sign-in.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const webRoot = resolve(here, "../..");
@@ -89,7 +90,7 @@ async function withPage(browser, { reducedMotion = null } = {}, run) {
   await page.route("**/api/auth/availability", (route) =>
     route.fulfill({
       status: 200, contentType: "application/json",
-      body: JSON.stringify({ configured: true, phase: "running", contactAddress: null }),
+      body: JSON.stringify(AVAILABILITY_FIXTURES.provider),
     }));
   if (reducedMotion) await page.emulateMedia({ reducedMotion });
   await run(page);

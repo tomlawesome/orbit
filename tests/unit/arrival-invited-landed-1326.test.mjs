@@ -2,6 +2,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createPageLoader, settle } from "../support/svelte-page.mjs";
+import { SIGNED_OUT_FIXTURE } from "../../web/src/lib/data/fixtures/sign-in.js";
 
 /*
  * #1326, slice 6a, from its specification alone. The session read no longer
@@ -27,7 +28,9 @@ const loader = createPageLoader("arrival-landed", {
 vi.mock("../../web/src/lib/flight/fetch-ahead.js", () => ({ fetchFlightAhead: () => {} }));
 
 const HOUSEHOLDS = [{ id: "h1", name: "Harlow", requested: false }];
+// own-answer: the first answer after an invitation, with justJoined and visibleHouseholds, which the stored answer never has
 const INVITED = { authenticated: true, user: { id: "u1" }, csrfToken: "the-token-of-this-answer", activeHouseholdId: "h1", hasHousehold: true, justJoined: true, visibleHouseholds: HOUSEHOLDS };
+// own-answer: answers with and without justJoined, which the stored answer never has
 const signedIn = (more) => ({ authenticated: true, user: { id: "u1" }, csrfToken: "the-token-of-this-answer", activeHouseholdId: null, hasHousehold: false, ...more });
 
 /** Every request but the pictures and pages of the door, in order. @type {{ path: string, method: string, init: RequestInit }[]} */
@@ -43,7 +46,7 @@ function serve({ session, onLanded = async () => new Response(null, { status: 20
     const path = new URL(String(url?.url ?? url), "http://localhost").pathname;
     requests.push({ path, method: (init.method ?? "GET").toUpperCase(), init });
     if (path === LANDED) return onLanded();
-    if (path === "/api/auth/session") return session ? Response.json(session) : Response.json({ authenticated: false }, { status: 401 });
+    if (path === "/api/auth/session") return session ? Response.json(session) : Response.json(SIGNED_OUT_FIXTURE, { status: 401 });
     if (path === "/api/workspace") return Response.json({ workspace: { households: [], visibleHouseholds: HOUSEHOLDS } });
     return Response.json({}, { status: 404 });
   });

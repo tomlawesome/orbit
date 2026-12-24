@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { APP, settle } from "./pocket-states.js";
 import { settled } from "./settled.js";
+import { AVAILABILITY_FIXTURES } from "../../src/lib/data/fixtures/sign-in.js";
 
 /* Same app the fidelity gate photographs (playwright.config.js webServer). */
 
@@ -43,7 +44,7 @@ for (const height of HEIGHTS) {
       route.fulfill({
         status: 200,
         contentType: "application/json",
-        body: JSON.stringify({ configured: true, phase: "running", contactAddress: null }),
+        body: JSON.stringify(AVAILABILITY_FIXTURES.provider),
       }),
     );
 
@@ -105,7 +106,7 @@ for (const [width, height] of [[390, 844], [390, 664], [360, 640], [320, 568]]) 
         route.fulfill({
           status: 200,
           contentType: "application/json",
-          body: JSON.stringify({ configured: true, phase: "running", contactAddress: null }),
+          body: JSON.stringify(AVAILABILITY_FIXTURES.provider),
         }),
       );
       await page.goto(APP + "/logout", { waitUntil: "load" });

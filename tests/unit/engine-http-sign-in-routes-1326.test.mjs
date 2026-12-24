@@ -293,13 +293,17 @@ describe("the sign-in routes while maintenance is on, through the router (#1326)
     ["/api/auth/bootstrap/claim", SIGN_IN["/api/auth/bootstrap/claim"], 200, { claimed: false, methods: { local: true, oidc: true } }, [CLAIM]],
     ["/api/auth/bootstrap/local", SIGN_IN["/api/auth/bootstrap/local"], 201, { claimed: true }, [CLAIM, SESSION]],
     ["/api/auth/callback", () => comeBack(), 303, `${APP}/orbit`, [TRANSACTION, SESSION]],
+    // own-answer: what the login route is expected to answer, not an answer a test plants
     ["/api/auth/local/login", SIGN_IN["/api/auth/local/login"], 200, { authenticated: false, pending: { limited: false } }, [PENDING]],
+    // own-answer: what the login route is expected to answer, not an answer a test plants
     ["/api/auth/local/login/new-password", SIGNED_OUT["/api/auth/local/login/new-password"], 200, { authenticated: true }, [HOLD, SESSION]],
     ["/api/auth/local/login/pending", SIGN_IN["/api/auth/local/login/pending"], 200, { state: "waiting" }, []],
     ["/api/auth/local/login/resend", SIGNED_OUT["/api/auth/local/login/resend"], 200, { state: "unknown" }, []],
+    // own-answer: what the login route is expected to answer, not an answer a test plants
     ["/api/auth/local/setup", SIGN_IN["/api/auth/local/setup"], 200, { authenticated: true }, [SESSION]],
     ["/api/auth/login", SIGN_IN["/api/auth/login"], 302, "https://provider.example/authorize?", [TRANSACTION]],
     ["/api/auth/logout", () => signOut({ accept: "application/json" }), 200, { redirectTo: null }, [SESSION]],
+    // own-answer: what the login route is expected to answer, not an answer a test plants
     ["/api/auth/session", SIGNED_OUT["/api/auth/session"], 200, { authenticated: true, user: { id: "u1" } }, []],
   ];
 

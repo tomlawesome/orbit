@@ -1,6 +1,6 @@
 import { authErrorResponse } from "@/lib/auth/http";
 import { csrfTokenForSession, readSession, type AuthenticatedSession } from "@/lib/auth/session";
-import type { SessionAnswer } from "@/server/http/types";
+import type { SessionAnswer, SignedOutAnswer } from "@/server/http/types";
 import { getAuthConfig } from "@/lib/env";
 import { documentHouseholdQuotaBytes, documentRetentionDays } from "@/server/documents/config";
 import { listVisibleHouseholds } from "@/server/join-requests";
@@ -66,7 +66,7 @@ export const GET = api(
     const config = getAuthConfig();
     const session = await readSession(event.cookies, config);
     if (!session) {
-      return json({ authenticated: false }, { status: 401, headers: { "cache-control": "no-store" } });
+      return json({ authenticated: false } satisfies SignedOutAnswer, { status: 401, headers: { "cache-control": "no-store" } });
     }
     const justJoined = session.activeHouseholdId
       ? readInvitedLandingCookie(event.cookies, config)

@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { themePreferenceSchema } from "../../src/lib/preferences";
+import { SESSION_FIXTURE } from "../../web/src/lib/data/fixtures/workspace.js";
+import { answerWith } from "../../web/src/lib/data/answer-with.js";
 
 /*
  * #1461: `labelDays`, the per-user number of days within which a planet shows
@@ -148,10 +150,7 @@ describe("the preference schema", () => {
 describe("savePreferences carries labelDays", () => {
   /** @type {Array<{ url: string, init: any }>} */
   let calls;
-  const sessionAnswer = {
-    csrfToken: "csrf-fresh",
-    user: { themeId: "dawn", textSize: "standard", emailNotifications: false, pushNotifications: true, labelDays: 120 },
-  };
+  const sessionAnswer = answerWith(SESSION_FIXTURE, { csrfToken: "csrf-fresh", user: { themeId: "dawn", textSize: "standard", emailNotifications: false, pushNotifications: true, labelDays: 120 } });
 
   beforeEach(() => {
     vi.resetModules();

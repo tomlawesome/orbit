@@ -1,5 +1,6 @@
 import { listMethods } from "@/server/local-credentials";
 import { json } from "@/server/http/json";
+import type { SignInMethodsAnswer } from "@/server/http/types";
 import { read } from "@/server/http/wrap";
 
 /**
@@ -14,5 +15,10 @@ import { read } from "@/server/http/wrap";
  */
 export const GET = read(async (event, session) => {
   const methods = await listMethods(session.user.id);
-  return json(methods, { headers: { "cache-control": "no-store" } });
+  /* The dates as JSON sends them: ISO text. */
+  const answer: SignInMethodsAnswer = {
+    local: { set: methods.local.set, changedAt: methods.local.changedAt?.toISOString() ?? null },
+    oidc: methods.oidc.map((one) => ({ ...one, linkedAt: one.linkedAt.toISOString(), lastLoginAt: one.lastLoginAt.toISOString() })),
+  };
+  return json(answer, { headers: { "cache-control": "no-store" } });
 });

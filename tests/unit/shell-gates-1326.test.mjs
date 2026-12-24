@@ -1,5 +1,8 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { CSRF, FAILURES, PRIVATE_TEXT, isRedirect, linesAsked, subRequest, withEngine } from "../support/shell-fetch.mjs";
+import { SESSION_FIXTURE } from "../../web/src/lib/data/fixtures/workspace.js";
+import { answerWith } from "../../web/src/lib/data/answer-with.js";
+import { SIGNED_OUT_FIXTURE } from "../../web/src/lib/data/fixtures/sign-in.js";
 
 /*
  * #1326 slice 6b: `handle` asks the engine over its own API. The answers are
@@ -22,13 +25,7 @@ vi.mock("orbit/lib/logger", () => ({ log: { warn: mocks.warn, info: vi.fn(), err
 
 const open = { key: "usable", maintenance: { active: false, expectedEndAt: null }, documentReading: false };
 const closed = { ...open, maintenance: { active: true, expectedEndAt: null } };
-const member = {
-  authenticated: true,
-  user: { id: "user-1", isInstanceAdmin: false },
-  activeHouseholdId: "household-1",
-  hasHousehold: true,
-  csrfToken: CSRF,
-};
+const member = answerWith(SESSION_FIXTURE, { user: { id: "user-1", isInstanceAdmin: false }, activeHouseholdId: "household-1", csrfToken: CSRF });
 const adrift = (hasHousehold) => ({ ...member, activeHouseholdId: null, hasHousehold });
 const says = (body) => () => Response.json(body);
 const engine = (state = open, session = member) => ({ [STATE]: says(state), [SESSION]: says(session) });
@@ -113,7 +110,7 @@ describe.each([["missing", undefined], ["null", null]])("a readable state with a
   });
 });
 
-describe.each([...FAILURES, ["is refused with a 401", () => Response.json({ authenticated: false }, { status: 401 })]])("the session call %s: no session (#1326)", (_how, fail) => {
+describe.each([...FAILURES, ["is refused with a 401", () => Response.json(SIGNED_OUT_FIXTURE, { status: 401 })]])("the session call %s: no session (#1326)", (_how, fail) => {
   const answers = (state) => ({ ...engine(state), [SESSION]: fail });
 
   it("sends a gated screen to the sign-in", async () => {

@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SESSION_FIXTURE } from "../../web/src/lib/data/fixtures/workspace.js";
+import { answerWith } from "../../web/src/lib/data/answer-with.js";
 
 /*
  * #1151 W2-R4: readSettingsScreen (and its siblings — readHome,
@@ -32,7 +34,7 @@ function stubFetch({ sessionOk }) {
     const href = String(url);
     if (href.includes("/api/auth/session")) {
       return sessionOk
-        ? new Response(JSON.stringify({ user: { id: "u1" }, csrfToken: "t" }), { status: 200 })
+        ? new Response(JSON.stringify(answerWith(SESSION_FIXTURE, { csrfToken: "t" })), { status: 200 })
         : new Response("", { status: 503 });
     }
     if (href.includes("/api/workspace")) {

@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { adminFixture } from "../../web/src/lib/data/fixtures/admin.js";
+import { SESSION_FIXTURE } from "../../web/src/lib/data/fixtures/workspace.js";
+import { answerWith } from "../../web/src/lib/data/answer-with.js";
 
 /*
  * #1442: a failed administration read on a live instance shows no mockup values.
@@ -102,7 +104,7 @@ function stubFetch({ live, mailbox = "ok", health = "ok", members = "ok", users 
   vi.stubGlobal("fetch", vi.fn(async (url) => {
     const href = String(url);
     if (href.includes("/api/auth/session")) {
-      return new Response(JSON.stringify({ user: { id: "u1" }, csrfToken: "t" }), { status: 200 });
+      return new Response(JSON.stringify(answerWith(SESSION_FIXTURE, { csrfToken: "t" })), { status: 200 });
     }
     if (href.includes("/api/workspace")) return answer(workspaceRead, { workspace });
     if (href.includes("/api/admin/users")) return answer(users, { users: PEOPLE });
@@ -267,7 +269,7 @@ describe("readAdminScreen on a live instance", () => {
     vi.stubGlobal("fetch", vi.fn(async (url) => {
       const href = String(url);
       if (href.includes("/api/auth/session")) {
-        return new Response(JSON.stringify({ user: { id: "u1" }, csrfToken: "t" }), { status: 200 });
+        return new Response(JSON.stringify(answerWith(SESSION_FIXTURE, { csrfToken: "t" })), { status: 200 });
       }
       if (href.includes("/api/workspace")) return new Response("{}", { status: 200 });
       return new Response("{}", { status: 404 });

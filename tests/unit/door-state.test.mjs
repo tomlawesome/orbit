@@ -242,7 +242,8 @@ describe("the open door's three faces", () => {
        screen every reader already knows rather than on a new one. This is
        also what keeps every existing fidelity baseline standing: the gate's
        own stub answers `configured`/`phase` and no methods at all. */
-    for (const body of [null, undefined, "claimed", {}, { configured: true, phase: "running" },
+    // own-answer: malformed bodies, which the door must survive
+  for (const body of [null, undefined, "claimed", {}, { configured: true, phase: "running" },
       { claimed: true }, { claimed: true, methods: null }, { claimed: true, methods: { oidc: "true" } }]) {
       expect(doorModeOf(body)).toEqual({ mode: MIXED, localAccounts: false, oidc: true });
     }

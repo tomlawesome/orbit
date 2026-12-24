@@ -13,6 +13,7 @@ import pixelmatch from "pixelmatch";
 // @ts-expect-error -- pngjs ships no declaration file and none is vendored for this project;
 // there is no `@type`/`@typedef` spelling that fixes a missing module declaration.
 import { PNG } from "pngjs";
+import { AVAILABILITY_FIXTURES } from "../../src/lib/data/fixtures/sign-in.js";
 import { settled } from "./settled.js";
 import { APP } from "./pocket-states.js";
 import { turnTourOn } from "./tour-switch.js";
@@ -389,10 +390,7 @@ const SCREENS = [
     /* UNCLAIMED: one field, one sentence, and no Sign in gate at all. */
     name: "door-claim",
     path: "/login",
-    availability: {
-      configured: true, phase: "running", contactAddress: null,
-      claimed: false, methods: { local: true, oidc: true },
-    },
+    availability: AVAILABILITY_FIXTURES.unclaimed,
     settle: () => document.body.classList.contains("lit")
       && document.body.classList.contains("showform")
       && Boolean(document.querySelector("#claimcode"))
@@ -413,10 +411,7 @@ const SCREENS = [
      */
     name: "door-identity",
     path: "/login#claim=ABCD-EFGH-2345",
-    availability: {
-      configured: true, phase: "running", contactAddress: null,
-      claimed: false, methods: { local: true, oidc: true },
-    },
+    availability: AVAILABILITY_FIXTURES.unclaimed,
     claimAccepted: true,
     settle: () => document.body.classList.contains("lit")
       && document.body.classList.contains("showform")
@@ -427,10 +422,7 @@ const SCREENS = [
     /* LOCAL-ONLY, CLAIMED: the ring holds the sign-in card outright. */
     name: "door-local",
     path: "/login",
-    availability: {
-      configured: true, phase: "running", contactAddress: null,
-      claimed: true, methods: { local: true, oidc: false, localAccounts: true },
-    },
+    availability: AVAILABILITY_FIXTURES.local,
     settle: () => document.body.classList.contains("lit")
       && document.body.classList.contains("showform")
       && Boolean(document.querySelector("#idemail"))
@@ -445,10 +437,7 @@ const SCREENS = [
      */
     name: "door-mixed",
     path: "/login",
-    availability: {
-      configured: true, phase: "running", contactAddress: null,
-      claimed: true, methods: { local: true, oidc: true, localAccounts: true },
-    },
+    availability: AVAILABILITY_FIXTURES.mixed,
     settle: () => document.body.classList.contains("lit")
       && !document.body.classList.contains("showform")
       && Boolean(document.querySelector("#gate"))
@@ -1188,7 +1177,7 @@ async function capture(
       status: 200,
       contentType: "application/json",
       body: JSON.stringify(
-        availability ?? { configured: true, phase: "running", contactAddress: null },
+        availability ?? AVAILABILITY_FIXTURES.provider,
       ),
     }),
   );

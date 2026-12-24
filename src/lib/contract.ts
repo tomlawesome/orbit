@@ -18,7 +18,7 @@ import type { DocumentHealth as EngineDocumentHealth } from "@/server/document-h
 import type { AlreadyHeld as EngineAlreadyHeld, DocumentSummary as EngineDocumentSummary, ItemDocumentSummary as EngineItemDocumentSummary } from "@/server/document-repository";
 import type { KekRotationStatus } from "@/server/documents/rotation-status";
 import type { requestHouseholdDeletion } from "@/server/household-lifecycle";
-import type { ApiCookies as EngineApiCookies, ApiEvent as EngineApiEvent, ApiHarness as EngineApiHarness, ApprovalView as EngineApprovalView, InstanceState as EngineInstanceState, InvitationAnswer as EngineInvitationAnswer, MaintenanceNotice as EngineMaintenanceNotice, SessionAnswer as EngineSessionAnswer } from "@/server/http/types";
+import type { ApiCookies as EngineApiCookies, ApiEvent as EngineApiEvent, ApiHarness as EngineApiHarness, ApprovalView as EngineApprovalView, AvailabilityAnswer as EngineAvailabilityAnswer, HealthAnswer as EngineHealthAnswer, InstanceState as EngineInstanceState, InvitationAnswer as EngineInvitationAnswer, MaintenanceNotice as EngineMaintenanceNotice, SessionAnswer as EngineSessionAnswer, SetupLinkAnswer as EngineSetupLinkAnswer, SignedOutAnswer as EngineSignedOutAnswer, SignInMethodsAnswer as EngineSignInMethodsAnswer } from "@/server/http/types";
 import type { InstanceContactSettings } from "@/server/instance-contact";
 import type { HouseholdInvitation } from "@/server/invitations";
 import type { ItemDocumentInspectionResult } from "@/server/item-document-inspection";
@@ -178,6 +178,16 @@ export type ProviderRemoval = Wire<ProviderLinkRemoval>;
 
 /** `GET /api/auth/session`, signed in. It holds the CSRF token, so no page is ever handed it whole. */
 export type SessionAnswer = EngineSessionAnswer;
+/** `GET /api/auth/session`, signed out (401). */
+export type SignedOutAnswer = EngineSignedOutAnswer;
+/** `GET /api/auth/availability`. */
+export type AvailabilityAnswer = EngineAvailabilityAnswer;
+/** `GET /api/health`. */
+export type HealthAnswer = EngineHealthAnswer;
+/** `GET /api/auth/methods`. */
+export type SignInMethodsAnswer = EngineSignInMethodsAnswer;
+/** `POST /api/admin/users/{userId}/setup-link`. */
+export type SetupLinkAnswer = EngineSetupLinkAnswer;
 /** `GET /api/instance/state`. */
 export type InstanceState = EngineInstanceState;
 /** `GET /api/maintenance`. */

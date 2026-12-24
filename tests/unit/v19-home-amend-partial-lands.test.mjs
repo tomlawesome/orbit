@@ -2,6 +2,8 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SESSION_FIXTURE } from "../../web/src/lib/data/fixtures/workspace.js";
+import { answerWith } from "../../web/src/lib/data/answer-with.js";
 
 /*
  * #1316: an amended approve that answers `partial_success` (the item is
@@ -79,7 +81,7 @@ describe("#1316: the approve's partial answer, through the data seam both screen
     vi.stubGlobal("fetch", vi.fn(async (/** @type {string} */ url, /** @type {RequestInit} */ init) => {
       const href = String(url);
       const json = (body) => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
-      if (href.includes("/api/auth/session")) return json({ user: { id: "u1" }, csrfToken: "token" });
+      if (href.includes("/api/auth/session")) return json(answerWith(SESSION_FIXTURE, { csrfToken: "token" }));
       if (href.includes("/api/imap-inbox/")) {
         return json(init?.method === "PUT" ? {} : { receipt: { draftVersion: 1, proposal: { title: "Boiler cover" } }, sections: [{ id: "s1", name: "Home" }, { id: "s2", name: "Garage" }], attachments: [] });
       }
