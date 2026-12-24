@@ -83,6 +83,22 @@ include:
   - project: ai/agent-infra
     ref: 7392eef3ae8e613e642aa42b60f7de07bfbb7a74
     file: scripts/chunks/ci-template.yml
+  # The shared release-record check (#2160, ai/agent-infra#261): its
+  # `release-record` job judges the signed record of a promotion's version
+  # against docs/releasing.md. Pinned by commit, for the reason above; `ref`,
+  # `sha` and RELEASE_RECORD_COMMIT in scripts/release-readiness.mjs, which runs
+  # the same script, are one commit and move together. What is Orbit's is set at
+  # the job below. The version command fetches the tags first: the clone has
+  # none, and without them the version is wrong. `policy` stays off: that job
+  # always fetches without file contents into a checkout the runner reuses.
+  - project: ai/agent-infra
+    ref: f1562302d231378e6d11187ae096b95a150cfda4
+    file: scripts/release-record/ci-template.yml
+    inputs:
+      sha: f1562302d231378e6d11187ae096b95a150cfda4
+      steps: 'What you do, in short'
+      policy: 'off'
+      version_command: 'git fetch --quiet --tags origin && node scripts/calculate-version.mjs --channel preview'
 
 # The template's backmerge-check names gitleaks by tag alone, and it runs on
 # back-merge MRs, which hold the protected publishing tokens. Pin it to the
@@ -1346,10 +1362,11 @@ variables:
 # Release readiness (#1860, owner 2026-11-16): first on every promotion merge
 # request, and everything else waits for it: `classify`, which has no `needs:`,
 # waits for it by stage, every job rooted at `classify` waits through it, and
-# the other jobs with no `needs:` wait by stage too. The three cheap static
-# checks (gitleaks, private-details, flake_check) keep `needs: []` and start
-# beside it (decided on #1860: under a minute each). Anything else that would
-# start beside it fails scripts/ci/release-readiness-ci.test.mjs. It runs every check scripts/release-readiness.mjs knows in one go and
+# the other jobs with no `needs:` wait by stage too. Four jobs keep `needs: []`
+# and start beside it: the three cheap static checks (gitleaks,
+# private-details, flake_check; decided on #1860: under a minute each) and
+# `release-record` below (#2160). Anything else that would start beside it
+# fails scripts/ci/release-readiness-ci.test.mjs. It runs every check scripts/release-readiness.mjs knows in one go and
 # ends with the list of every failure, so nothing long runs on a promotion that
 # was never ready (v0.3.9 lost two days to checks that only ran at the end).
 # The same script runs locally before the promotion is opened
@@ -1382,8 +1399,8 @@ release_readiness:
     - when: never
   needs: []
   variables:
-    # Full history: the record's signature is read from the last commit that
-    # touched it, and the containment check walks the target branch.
+    # Full history: the shared record check reads the last commit that touched
+    # the record, and the containment check walks the target branch.
     GIT_DEPTH: 0
   script:
     - *docker_cli
@@ -1392,6 +1409,30 @@ release_readiness:
       git fetch --quiet --tags origin \
         "+refs/heads/${CI_MERGE_REQUEST_TARGET_BRANCH_NAME}:refs/remotes/origin/${CI_MERGE_REQUEST_TARGET_BRANCH_NAME}"
       node scripts/release-readiness.mjs --target "$CI_MERGE_REQUEST_TARGET_BRANCH_NAME" --remote origin
+
+# The shared check of the signed release record (#2160), beside
+# `release_readiness` and on the same merge requests. GitLab merges this block
+# over the template's job of that name, whose script stays the template's; the
+# template forbids a before_script and an after_script here. Its default image
+# has no node, which the version command needs.
+release-record:
+  tags: [light]
+  timeout: 10m
+  image:
+    name: $NODE_IMAGE
+    entrypoint: [""]
+  needs: []
+  rules:
+    - !reference [.dev-landing, job_rule]
+    - !reference [.backmerge-skip, job_rule]
+    - *batch_intake_skip
+    - *hotfix_preview_skip
+    - *promotion_mr
+    - when: never
+  variables:
+    # Full history. With less the template fetches the rest without file
+    # contents, which can break a later job in a checkout the runner reuses.
+    GIT_DEPTH: 0
 
 # The hotfix merge request into `preview` checks that its release tag is still
 # free (#2066, owner 70a): the version is what `publish_channel` will give the

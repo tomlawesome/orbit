@@ -17,19 +17,20 @@
 // copying their logic. A lookup may throw: its check then fails with the
 // error's message, and every other check still runs.
 //
-// The release record (owner design ruling on #1860, 2026-11-16): a DCO-style
-// sign-off bound to the guide's content. docs/releases/vX.Y.Z.md carries
-// `version:`, `guide-blob:` (git blob id of docs/releasing.md), `guide-commit:`
-// (for people; not verified), one `step N:` line per numbered step of the
-// guide's "What you do, in short", and a `Signed-off-by: <name>` line, a name
-// only (the private-details hook refuses an email), that must equal the author
-// name and a Signed-off-by trailer of the last commit touching the record. Template: docs/releases/TEMPLATE.md.
+// The release record (owner design ruling on #1860, 2026-11-16): a sign-off,
+// docs/releases/vX.Y.Z.md, bound to the guide's content. Its rules live in
+// ai/agent-infra, scripts/release-record/, not here (#2160): the `release-record`
+// check fetches that script at a pinned commit, runs it only when its blob id is
+// the pinned one, and reports its verdict. The `release-record` job in
+// .gitlab-ci.yml runs the same script. Template: docs/releases/TEMPLATE.md.
 //
 // No credential's value is ever printed. Every network call and child process
 // has a time limit; running out of time fails that check.
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { ORBIT_DIGEST_TOKEN_PATTERN } from "./release-metadata-patterns.mjs";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -88,11 +89,17 @@ export const EVIDENCE_WINDOW_DAYS = 7;
 // to the cap per list, stopping at the first page that reaches past the window.
 export const PIPELINE_PAGE_SIZE = 100;
 export const PIPELINE_LIST_CAP = 200;
-export const GUIDE_PATH = "docs/releasing.md";
-export const RECORD_DIR = "docs/releases";
-export const GUIDE_CHANGED = "guide changed; re-read docs/releasing.md and regenerate the record";
-
-const STEP_STATUSES = new Set(["done", "not-needed", "after-merge"]);
+/**
+ * The shared release-record check (#2160): the ai/agent-infra commit it is
+ * fetched at and the git blob id its script must have. The include in
+ * .gitlab-ci.yml names the same commit: move all of them together.
+ */
+export const RELEASE_RECORD_COMMIT = "f1562302d231378e6d11187ae096b95a150cfda4";
+export const RELEASE_RECORD_BLOB = "00b689bdd03047febc6215cabe4d126c3d509fb1";
+const SHARED_PROJECT = "ai/agent-infra";
+const SHARED_SCRIPT_PATH = "scripts/release-record/release-record.sh";
+// The heading of docs/releasing.md that holds the steps a record must answer.
+const GUIDE_STEPS_HEADING = "What you do, in short";
 
 // --- checks -----------------------------------------------------------------
 
@@ -324,35 +331,11 @@ function checkSlowGates(gates) {
   };
 }
 
-function checkReleaseRecord(version, record, guideBlob, guideSteps) {
-  const path = `${RECORD_DIR}/${version}.md`;
-  if (!record || record.exists !== true) {
-    return {
-      ok: false,
-      message: `${path} is missing: read docs/releasing.md, copy docs/releases/TEMPLATE.md, fill one line per step and commit it with git commit --trailer "Signed-off-by: <your name>"`,
-    };
-  }
-  const problems = [...(Array.isArray(record.problems) ? record.problems : [])];
-  if (record.signed !== true) {
-    problems.push(
-      'it is not signed: its Signed-off-by line (a name, no email) must equal the author name and the Signed-off-by trailer of the last commit touching it (git commit --trailer "Signed-off-by: <your name>")',
-    );
-  }
-  if (record.guideCommit !== guideBlob) problems.push(GUIDE_CHANGED);
-  const steps = Array.isArray(record.steps) ? record.steps.map(String) : [];
-  const missing = guideSteps.filter((step) => !steps.includes(step));
-  const extra = [...new Set(steps.filter((step) => !guideSteps.includes(step)))];
-  if (extra.length > 0) problems.push(`it lists step(s) ${extra.join(", ")}, which the guide does not have: one line per guide step, no more`);
-  if (missing.length > 0) problems.push(`it leaves out guide step(s) ${missing.join(", ")}`);
-  const doubled = guideSteps.filter((step) => steps.filter((other) => other === step).length > 1);
-  if (doubled.length > 0) problems.push(`it lists guide step(s) ${doubled.join(", ")} more than once`);
-  const order = steps.filter((step) => guideSteps.includes(step));
-  if (missing.length === 0 && doubled.length === 0 && order.join() !== guideSteps.join()) {
-    problems.push(`its steps are not in the guide's order (${guideSteps.join(", ")})`);
-  }
-  return problems.length === 0
-    ? { ok: true, message: `${path} is signed, names the current docs/releasing.md and covers every step` }
-    : { ok: false, message: `${path}: ${problems.join("; ")}` };
+/** The shared check's verdict, as the lookup gives it; anything but `ok: true` with a message fails. */
+function checkSharedRecord(verdict) {
+  const message = typeof verdict?.message === "string" ? verdict.message : "";
+  if (message === "") return { ok: false, message: "the shared release-record check gave no verdict" };
+  return { ok: verdict.ok === true, message };
 }
 
 function checkGhcr(state, version) {
@@ -451,15 +434,7 @@ export async function runReadiness({ target, repoDir, lookups }) {
     "upgrade-proof": async () => checkUpgradeProof(await lookups.upgradeProof()),
     "upgrade-matrix": async () => checkUpgradeMatrix((await lookups.upgradeMatrix()) ?? {}),
     "slow-gates-green": async () => checkSlowGates(await lookups.slowGates()),
-    "release-record": async () => {
-      const tag = needVersion();
-      const [record, guideBlob, guideSteps] = await Promise.all([
-        lookups.releaseRecord(tag),
-        lookups.guideCommit(),
-        lookups.guideSteps(),
-      ]);
-      return checkReleaseRecord(tag, record, guideBlob, (guideSteps ?? []).map(String));
-    },
+    "release-record": async () => checkSharedRecord(await lookups.releaseRecord(needVersion())),
     "main-tree-equals-preview": async () =>
       (await lookups.mainTreeEqualsPreview())
         ? { ok: true, message: "main is contained in preview and the merge result's files equal the preview tip's" }
@@ -490,64 +465,6 @@ export async function runReadiness({ target, repoDir, lookups }) {
     }
   }
   return { ok: results.every((result) => result.ok), target, version, results };
-}
-
-// --- the release record and the guide ----------------------------------------
-
-/** The guide's numbered steps under "## What you do, in short", as "1", "2", ... */
-export function parseGuideSteps(guide) {
-  const lines = guide.split(/\r?\n/u);
-  const start = lines.findIndex((line) => /^## What you do, in short\s*$/u.test(line));
-  if (start === -1) throw new Error(`${GUIDE_PATH} has no "## What you do, in short" section`);
-  const steps = [];
-  for (const line of lines.slice(start + 1)) {
-    if (line.startsWith("## ")) break;
-    const match = /^(\d+)\. \S/u.exec(line);
-    if (match) steps.push(match[1]);
-  }
-  if (steps.length === 0) throw new Error(`${GUIDE_PATH} lists no numbered steps under "What you do, in short"`);
-  return steps;
-}
-
-const PLACEHOLDER = /^(?:|<[^>]*>|todo|tbd|tbc|\.\.\.|…|-|n\/a|none|x+)$/iu;
-
-/**
- * Parses a record's text. `steps` holds only well-formed step lines; a step
- * with an unknown status or empty or placeholder evidence is in `problems`
- * instead, so it also counts as left out.
- */
-export function parseReleaseRecord(text) {
-  const problems = [];
-  const field = (name) => {
-    const match = new RegExp(`^${name}:[ \\t]*(.*?)[ \\t]*$`, "mu").exec(text);
-    return match ? match[1] : null;
-  };
-  const steps = [];
-  for (const line of text.split(/\r?\n/u)) {
-    const match = /^\s*(?:[-*]\s+)?step\s+(\d+)\s*:\s*(.*?)\s*$/iu.exec(line);
-    if (!match) continue;
-    const [, id, rest] = match;
-    const status = /^([a-z-]+)\s*(?::\s*(.*))?$/u.exec(rest);
-    if (!status || !STEP_STATUSES.has(status[1])) {
-      problems.push(`step ${id} says "${rest}": it must be "done: <evidence>", "not-needed: <owner decision>" or "after-merge"`);
-      continue;
-    }
-    const evidence = (status[2] ?? "").trim();
-    if (status[1] !== "after-merge" && PLACEHOLDER.test(evidence)) {
-      problems.push(`step ${id} is ${status[1]} with no real ${status[1] === "done" ? "evidence (a link or job id)" : "owner decision"}`);
-      continue;
-    }
-    steps.push(id);
-  }
-  const signoffs = [...text.matchAll(/^Signed-off-by:[ \t]*(.+?)[ \t]*$/gmu)].map((match) => match[1]);
-  return {
-    version: field("version"),
-    guideBlob: field("guide-blob"),
-    guideCommitId: field("guide-commit"),
-    steps,
-    signoffs,
-    problems,
-  };
 }
 
 // --- real lookups --------------------------------------------------------------
@@ -626,16 +543,22 @@ export function handoffRepository(repoDir) {
   return `${GITHUB_REPOSITORY.split("/")[0]}/${match[1]}`;
 }
 
+/** The GitLab API base and the project's encoded path, read from a remote's URL. */
+function gitlabRemote(repoDir, remote) {
+  const url = git(repoDir, ["remote", "get-url", remote]);
+  const match = /^(?:https?:\/\/(?:[^@/]+@)?([^/]+)\/|git@([^:]+):)(.+?)(?:\.git)?$/u.exec(url);
+  if (!match) throw new Error(`cannot read the GitLab host from remote ${remote}`);
+  return { base: `https://${match[1] ?? match[2]}/api/v4`, project: encodeURIComponent(match[3]) };
+}
+
 /** The GitLab API base, project and credential header, from CI or the environment. Never printed. */
 function gitlabApi(repoDir, remote) {
   let base = process.env.CI_API_V4_URL;
   let project = process.env.CI_PROJECT_ID;
   if (!base || !project) {
-    const url = git(repoDir, ["remote", "get-url", remote]);
-    const match = /^(?:https?:\/\/(?:[^@/]+@)?([^/]+)\/|git@([^:]+):)(.+?)(?:\.git)?$/u.exec(url);
-    if (!match) throw new Error(`cannot read the GitLab host from remote ${remote}`);
-    base ||= `https://${match[1] ?? match[2]}/api/v4`;
-    project ||= encodeURIComponent(match[3]);
+    const own = gitlabRemote(repoDir, remote);
+    base ||= own.base;
+    project ||= own.project;
   }
   // ORBIT_REUSE_TOKEN alone in CI, as the reuse lookup reads it (#898; owner
   // 50a on #1860: the job declares `ci-read-tokens`); a read_api GITLAB_TOKEN
@@ -646,6 +569,130 @@ function gitlabApi(repoDir, remote) {
     // The token goes to this API only: a redirect would carry the header to another host.
     fetchJson(`${base.replace(/\/+$/u, "")}/projects/${project}${path}`, { "PRIVATE-TOKEN": token }, `GitLab API ${path.split("?")[0]}`, { ...options, redirect: "error" });
   return { get };
+}
+
+// --- the shared release-record check (#2160) -----------------------------------
+
+const outputLines = (text) => String(text ?? "").split("\n").map((line) => line.trim()).filter(Boolean);
+const withoutPrefix = (line) => line.replace(/^release-record: /u, "");
+
+/** Git's id for a file with these bytes, worked out here rather than taken from a reply. */
+const blobId = (bytes) => createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
+
+/** `env` with more git config pairs after the ones it already has. */
+function withGitConfig(env, pairs) {
+  const start = Number(env.GIT_CONFIG_COUNT ?? 0);
+  const added = pairs.flatMap(([key, value], n) => [[`GIT_CONFIG_KEY_${start + n}`, key], [`GIT_CONFIG_VALUE_${start + n}`, value]]);
+  return { ...env, ...Object.fromEntries(added), GIT_CONFIG_COUNT: String(start + pairs.length) };
+}
+
+/**
+ * The shared script's bytes in CI, by git with the job token, into `folder`, a
+ * new repository of its own: nothing is fetched into this checkout. The token
+ * is only in the environment of the one `git fetch`, as a header for this URL;
+ * it is in no argument, URL or file. That environment starts from scriptEnv(),
+ * so a git trace variable, which could print the header, is left out too.
+ */
+function sharedScriptFromGit(folder, { gitUrl, commit }, jobToken) {
+  const run = (args, options = {}) => {
+    const result = runWithLimit("git", args, { cwd: folder, env: scriptEnv(), timeout: GIT_TIMEOUT_MS, ...options });
+    if (result.status !== 0) {
+      throw new Error(`git ${args[0]} failed: ${outputLines(result.stderr).join(" | ") || errorText(result.error ?? `exit ${result.status}`)}`);
+    }
+    return result.stdout;
+  };
+  run(["init", "--quiet"]);
+  const header = `Authorization: Basic ${Buffer.from(`gitlab-ci-token:${jobToken}`).toString("base64")}`;
+  const env = {
+    // No redirects: one would carry the header to another host.
+    ...withGitConfig(scriptEnv(), [[`http.${gitUrl}.extraHeader`, header], ["http.followRedirects", "false"]]),
+    GIT_TERMINAL_PROMPT: "0",
+  };
+  try {
+    run(["fetch", "--depth", "1", "--no-tags", gitUrl, commit], { env });
+  } catch (error) {
+    throw new Error(`${errorText(error)}. The job token may need access: ${SHARED_PROJECT}'s job token allowlist must include ai/orbit`);
+  }
+  const fetched = run(["rev-parse", "FETCH_HEAD"]).trim();
+  if (fetched !== commit) throw new Error(`the fetch was for commit ${commit} but received ${fetched}`);
+  return run(["show", `FETCH_HEAD:${SHARED_SCRIPT_PATH}`], { encoding: "buffer" });
+}
+
+/** The shared script's bytes in a local run, from the GitLab files API with GITLAB_TOKEN. */
+async function sharedScriptFromApi({ repoDir, remote }, { commit }) {
+  const token = process.env.GITLAB_TOKEN;
+  if (!token) throw new Error("no GITLAB_TOKEN: set GITLAB_TOKEN to a read_api token");
+  const { base } = gitlabRemote(repoDir, remote);
+  const path = `/projects/${encodeURIComponent(SHARED_PROJECT)}/repository/files/${encodeURIComponent(SHARED_SCRIPT_PATH)}`;
+  let reply;
+  try {
+    reply = await fetchJson(`${base}${path}?ref=${commit}`, { "PRIVATE-TOKEN": token }, `GitLab API ${path}`, { redirect: "error" });
+  } catch (error) {
+    throw new Error(`${errorText(error)}. GITLAB_TOKEN must be a read_api token that can read ${SHARED_PROJECT}`);
+  }
+  if (reply?.encoding !== "base64" || typeof reply.content !== "string") throw new Error("the GitLab files API sent no base64 content");
+  return Buffer.from(reply.content, "base64");
+}
+
+/**
+ * Fetches agent-infra's release-record check at its pinned commit and runs it
+ * on `sourceSha`: `{ ok, message }`, its own verdict and reasons. It is run only
+ * when its bytes have the pinned blob id, and without any token. The route is
+ * git with the job token in CI and the files API elsewhere; when one fails the
+ * other is not tried. Anything but a clear verdict throws, so the check fails.
+ */
+async function sharedReleaseRecord({ repoDir, remote, sourceSha, version, sharedCheck = {} }) {
+  const { commit = RELEASE_RECORD_COMMIT, blob = RELEASE_RECORD_BLOB } = sharedCheck;
+  const folder = mkdtempSync(join(tmpdir(), "orbit-release-record-"));
+  try {
+    const script = join(folder, "release-record.sh");
+    try {
+      const jobToken = process.env.CI_JOB_TOKEN;
+      let bytes;
+      if (jobToken) {
+        const gitUrl = sharedCheck.gitUrl ?? sharedGitUrl();
+        const checkout = join(folder, "agent-infra");
+        mkdirSync(checkout);
+        bytes = sharedScriptFromGit(checkout, { gitUrl, commit }, jobToken);
+      } else {
+        bytes = await sharedScriptFromApi({ repoDir, remote }, { commit });
+      }
+      const received = blobId(bytes);
+      if (received !== blob) {
+        throw new Error(`the script's blob id must be ${blob} but is ${received}, so it was not run: check that RELEASE_RECORD_COMMIT and RELEASE_RECORD_BLOB were moved together`);
+      }
+      writeFileSync(script, bytes, { mode: 0o600 });
+    } catch (error) {
+      throw new Error(`the shared release-record check, ${SHARED_PROJECT} at ${commit}, could not be fetched and verified: ${errorText(error)}`);
+    }
+
+    // TMPDIR is this folder, so the script's own temporary files go with it even if it is killed.
+    const result = runWithLimit("sh", [script, "check", "--version", version, "--ref", sourceSha, "--steps", GUIDE_STEPS_HEADING], {
+      cwd: repoDir,
+      env: scriptEnv({ TMPDIR: folder }),
+    });
+    const said = [...outputLines(result.stdout), ...outputLines(result.stderr)].map(withoutPrefix);
+    if (result.status === 1) {
+      return { ok: false, message: said.join("; ") || "the shared release-record check refused the record without a reason" };
+    }
+    const about = `the shared release-record check, ${SHARED_PROJECT} at ${commit},`;
+    if (result.status !== 0) {
+      const how = result.status === null ? `did not finish (${result.signal ?? errorText(result.error)})` : `exited ${result.status}`;
+      throw new Error(`${about} ${how}: ${said.join("; ") || "it said nothing"}`);
+    }
+    const passed = outputLines(result.stdout).find((line) => line.startsWith(`release-record: ${version} is complete: `));
+    if (!passed) throw new Error(`${about} exited 0 but gave no verdict for ${version}: ${said.join("; ") || "it said nothing"}`);
+    return { ok: true, message: withoutPrefix(passed) };
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+}
+
+/** agent-infra's git address on the GitLab this pipeline runs on. The job token goes there, so https only. */
+function sharedGitUrl() {
+  const server = (process.env.CI_SERVER_URL ?? "").replace(/\/+$/u, "");
+  if (!/^https:\/\/[^/@]+/u.test(server)) throw new Error("CI_SERVER_URL is not an https address, so there is nowhere to send the job token");
+  return `${server}/${SHARED_PROJECT}.git`;
 }
 
 // A gate log is text, not JSON: a larger cap than a JSON reply gets.
@@ -1037,8 +1084,11 @@ function resolveDigest(reference) {
 
 const daysSince = (iso) => (Date.now() - Date.parse(iso)) / 86_400_000;
 
-/** The lookups the CLI and the job use. */
-export function realLookups({ repoDir, target, remote: requestedRemote }) {
+/**
+ * The lookups the CLI and the job use. `sharedCheck` (`{ gitUrl, commit, blob }`)
+ * is for tests: it replaces where the shared release-record check comes from.
+ */
+export function realLookups({ repoDir, target, remote: requestedRemote, sharedCheck }) {
   const remote = pickRemote(repoDir, requestedRemote);
   const targetRef = `${remote}/${target}`;
   const sourceSha =
@@ -1047,10 +1097,6 @@ export function realLookups({ repoDir, target, remote: requestedRemote }) {
     if (!gitSucceeds(repoDir, ["rev-parse", "--verify", "--quiet", `${targetRef}^{commit}`])) {
       throw new Error(`${targetRef} is not fetched: run git fetch ${remote} ${target} first`);
     }
-  };
-  const show = (path) => {
-    const result = runWithLimit("git", ["show", `HEAD:${path}`], { cwd: repoDir, timeout: GIT_TIMEOUT_MS });
-    return result.status === 0 ? result.stdout : null;
   };
   const stableTags = (tags) => {
     const retracted = new Set(JSON.parse(readFileSync(join(repoDir, "scripts", "retracted-tags.json"), "utf8")).tags);
@@ -1118,33 +1164,7 @@ export function realLookups({ repoDir, target, remote: requestedRemote }) {
     },
     slowGates: async () => slowGateEvidence({ repoDir, remote, sourceSha }),
     upgradeProof: async () => upgradeProofEvidence({ repoDir, remote, sourceSha, remoteTags }),
-    releaseRecord: async (version) => {
-      const path = `${RECORD_DIR}/${version}.md`;
-      const text = show(path);
-      if (text === null) return { exists: false, signed: false, guideCommit: null, steps: [] };
-      const record = parseReleaseRecord(text);
-      if (record.version !== version) record.problems.push(`its version: line says ${record.version ?? "nothing"}, not ${version}`);
-      let signed = false;
-      if (record.signoffs.length !== 1) {
-        record.problems.push(`it has ${record.signoffs.length} Signed-off-by lines, not one`);
-      } else if (/[@<>]/u.test(record.signoffs[0])) {
-        record.problems.push("its Signed-off-by line must be a name only, with no email");
-      } else {
-        const [author, trailers] = git(repoDir, [
-          "log", "-1", "--format=%an%x00%(trailers:key=Signed-off-by,valueonly,separator=%x01)", "HEAD", "--", path,
-        ]).split("\0");
-        const signoff = record.signoffs[0];
-        signed = author === signoff && (trailers ?? "").split("\x01").map((t) => t.trim()).includes(signoff);
-      }
-      return { exists: true, signed, guideCommit: record.guideBlob, steps: record.steps, problems: record.problems };
-    },
-    // The ruling pins the guide by blob id; the interface calls it guideCommit.
-    guideCommit: async () => git(repoDir, ["rev-parse", `HEAD:${GUIDE_PATH}`]),
-    guideSteps: async () => {
-      const guide = show(GUIDE_PATH);
-      if (guide === null) throw new Error(`${GUIDE_PATH} is not in HEAD`);
-      return parseGuideSteps(guide);
-    },
+    releaseRecord: async (version) => sharedReleaseRecord({ repoDir, remote, sourceSha, version, sharedCheck }),
     // The pre-merge form of stable-promotion-policy.mjs's evidence (which
     // needs the merge to exist already): main is an ancestor of the preview
     // tip, and the merge result's tree is the preview tip's.

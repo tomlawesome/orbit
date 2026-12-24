@@ -186,8 +186,11 @@ For a promotion into `preview` (`--target preview`):
   "fetch dev". It reads the
   pipelines API with the read-only `ORBIT_REUSE_TOKEN` in CI (the job declares
   the `ci-read-tokens` environment, as `classify` does; owner 50a on #1860);
-  locally, set `GITLAB_TOKEN` to a `read_api` token first.
-- `release-record`: the signed record below.
+  locally, set `GITLAB_TOKEN` to a `read_api` token first. That token must also
+  be able to read ai/agent-infra, for the next check.
+- `release-record`: the signed record below, judged by ai/agent-infra's shared
+  check, which the script fetches at a pinned commit (#2160). The
+  `release-record` job on the same merge requests runs the same check.
 
 For a promotion into `main` (`--target main`): `tag-free`, `changelog`,
 `in-app-notes` and `release-record` again for the version on `preview`, and:
@@ -228,32 +231,34 @@ For a promotion into `main` (`--target main`): `tag-free`, `changelog`,
 Running the checks is not proof that the guide was read, so the agent running
 the release signs a record for the version: a pre-flight checklist sign-off
 (DCO-style sign-off bound to this guide's content; owner design ruling on
-#1860). Copy [docs/releases/TEMPLATE.md](releases/TEMPLATE.md) to
+#1860). The rules for the record are those of the shared check,
+[`scripts/release-record/`](https://gitlab.tomlawson.io/ai/agent-infra/-/tree/primary/scripts/release-record)
+in ai/agent-infra. Copy [docs/releases/TEMPLATE.md](releases/TEMPLATE.md) to
 `docs/releases/vX.Y.Z.md` and fill it in:
 
 - `version:` the version, `vX.Y.Z`.
 - `guide-blob:` this guide's git blob id, `git rev-parse HEAD:docs/releasing.md`,
   and `guide-commit:` the last commit that changed it,
-  `git log -1 --format=%H -- docs/releasing.md` (for people; the check
-  verifies the blob id, which a rebase does not change).
+  `git log -1 --format=%H -- docs/releasing.md`. Both lines are required, once
+  each. The commit is for people: the check compares the blob id, which a
+  rebase does not change.
 - One `step N:` line for every numbered step of "What you do, in short", in
   order: `done: <link or job id>`, `not-needed: <the owner decision that says
-  so>`, or `after-merge` for a step that comes after the promotion.
+  so>`, or `after-merge` for a step that comes after the promotion. Each line
+  starts in the first column, in lowercase, exactly `step N: `: no bullet, no
+  indent. No other line may start with "step ". The evidence may not hold
+  `<...>` anywhere, so replace every one, brackets included.
 - `Signed-off-by: <name>`: a name only, no email (the private-details check
   refuses an email in a file or a commit message), equal to the commit's
   author name. Commit it with
   `git commit --trailer "Signed-off-by: <name>"`, which adds the same trailer
-  (`git commit -s` would add the email).
+  (`git commit -s` would add the email). The trailer must stand in the
+  message's last paragraph, and that paragraph may hold only trailers.
 
-The `release-record` check fails when the record is missing; when its
-`Signed-off-by` line is not the author name and a `Signed-off-by` trailer of the
-last commit that touched it; when `guide-blob` is not this guide's blob id in
-the tree being promoted ("guide changed; re-read docs/releasing.md and
-regenerate the record": any edit to this guide needs a new record); or when it
-leaves out, repeats or reorders a step, or a step's evidence is empty or a
-placeholder. The record is written once, on `dev`, before step 1: the
-promotion into `main` cannot change a file (step 4), so its check reads the
-same record from `preview`. Steps that come later say `after-merge`, and their
+The check lists every problem it finds and what to write instead. Any edit to
+this guide changes its blob id, so it needs a new record. The record is written
+once, on `dev`, before step 1: the promotion into `main` cannot change a file
+(step 4), so its check reads the same record from `preview`. Steps that come later say `after-merge`, and their
 evidence goes where each step says (the acceptance issue, the merge request).
 
 ### What the job cannot check

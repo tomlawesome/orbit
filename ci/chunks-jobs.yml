@@ -589,6 +589,7 @@ chunks:kit:
       scripts/ci/release-image-keep-2063.test.mjs
       scripts/ci/release-manifest-digest-2126.test.mjs
       scripts/ci/release-readiness-ci.test.mjs
+      scripts/ci/release-record-ci-2160.test.mjs
       scripts/ci/release-tokens-scope-2041.test.mjs
       scripts/ci/reuse-gate.test.mjs
       scripts/ci/reuse-lookup.test.mjs
