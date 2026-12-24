@@ -32,9 +32,9 @@ describe.each(LAYOUTS)("Documents, on the %s", (layout) => {
     expect(s.has("One document couldn’t be read. 41 others are done.")).toBe(true);
     expect(s.has("Reading text, job 4c1e")).toBe(true);
     expect(s.has("The virus scanner didn’t answer. Tried 3 times, last at 10:02")).toBe(true);
-    expect(await s.submitTwice("retry", `POST /api/admin/operations/document-jobs/${FAILED_JOB().id}`)).toEqual({ once: 1, after: 1 });
+    expect(await s.submitTwice("Retry reading text, job 4c1e", `POST /api/admin/operations/document-jobs/${FAILED_JOB().id}`)).toEqual({ once: 1, after: 1 });
     expect(s.orbit.sent[0].body).toEqual({ action: "retry", expectedStatus: "failed" });
-    expect(s.buttons("retry")).toEqual([]);
+    expect(s.buttons("Retry reading text, job 4c1e")).toEqual([]);
   });
 
   it("the recent jobs open, newest first", async () => {
@@ -48,7 +48,7 @@ describe.each(LAYOUTS)("Documents, on the %s", (layout) => {
     const places = ["9a07", "77f2", "5b10"].map((id) => words.indexOf(`job ${id}`));
     expect(places.every((at) => at >= 0), words).toBe(true);
     expect(places).toEqual([...places].sort((a, b) => a - b));
-    expect(s.has("The 25 most recent are kept.")).toBe(true);
+    expect(s.has("The 25 most recent are shown.")).toBe(true);
   });
 
   it("the largest document is changed in place, and sent once", async () => {
@@ -122,7 +122,7 @@ describe.each(LAYOUTS)("Documents, on the %s", (layout) => {
     expect(s.has("2 for each system, 10 GB in all")).toBe(true);
     expect(s.has("6 hours")).toBe(true);
     await s.press("change exports kept");
-    expect(s.has("The oldest export goes first when there’s no room.")).toBe(true);
+    expect(s.has("When a system has more than its number, the oldest goes. When all of them pass the space, the oldest downloaded one goes first.")).toBe(true);
     expect(["Keep for, in hours", "Kept per system", "Space for all of them, in GB"].map((label) => s.field(label).value)).toEqual(["6", "2", "10"]);
     await s.fill("Kept per system", "3");
     expect(await s.submitTwice("save", "POST /api/admin/archive-storage")).toEqual({ once: 1, after: 1 });

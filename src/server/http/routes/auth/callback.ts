@@ -14,7 +14,7 @@ import { provisionIdentity } from "@/lib/auth/provision";
 import { completeStepUp, isStepUpIntent, setStepUpProofCookie } from "@/lib/auth/recent-auth";
 import { issuePasswordChangeHold } from "@/lib/auth/password-change-hold";
 import { createSession, deleteSessionToken } from "@/lib/auth/session";
-import type { ApiEvent } from "@/lib/contract";
+import type { ApiEvent } from "@/server/http/types";
 import { getAuthConfig, type AuthConfig } from "@/lib/env";
 import { readInvitationCookie } from "@/server/invitations/cookie";
 import { assertKeyUsable, KeyUnavailableError, noteRefusedSignIn } from "@/server/key-state";

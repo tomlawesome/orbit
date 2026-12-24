@@ -1,6 +1,6 @@
 import { getAuthConfig } from "@/lib/env";
 import { requireSession } from "@/lib/auth/session";
-import type { ApiEvent } from "@/lib/contract";
+import type { ApiEvent } from "@/server/http/types";
 import { assertKeyUsable } from "@/server/key-state";
 import { assertOutsideMaintenance } from "@/server/maintenance";
 import { verifySenderAddress } from "@/server/mail-in/sender-addresses";

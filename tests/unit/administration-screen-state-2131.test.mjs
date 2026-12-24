@@ -488,9 +488,10 @@ describe("what an act says", () => {
     const work = vi.fn(async (/** @type {any} */ _on, /** @type {any} */ say) => { await slow.promise; say("address saved"); });
     const one = s.run("addr-u-gran", "people", work);
     const two = s.run("addr-u-gran", "people", work);
-    expect(s.busy("addr-u-gran")).toBe(false);
+    expect(s.busy("addr-u-gran"), "the button says it is out").toBe(true);
     slow.resolve();
     await Promise.all([one, two]);
+    expect(s.busy("addr-u-gran")).toBe(false);
     expect(work).toHaveBeenCalledTimes(1);
     expect(s.said.people).toEqual({ text: "Address saved", bad: false, undo: undefined });
   });
@@ -676,28 +677,35 @@ describe("a person's setup link", () => {
 });
 
 describe("hiding the recovery bundle's row", () => {
-  it("is kept for this administrator and stamps the screen", async () => {
+  const unsaved = (over = {}) => aView({ recoveryBundle: { exported: false }, ...over });
+  const shown = (/** @type {any} */ s) => s.needs.some((/** @type {any} */ row) => row.id === "bundle");
+
+  it("is kept for this administrator and takes the row away", async () => {
     calls.dismissRecoveryBundleWarning.mockResolvedValue(undefined);
-    const { s } = await started();
+    const { s } = await started({ view: unsaved() });
+    expect(shown(s)).toBe(true);
     await s.hideBundle();
     expect(calls.dismissRecoveryBundleWarning).toHaveBeenCalledTimes(1);
-    expect(s.view.user.recoveryBundleWarningDismissedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+    expect(shown(s)).toBe(false);
   });
 
   it("says it was not saved and leaves the row when the server refuses", async () => {
     calls.dismissRecoveryBundleWarning.mockRejectedValue(new Error("server said no"));
-    const { s } = await started();
+    const { s } = await started({ view: unsaved() });
     await s.hideBundle();
-    expect(s.view.user.recoveryBundleWarningDismissedAt).toBeUndefined();
+    expect(shown(s)).toBe(true);
     expect(s.said.needs).toMatchObject({ bad: true });
     /* Orbit's words first, then the server's reason (#1340); the bare reason alone is not enough. */
     expect(s.said.needs.text).toBe("Not saved — server said no");
   });
 
-  it("asks nothing when nobody is confirmed", async () => {
-    const { s } = await started({ view: aView({ user: null }) });
+  it("works when the account could not be read", async () => {
+    calls.dismissRecoveryBundleWarning.mockResolvedValue(undefined);
+    const { s } = await started({ view: unsaved({ user: null }) });
+    expect(shown(s)).toBe(true);
     await s.hideBundle();
-    expect(calls.dismissRecoveryBundleWarning).not.toHaveBeenCalled();
+    expect(calls.dismissRecoveryBundleWarning).toHaveBeenCalledTimes(1);
+    expect(shown(s)).toBe(false);
   });
 });
 

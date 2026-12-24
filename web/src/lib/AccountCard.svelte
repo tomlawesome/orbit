@@ -2,10 +2,12 @@
   import { resolve } from "$app/paths";
   import { DEFAULT_THEME } from "$lib/theme.js";
   import { SWATCHES } from "$lib/theme-swatches.js";
+  import { tourOn } from "$lib/tour/switch.js";
 
   /**
    * The account card (#1689): who is signed in, the journey nav, the five
-   * theme swatches, "watch the tour", sign out and its problem line. Chrome
+   * theme swatches, "watch the tour" (only while the tour is switched on,
+   * #1254), sign out and its problem line. Chrome
    * (every sub-screen) and home both render it, so there is one copy of the
    * markup and its styles. It is presentational: the orb, the `open` state,
    * the light dismiss and Escape stay with each host, which hands the state
@@ -76,7 +78,7 @@
     {/each}
   </div>
   <!-- Beside the theme, as on the phone (#1189). -->
-  <button class="watch" onclick={onwatch}>↻ watch the tour</button>
+  {#if tourOn()}<button class="watch" onclick={onwatch}>↻ watch the tour</button>{/if}
   <!-- One press to leave, and it revokes the session before a single frame of
        the descent is drawn (§15). -->
   <button class="signout" onclick={signOut.press} disabled={signOut.signingOut}>sign out →</button>

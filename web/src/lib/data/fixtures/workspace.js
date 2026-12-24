@@ -36,6 +36,7 @@ export const SESSION_FIXTURE = {
  * each wearing its icon and accent: Home, Vehicles, Devices, Services (#1769).
  * A test that needs more (an empty, removable section, or two sections that
  * share a colour) adds it in its own setup, as a household that added one.
+ * @type {import("orbit/lib/contract").WorkspaceSection[]}
  */
 const HARLOW_SECTIONS = [
   { id: "s-home", name: "Home", icon: "home", accent: "sage", visible: true },
@@ -44,7 +45,10 @@ const HARLOW_SECTIONS = [
   { id: "s-services", name: "Services", icon: "service", accent: "plum", visible: true },
 ];
 
-/** The primary household's items — the manifest and dial of the design. */
+/**
+ * The primary household's items — the manifest and dial of the design.
+ * @type {import("orbit/lib/contract").WorkspaceItem[]}
+ */
 const HARLOW_ITEMS = [
   {
     id: "i-gutter", title: "Gutter clearing", sectionId: "s-home", status: "active", importance: "high",
@@ -106,16 +110,16 @@ const HARLOW_ITEMS = [
  * so #461 gave these items their words without moving either. */
 /**
  * @param {string} prefix
- * @param {[string, string, string, number, Record<string, unknown>?][]} specs
+ * @param {[string, string, string, number, string?][]} specs  title, section, due date, cost, and a subtype other than "service"
+ * @returns {import("orbit/lib/contract").WorkspaceItem[]}
  */
 function distantItems(prefix, specs) {
-  return specs.map(([title, sectionId, dueDate, costMinor, extra], index) => ({
+  return specs.map(([title, sectionId, dueDate, costMinor, subtype = "service"], index) => ({
     id: `${prefix}-${index}`, title, sectionId,
-    status: "active", subtype: "service", scheduleKind: "service",
+    status: "active", subtype, scheduleKind: "service",
     costMinor, currency: "GBP",
     dueDate, recurrenceMonths: 12, reminderDays: [14],
     version: 1, updatedAt: "2026-06-01T00:00:00.000Z",
-    ...(extra ?? {}),
   }));
 }
 
@@ -126,10 +130,14 @@ function distantItems(prefix, specs) {
  * ignores it on live data, which never has one (#1357). */
 export const WORKSPACE_FIXTURE_TODAY = "2026-08-13";
 
-/* Exactly what the engine would send: contract.test checks it against
-   workspaceSchema (#1357). Suggestions are no field of it: the suggestion row
-   and its dial ring derive from the review inbox's own receipts
-   (fixtures/inbox.js via /api/imap-inbox, #454). */
+/**
+ * What the engine would send, checked against workspaceSchema by contract.test
+ * (#1357), except each household's `today`, which the schema leaves optional:
+ * WORKSPACE_FIXTURE_TODAY above stands in for it. Suggestions are no field of it: the suggestion row
+ * and its dial ring derive from the review inbox's own receipts
+ * (fixtures/inbox.js via /api/imap-inbox, #454).
+ * @type {import("orbit/lib/contract").Workspace}
+ */
 export const WORKSPACE_FIXTURE = {
   /* The engine's WORKSPACE_VERSION (src/lib/workspace.ts). Written out, not
      imported: browser code may not import the engine (ADR-0034), and
@@ -137,15 +145,19 @@ export const WORKSPACE_FIXTURE = {
   version: 1,
   activeHouseholdId: "hh-harlow-1",
   householdLanding: "active",
+  recoverableHouseholds: [],
+  visibleHouseholds: [],
   households: [
     {
       id: "hh-harlow-1", name: "Harlow Home", timezone: "Europe/London",
       currency: "GBP", memberCount: 2, canManage: true, onboardingComplete: true,
+      importInProgress: false, readNotificationIds: [], dismissedNotificationIds: [],
       sections: HARLOW_SECTIONS, items: HARLOW_ITEMS, activities: [],
     },
     {
       id: "hh-seaside-4551", name: "Seaside Cottage", timezone: "Europe/London",
       currency: "GBP", memberCount: 3, canManage: false, onboardingComplete: true,
+      importInProgress: false, readNotificationIds: [], dismissedNotificationIds: [],
       sections: [
         { id: "s-home", name: "Home", icon: "home", accent: "sage", visible: true },
         { id: "s-outside", name: "Outside", icon: "service", accent: "plum", visible: true },
@@ -160,6 +172,7 @@ export const WORKSPACE_FIXTURE = {
     {
       id: "hh-mumdad-2480", name: "Mum & Dad’s", timezone: "Europe/London",
       currency: "GBP", memberCount: 2, canManage: false, onboardingComplete: true,
+      importInProgress: false, readNotificationIds: [], dismissedNotificationIds: [],
       sections: [
         { id: "s-home", name: "Home", icon: "home", accent: "sage", visible: true },
         { id: "s-devices", name: "Devices", icon: "device", accent: "sand", visible: true },
@@ -173,20 +186,21 @@ export const WORKSPACE_FIXTURE = {
     {
       id: "hh-narrow-15033", name: "The Narrowboat", timezone: "Europe/London",
       currency: "GBP", memberCount: 1, canManage: false, onboardingComplete: true,
+      importInProgress: false, readNotificationIds: [], dismissedNotificationIds: [],
       sections: [
         { id: "s-boat", name: "Boat", icon: "vehicle", accent: "blue", visible: true },
         { id: "s-cert", name: "Certification", icon: "calendar", accent: "coral", visible: true },
       ],
       items: distantItems("i-narrow", [
         ["Hull blacking", "s-boat", "2026-12-11", 55000],
-        ["Boat Safety Scheme examination", "s-cert", "2026-09-27", 18000,
-          { subtype: "inspection", scheduleKind: "service" }],
+        ["Boat Safety Scheme examination", "s-cert", "2026-09-27", 18000, "inspection"],
       ]),
       activities: [],
     },
     {
       id: "hh-grans-1307", name: "Gran’s Flat", timezone: "Europe/London",
       currency: "GBP", memberCount: 2, canManage: false, onboardingComplete: true,
+      importInProgress: false, readNotificationIds: [], dismissedNotificationIds: [],
       sections: [{ id: "s-home", name: "Home", icon: "home", accent: "sage", visible: true }],
       items: distantItems("i-grans", [
         ["Boiler service — Gran’s", "s-home", "2026-08-23", 9500],
@@ -207,11 +221,13 @@ export const WORKSPACE_FIXTURE = {
  * the Car MOT and fails. Not in WORKSPACE_FIXTURE: the sample is what every
  * pixel screen is measured against. A browser that asks for the `import-closed`
  * scene (web/src/lib/server/fixture-scenes.js) has it in Harlow Home's place.
+ * @type {import("orbit/lib/contract").Household}
  */
 export const IMPORT_CLOSED_HOUSEHOLD_FIXTURE = {
   id: "hh-harlow-1", name: "Harlow Home", timezone: "Europe/London",
   currency: "GBP", memberCount: 2, canManage: false, onboardingComplete: true,
-  importInProgress: true, sections: HARLOW_SECTIONS, items: HARLOW_ITEMS, activities: [],
+  importInProgress: true, readNotificationIds: [], dismissedNotificationIds: [],
+  sections: HARLOW_SECTIONS, items: HARLOW_ITEMS, activities: [],
 };
 
 /**
@@ -221,6 +237,7 @@ export const IMPORT_CLOSED_HOUSEHOLD_FIXTURE = {
  * inbox's papers and the sections' counts are measured against. A browser that
  * asks for the `archived-item` scene (web/src/lib/server/fixture-scenes.js)
  * has them added to Harlow Home.
+ * @type {import("orbit/lib/contract").WorkspaceItem}
  */
 export const ARCHIVED_ITEM_FIXTURE = {
   id: "i-archived", title: "Washing machine warranty", sectionId: "s-devices", status: "archived",
@@ -228,56 +245,59 @@ export const ARCHIVED_ITEM_FIXTURE = {
   version: 2, updatedAt: "2026-05-02T09:00:00.000Z",
 };
 
-/** The archived item's paper, in the DocumentSummary shape DOCUMENTS_FIXTURE holds. */
+/**
+ * The archived item's paper, in the shape DOCUMENTS_FIXTURE holds.
+ * @type {import("orbit/lib/contract").ItemDocumentSummary[]}
+ */
 export const ARCHIVED_DOCUMENTS_FIXTURE = [
   {
     id: "d-archived-proving", itemId: "i-archived", displayName: "archived-proving.pdf",
-    mediaType: "application/pdf", sizeBytes: 61440, lifecycle: "stored",
+    mediaType: "application/pdf", sizeBytes: 61440, lifecycle: "available",
     scanStatus: "clean", availableAt: "2026-05-02T09:00:00.000Z",
     deleteAfter: null, ready: true, failureCode: null, recoverable: false,
-    recoveryExpiresAt: null, recoveryStatus: null,
+    recoveryExpiresAt: null, recoveryStatus: null, pageCount: null, scanHeld: false,
   },
 ];
 
 /**
- * Per-item documents, in the DocumentSummary shape
+ * Per-item documents, in the ItemDocumentSummary shape
  * `GET /api/households/{householdId}/items/{itemId}/documents` answers
  * (src/server/document-repository.ts). Sizes and dates are chosen so the
  * client-side meta formatting reproduces the design's strings exactly
  * ("added 12 Jun · 240 KB").
- * @type {Record<string, (import('../workspace.js').DocumentSummary & { recoveryExpiresAt?: ?string, recoveryStatus?: ?string })[]>}
+ * @type {Record<string, import("orbit/lib/contract").ItemDocumentSummary[]>}
  */
 export const DOCUMENTS_FIXTURE = {
   "i-mot": [
     {
       id: "d-mot-cert", itemId: "i-mot", displayName: "MOT certificate 2025",
-      mediaType: "application/pdf", sizeBytes: 245760, lifecycle: "stored",
+      mediaType: "application/pdf", sizeBytes: 245760, lifecycle: "available",
       scanStatus: "clean", availableAt: "2026-06-12T10:30:00.000Z",
       deleteAfter: null, ready: true, failureCode: null, recoverable: false,
-      recoveryExpiresAt: null, recoveryStatus: null,
+      recoveryExpiresAt: null, recoveryStatus: null, pageCount: null, scanHeld: false,
     },
     {
       id: "d-mot-history", itemId: "i-mot", displayName: "Service history",
-      mediaType: "application/pdf", sizeBytes: 90112, lifecycle: "stored",
+      mediaType: "application/pdf", sizeBytes: 90112, lifecycle: "available",
       scanStatus: "clean", availableAt: "2026-06-12T10:31:00.000Z",
       deleteAfter: null, ready: true, failureCode: null, recoverable: false,
-      recoveryExpiresAt: null, recoveryStatus: null,
+      recoveryExpiresAt: null, recoveryStatus: null, pageCount: null, scanHeld: false,
     },
   ],
   "i-svc": [
     {
       id: "d-svc-invoice", itemId: "i-svc", displayName: "service-invoice-2026.pdf",
-      mediaType: "application/pdf", sizeBytes: 245760, lifecycle: "stored",
+      mediaType: "application/pdf", sizeBytes: 245760, lifecycle: "available",
       scanStatus: "clean", availableAt: "2026-06-12T10:35:00.000Z",
       deleteAfter: null, ready: true, failureCode: null, recoverable: false,
-      recoveryExpiresAt: null, recoveryStatus: null,
+      recoveryExpiresAt: null, recoveryStatus: null, pageCount: null, scanHeld: false,
     },
     {
       id: "d-svc-checklist", itemId: "i-svc", displayName: "service-checklist.pdf",
-      mediaType: "application/pdf", sizeBytes: 90112, lifecycle: "stored",
+      mediaType: "application/pdf", sizeBytes: 90112, lifecycle: "available",
       scanStatus: "clean", availableAt: "2026-06-12T10:36:00.000Z",
       deleteAfter: null, ready: true, failureCode: null, recoverable: false,
-      recoveryExpiresAt: null, recoveryStatus: null,
+      recoveryExpiresAt: null, recoveryStatus: null, pageCount: null, scanHeld: false,
     },
   ],
 };
@@ -289,7 +309,7 @@ export const DOCUMENTS_FIXTURE = {
  * route lists them after the item's own, and the content routes find them by
  * id. Fake files with fake names, never real content.
  *
- *   d-svc-three-page  "three-page-proving.pdf": stored, clean, ready, three
+ *   d-svc-three-page  "three-page-proving.pdf": available, clean, ready, three
  *                     pages (PROVING_PAGE_COUNTS), so the reader and the card
  *                     have a page to turn to.
  *   d-svc-removed     "removed-proving.pdf": pending_deletion, kept 30 days
@@ -298,33 +318,31 @@ export const DOCUMENTS_FIXTURE = {
  *   d-svc-held        "held-proving.pdf" (#1419): scanning, not ready, and
  *                     held while the virus scanner is down (`scanHeld`), so
  *                     its row says `waiting` and its card the held line.
- * @type {Record<string, (import('../workspace.js').DocumentSummary & { recoveryExpiresAt?: ?string, recoveryStatus?: ?string })[]>}
+ * @type {Record<string, import("orbit/lib/contract").ItemDocumentSummary[]>}
  */
 export const PROVING_DOCUMENTS_FIXTURE = {
   "i-svc": [
     {
       id: "d-svc-three-page", itemId: "i-svc", displayName: "three-page-proving.pdf",
-      mediaType: "application/pdf", sizeBytes: 131072, lifecycle: "stored",
+      mediaType: "application/pdf", sizeBytes: 131072, lifecycle: "available",
       scanStatus: "clean", availableAt: "2026-06-12T10:37:00.000Z",
       deleteAfter: null, ready: true, failureCode: null, recoverable: false,
-      recoveryExpiresAt: null, recoveryStatus: null,
-      pageCount: 3,
+      recoveryExpiresAt: null, recoveryStatus: null, pageCount: 3, scanHeld: false,
     },
     {
       id: "d-svc-removed", itemId: "i-svc", displayName: "removed-proving.pdf",
       mediaType: "application/pdf", sizeBytes: 65536, lifecycle: "pending_deletion",
       scanStatus: "clean", availableAt: "2026-06-12T10:38:00.000Z",
       deleteAfter: "2026-09-11T09:00:00.000Z", ready: true, failureCode: null, recoverable: false,
-      recoveryExpiresAt: null, recoveryStatus: null,
+      recoveryExpiresAt: null, recoveryStatus: null, pageCount: null, scanHeld: false,
     },
     {
       id: "d-svc-held", itemId: "i-svc", displayName: "held-proving.pdf",
       mediaType: "application/pdf", sizeBytes: 49152, lifecycle: "scanning",
-      /* null, as the server sends it until a paper is available; the
-         client's DocumentSummary types it as always a string. */
-      scanStatus: "error", availableAt: /** @type {string} */ (/** @type {unknown} */ (null)),
+      /* availableAt is null, as the server sends it until a paper is available. */
+      scanStatus: "error", availableAt: null,
       deleteAfter: null, ready: false, scanHeld: true, failureCode: "scanner_unavailable", recoverable: true,
-      recoveryExpiresAt: "2026-06-13T10:39:00.000Z", recoveryStatus: "retrying",
+      recoveryExpiresAt: "2026-06-13T10:39:00.000Z", recoveryStatus: "retrying", pageCount: null,
     },
   ],
 };

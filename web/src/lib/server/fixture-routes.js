@@ -57,7 +57,7 @@ async function archiveStorage() {
           maxTotalGigabytes: [ARCHIVE_TOTAL_GIB_MIN, ARCHIVE_TOTAL_GIB_MAX],
         },
         version: 1,
-        updatedAt: null,
+        updatedAt: "2026-08-13T12:00:00.000Z",
       },
     },
     NO_STORE,
@@ -75,7 +75,7 @@ async function mailLimit() {
         minBytes: MAIL_LIMIT_MIN_MEGABYTES * MIB,
         ceilingBytes: MAIL_LIMIT_MAX_MEGABYTES * MIB,
         version: 1,
-        updatedAt: null,
+        updatedAt: "2026-08-13T12:00:00.000Z",
       },
     },
     NO_STORE,
@@ -93,7 +93,7 @@ async function uploadLimit() {
         minBytes: UPLOAD_LIMIT_MIN_MEGABYTES * MIB,
         ceilingBytes: UPLOAD_LIMIT_MAX_MEGABYTES * MIB,
         version: 1,
-        updatedAt: null,
+        updatedAt: "2026-08-13T12:00:00.000Z",
       },
     },
     NO_STORE,
@@ -369,7 +369,7 @@ export const fixtureRoutes = {
   /* "A settable address, not yet set". Without it the read throws with no
      database, the screen renders the row without its one act, and the
      fidelity gate photographs a card the sheet does not draw. */
-  "/api/admin/contact": { GET: () => json({ contact: { address: null, version: 1, updatedAt: null } }, NO_STORE) },
+  "/api/admin/contact": { GET: () => json({ contact: { address: null, version: 1, updatedAt: "2026-08-13T12:00:00.000Z" } }, NO_STORE) },
   "/api/admin/documents/health": { GET: () => json(ADMIN_DOCUMENT_HEALTH_FIXTURE, NO_STORE) },
   "/api/admin/documents/rotation": { GET: () => json(ADMIN_ROTATION_FIXTURE, NO_STORE) },
   "/api/admin/health": { GET: () => json(ADMIN_HEALTH_FIXTURE, NO_STORE) },
