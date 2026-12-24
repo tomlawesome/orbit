@@ -938,6 +938,7 @@ chunks:kit:
       scripts/repair-staging-tombstone-2023.test.mjs
       scripts/repair.update-not-ready-2050.test.mjs
       scripts/update-repair-no-loop-2170.test.mjs
+      scripts/update-repair-no-loop-kill-2170.test.mjs
       EOF
     - *chunk_node_run
   artifacts:
