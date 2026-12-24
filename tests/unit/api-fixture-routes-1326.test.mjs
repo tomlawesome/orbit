@@ -504,12 +504,16 @@ describe("fixture answers of the household-data routes (#1326, slice 3)", () => 
     });
 
     it("keeps the last sections.replace in its own cookie for a browser that asked for keep-saves", async () => {
-      const sections = [{ id: "s-home", name: "Home", icon: "home", accent: "blue" }];
+      const sections = [{ id: "s-home", name: "House", icon: "home", accent: "sage", visible: true }];
       const command = { type: "sections.replace", householdId: "hh-harlow-1", sections };
       const { event, sets } = eventFor(COMMANDS_ID, { method: "POST", body: command, cookies: keepSaves });
       const { response } = await answer(COMMANDS_ID, "POST", event);
       expect(response.status).toBe(200);
-      expect(sets.map(([name]) => name)).toEqual(sets.length ? ["orbit-fixture-sections"] : []);
+      expect(sets).toHaveLength(1);
+      const [[name, value, options]] = sets;
+      expect(name).toBe("orbit-fixture-sections");
+      expect(options).toEqual(COOKIE);
+      expect(JSON.parse(value)).toEqual({ householdId: "hh-harlow-1", sections });
     });
 
     it("answers a body the engine's parse refuses, and one that is no JSON, as the sample workspace too: a fixture never refuses a real save, and keeps nothing", async () => {
