@@ -1399,3 +1399,7 @@ timeout on this one case rather than a global raise.
 ## web/tests/rig/archive-card-1354.spec.js:257 — rig-webkit-desktop
 
 - 2026-12-24 · dev 7c83e2a6f · nightly pipeline 8382 / rig_webkit 1/4 (job 100586) · flaky: "The archive could not be written" was not visible within 15 s (attempt 0 took 39.9 s); passed on the in-job retry (40.2 s). The same job was slow throughout, but whether anything beyond load is involved is not settled. No fix claimed. First sighting.
+
+## scripts/clamav-first-update.test.mjs "ClamAV first signature update before clamd starts (#1295) > still downloads the main database with no time limit, after the bounded update, when only a daily file is present"
+
+- 2026-12-24 · !1655 feat/v0314 f479133e3 · pipeline 8359 / test:node:scripts (job 100298, retried as job 100538) · for `daily.cld`, the second stand-in download logged its start and never its end, so clamd's stand-in never started. The log shows about 7 s around this test where its neighbours took under 1 s, which fits the helper's own 6 s limit ending the script on a loaded runner; not proven, since the test does not print how the script ended. The change touches neither the file nor the entrypoint. First sighting.
