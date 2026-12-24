@@ -20,6 +20,7 @@ import { hashPassword } from "@/lib/auth/password";
 import { getAuthConfig } from "@/lib/env";
 import { createLocalUser, issueSetupToken } from "@/server/local-credentials";
 import { actorFor, ORIGIN } from "./support/auth";
+import { useCheapPasswordHashing } from "./support/cheap-password-hashing";
 import { cleanupIntegrationEnvironment } from "./support/fixtures";
 import { clearSending, setUpSending } from "./support/mail-sending-1629";
 import { callRoute, loadRoute, type RouteHandler } from "./support/request-event";
@@ -40,6 +41,8 @@ vi.mock("nodemailer", () => {
   });
   return { default: { createTransport }, createTransport };
 });
+
+useCheapPasswordHashing();
 
 const { POST: signIn } = await loadRoute("auth/local/login");
 const { POST: collect } = await loadRoute("auth/local/login/pending");

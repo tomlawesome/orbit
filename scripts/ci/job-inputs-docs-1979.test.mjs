@@ -68,7 +68,7 @@ const NAMED_NOT_READ = [
     path: "docs/adr-notes/295-install-port-plan.md",
     mentions: [
       "src/lib/target-identity.test.ts:18",
-      "src/lib/install-transaction.test.ts:29",
+      "src/lib/install-transaction.test.ts:30",
       "src/lib/database-volume-safety.test.ts:19",
     ],
     reason: "named in a code comment as background; never opened",
@@ -127,8 +127,8 @@ const NAMED_NOT_READ = [
       "scripts/ci/backmerge-skip-adoption.test.mjs:173",
       "scripts/ci/rig-flaky-report.test.mjs:12",
       "scripts/ci/rig-flaky-report.test.mjs:157",
-      "scripts/browser-reach-honesty-1953.test.mjs:255",
       "scripts/browser-reach-honesty-1953.test.mjs:257",
+      "scripts/browser-reach-honesty-1953.test.mjs:259",
       "scripts/classify-browser-reach-1953.test.mjs:31",
       "scripts/release-readiness-lookups.test.mjs:1075",
       "scripts/release-readiness-lookups.test.mjs:1077",
@@ -150,6 +150,8 @@ const NAMED_NOT_READ = [
 const root = new URL("../../", import.meta.url);
 const repoPath = (path) => new URL(path, root);
 
+// Reads every test file, which `vitest list` finds (#2128).
+// chunk-inputs: **
 function fastTestFiles() {
   const listed = execFileSync("npx", ["vitest", "list", "--filesOnly", "--project", "default"], {
     cwd: root,

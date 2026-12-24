@@ -11,6 +11,7 @@
  */
 
 import { finiteMotionSettled } from "./finite-motion.js";
+import { turnTourOn } from "./tour-switch.js";
 import { MAIL_SETUP_MAILBOX, MAIL_SETUP_NO_MAILBOX, MAIL_SETUP_SCENES } from "./mail-setup-scenes.js";
 
 /* Same app the fidelity gate photographs (playwright.config.js webServer). */
@@ -198,7 +199,7 @@ const MAILBOX = {
 
 /**
  * Administration with a system on the clock, two jobs and every alert, as
- * the mounted page's tests stand it up (tests/unit/pocket-administration.test.mjs,
+ * the mounted page's tests stand it up (tests/unit/administration-*-2131.test.mjs,
  * its mountAdmin); with `mailbox`, a configured mailbox as well; with
  * `mail`, one of the Mail card's scenes (#1629, MAIL_SETUP_SCENES).
  * @param {Page} page
@@ -207,7 +208,7 @@ const MAILBOX = {
 async function administration(page, options) {
   await stageAdministration(page, options);
   await go(page, "/administration");
-  await page.waitForSelector(".ad-pocket [data-ad=people] .p-row");
+  await page.getByRole("button", { name: /^People/ }).waitFor();
 }
 
 /**
@@ -250,8 +251,25 @@ export async function stageAdministration(page, { mailbox = false, recoverable =
     route.fulfill({ json: { recoveryBundle: { exported: false, exportedAt: null, rotationCompletedAt: null } } }));
 }
 
-/** @param {Page} page @param {string} text */
-const adButton = (page, text) => page.locator(".ad-pocket button:visible", { hasText: text }).first();
+/** Opens one of administration's sections from its list. @param {Page} page @param {string} title */
+async function adSection(page, title) {
+  await page.getByRole("button", { name: new RegExp(`^${title}`) }).click();
+  await page.getByRole("heading", { name: title, exact: true }).waitFor();
+  await settle(page);
+}
+/** Opens a section and presses one button in it. @param {Page} page @param {string} title @param {string | RegExp} name @param {Parameters<typeof administration>[1]} [options] */
+async function adPress(page, title, name, options) {
+  await administration(page, options);
+  await adSection(page, title);
+  await page.getByRole("button", { name }).first().click();
+  await settle(page);
+}
+/** Opens Emma's page, and one of her actions. @param {Page} page @param {RegExp} [action] */
+async function adPerson(page, action) {
+  await adPress(page, "People", /^Emma Harlow/);
+  if (action) await page.getByRole("complementary", { name: "Emma Harlow" }).getByRole("button", { name: action }).click();
+  await settle(page);
+}
 
 /** @type {PhoneState[]} */
 export const SIGNED_IN = [
@@ -366,6 +384,7 @@ export const SIGNED_IN = [
      `tourSeenAt: null`), driven headless through the design's own review
      hooks (film.js's `window.__chapters`/`__jump`/`__hold`/`__pause`). */
   { route: "/home", state: "film-rest", reach: async (page) => {
+    await turnTourOn(page);
     await page.route("**/api/settings/tour", (route) =>
       route.fulfill({ status: 200, contentType: "application/json", body: '{"tour":{"tourSeenAt":null}}' }));
     await go(page, "/home");
@@ -374,6 +393,7 @@ export const SIGNED_IN = [
     await settle(page);
   } },
   { route: "/home", state: "film-hatch", reach: async (page) => {
+    await turnTourOn(page);
     await page.route("**/api/settings/tour", (route) =>
       route.fulfill({ status: 200, contentType: "application/json", body: '{"tour":{"tourSeenAt":null}}' }));
     await go(page, "/home");
@@ -386,6 +406,7 @@ export const SIGNED_IN = [
     await settle(page);
   } },
   { route: "/home", state: "film-create", reach: async (page) => {
+    await turnTourOn(page);
     await page.route("**/api/settings/tour", (route) =>
       route.fulfill({ status: 200, contentType: "application/json", body: '{"tour":{"tourSeenAt":null}}' }));
     await go(page, "/home");
@@ -705,109 +726,38 @@ export const SIGNED_IN = [
     await go(page, "/settings#mail");
   } },
 
-  /* /administration: every card, its sheets and its swipes */
+  /* /administration: the list, each section's page, and what opens in them (#2131) */
   { route: "/administration", state: "rest", reach: administration },
   { route: "/administration", state: "hatch", reach: async (page) => { await administration(page); await hatch(page); } },
-  { route: "/administration", state: "person-open", reach: async (page) => {
-    await administration(page);
-    await openRow(page, row(page, "[data-ad=people]", "Emma Harlow"));
+  { route: "/administration", state: "people", reach: async (page) => { await administration(page); await adSection(page, "People"); } },
+  { route: "/administration", state: "person-open", reach: (page) => adPerson(page) },
+  { route: "/administration", state: "person-address-form", reach: (page) => adPerson(page, /^Change address/) },
+  { route: "/administration", state: "person-setup-link-form", reach: (page) => adPerson(page, /^Send a new setup link/) },
+  { route: "/administration", state: "person-place-form", reach: (page) => adPerson(page, /^Place in a system/) },
+  { route: "/administration", state: "person-disable-asked", reach: (page) => adPerson(page, /^Disable/) },
+  { route: "/administration", state: "invite-form", reach: (page) => adPress(page, "People", "invite someone") },
+  { route: "/administration", state: "systems", reach: async (page) => { await administration(page); await adSection(page, "Systems"); } },
+  { route: "/administration", state: "new-system-form", reach: (page) => adPress(page, "Systems", "new system") },
+  { route: "/administration", state: "delete-system-asked", reach: (page) => adPress(page, "Systems", /^delete now…/) },
+  { route: "/administration", state: "mail-set-up", reach: async (page) => { await administration(page, { mail: "set-up" }); await adSection(page, "Mail"); } },
+  { route: "/administration", state: "mail-fresh", reach: async (page) => { await administration(page, { mail: "fresh" }); await adSection(page, "Mail"); } },
+  { route: "/administration", state: "mailbox-form", reach: (page) => adPress(page, "Mail", "change mailbox…", { mailbox: true }) },
+  { route: "/administration", state: "mailbox-more", reach: (page) => adPress(page, "Mail", "More for the mailbox", { mailbox: true }) },
+  { route: "/administration", state: "every-address-asked", reach: async (page) => {
+    await adPress(page, "Mail", "More for the mailbox", { mailbox: true });
+    await page.getByRole("button", { name: /^Change every system’s address/ }).click();
+    await settle(page);
   } },
-  { route: "/administration", state: "invite-sheet", reach: async (page) => {
-    await administration(page);
-    await adButton(page, "invite someone").click();
-    await sheetUp(page);
+  { route: "/administration", state: "sending-form", reach: (page) => adPress(page, "Mail", "change sending…", { mail: "set-up" }) },
+  { route: "/administration", state: "sending-form-another", reach: async (page) => {
+    await adPress(page, "Mail", "set up sending", { mail: "mailbox-only" });
+    await page.getByRole("button", { name: "Another account" }).click();
+    await settle(page);
   } },
-  { route: "/administration", state: "setup-link-sheet", reach: async (page) => {
-    await administration(page);
-    const emma = row(page, "[data-ad=people]", "Emma Harlow");
-    await openRow(page, emma);
-    await emma.getByRole("button", { name: /setup link/ }).click();
-    await sheetUp(page);
-  } },
-  { route: "/administration", state: "place-sheet", reach: async (page) => {
-    await administration(page);
-    const emma = row(page, "[data-ad=people]", "Emma Harlow");
-    await openRow(page, emma);
-    await emma.getByRole("button", { name: /^Place/ }).click();
-    await sheetUp(page);
-  } },
-  { route: "/administration", state: "new-system-sheet", reach: async (page) => {
-    await administration(page);
-    await adButton(page, "new system").click();
-    await sheetUp(page);
-  } },
-  { route: "/administration", state: "clock-open", reach: async (page) => {
-    await administration(page);
-    await openRow(page, row(page, "[data-ad=systems]", "Aunt May"));
-  } },
-  { route: "/administration", state: "delete-system-sheet", reach: async (page) => {
-    await administration(page);
-    const gone = row(page, "[data-ad=systems]", "Aunt May");
-    await openRow(page, gone);
-    await gone.locator("[data-row-acts] .arm").click();
-    await gone.locator("[data-row-acts] .arm").click();
-    await sheetUp(page);
-  } },
-  { route: "/administration", state: "contact-sheet", reach: async (page) => {
-    await administration(page);
-    await row(page, "[data-ad=contact]", "").locator("[data-row-face]").click();
-    await sheetUp(page);
-  } },
-  { route: "/administration", state: "mailbox-configured", reach: async (page) => {
-    await administration(page, { mailbox: true });
-    await page.locator("[data-ad=mail]").scrollIntoViewIfNeeded();
-  } },
-  { route: "/administration", state: "remove-credential-armed", reach: async (page) => {
-    await administration(page, { mailbox: true });
-    await adButton(page, "remove credential").click();
-  } },
-  { route: "/administration", state: "rotate-addresses-sheet", reach: async (page) => {
-    await administration(page, { mailbox: true });
-    await row(page, "[data-ad=mail]", "every address").locator("[data-row-face]").click();
-    await sheetUp(page);
-  } },
-  { route: "/administration", state: "rotate-password-sheet", reach: async (page) => {
-    await administration(page, { mailbox: true });
-    await adButton(page, "rotate password").click();
-    await sheetUp(page);
-  } },
-  { route: "/administration", state: "mailbox-sheet", reach: async (page) => {
-    await administration(page, { mailbox: true });
-    await adButton(page, "change mailbox").click();
-    await sheetUp(page);
-  } },
-  /* The Mail card's phone scenes (#1629, design/v19/mail-setup/round-1 J):
-     sending through the mailbox account, nothing set up, and the sending
-     sheet with each choice. */
-  { route: "/administration", state: "mail-set-up", reach: async (page) => {
-    await administration(page, { mail: "set-up" });
-    await page.locator("[data-ad=mail]").scrollIntoViewIfNeeded();
-  } },
-  { route: "/administration", state: "mail-fresh", reach: async (page) => {
-    await administration(page, { mail: "fresh" });
-    await page.locator("[data-ad=mail]").scrollIntoViewIfNeeded();
-  } },
-  { route: "/administration", state: "sending-sheet", reach: async (page) => {
-    await administration(page, { mail: "set-up" });
-    await adButton(page, "change sending").click();
-    await sheetUp(page);
-  } },
-  { route: "/administration", state: "sending-sheet-another", reach: async (page) => {
-    await administration(page, { mail: "mailbox-only" });
-    await adButton(page, "set up sending").click();
-    await sheetUp(page);
-    await page.getByRole("tab", { name: "another account" }).click();
-  } },
-  { route: "/administration", state: "service-sheet", reach: async (page) => {
-    await administration(page);
-    await row(page, "[data-ad=operations]", "orbit-app").locator("[data-row-face]").click();
-    await sheetUp(page);
-  } },
-  { route: "/administration", state: "alert-sheet", reach: async (page) => {
-    await administration(page);
-    await page.locator(".ad-alert .p-pill").first().click();
-    await sheetUp(page);
-  } },
+  { route: "/administration", state: "documents", reach: async (page) => { await administration(page); await adSection(page, "Documents"); } },
+  { route: "/administration", state: "limit-form", reach: (page) => adPress(page, "Documents", "change largest document") },
+  { route: "/administration", state: "this-orbit", reach: async (page) => { await administration(page); await adSection(page, "This Orbit"); } },
+  { route: "/administration", state: "contact-form", reach: (page) => adPress(page, "This Orbit", "set public contact") },
 ];
 
 /**
@@ -1004,6 +954,7 @@ export const RIG_STATES = [
      skips with the film's own hooks (`window.__jump`, `__pause`, `__play`, `__reading`). The
      test brings its own PUT /api/settings/tour and re-answers the GET afterwards. */
   { route: "/home", state: "tour-due", reach: async (page) => {
+    await turnTourOn(page);
     await page.route("**/api/settings/tour", (route) => route.request().method() === "GET"
       ? route.fulfill({ status: 200, contentType: "application/json", body: '{"tour":{"tourSeenAt":null}}' })
       : route.fallback());

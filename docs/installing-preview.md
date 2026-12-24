@@ -56,7 +56,8 @@ Also, for this guide:
 ## 1. Download the release manifest and its signature
 
 On GitLab, open the preview's pipeline and download two files, using the
-links on #1152:
+links on #1152 (if you look for the pipeline yourself, take the newest one whose
+`record_image` job passed):
 
 - from the `record_image` job: `orbit-release-manifest.json`, the list of
   what makes up this build, including its image digest;
@@ -176,13 +177,13 @@ has the detail. Then export a recovery bundle
 ## 7. Email (optional)
 
 Both halves of mail are set on Orbit's own screen, under **Administration →
-Mail**, and nothing goes in `.env-orbit`: the **Mailbox** half for incoming
+Mail**, and nothing goes in `.env-orbit`: the **Mailbox** part for incoming
 mail ([Mailbox provider operation](administrator-operations.md#mailbox-provider-operation))
-and the **Sending** half for reminders, invitations and address checks
+and the **Sending** part for reminders, invitations and address checks
 ([Outgoing mail](administrator-operations.md#outgoing-mail)). Orbit signs in
 to each server before it saves, and stores the passwords encrypted. The
 `SMTP_*` lines and the mail overlay are deprecated: an older install's lines
-are copied into the Mail card once and then ignored.
+are copied into Sending once and then ignored.
 
 ## Tested
 

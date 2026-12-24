@@ -221,16 +221,26 @@ function splitTagReference(tagRef) {
  * pre-release marker, and the variant suffix left once that marker is set
  * aside (so `4.1.0-SNAPSHOT-full` reads as variant `full`, pre-release
  * `true` -- excluded on the pre-release rule even though its variant would
- * otherwise match `4.0.0-full`).
+ * otherwise match `4.0.0-full`). A segment of digits only, straight after the
+ * version, is the image's build number, not part of the variant: `4.2.0-2-full`
+ * is version 4.2.0, build 2, variant `full` (#2141).
  */
 function parseVersionTag(tagName) {
   const segments = tagName.split("-");
   const versionSegment = segments[0];
   if (!VERSION_SEGMENT_PATTERN.test(versionSegment)) {
-    return { valid: false, rolling: false, prerelease: false, variant: null, versionParts: [] };
+    return {
+      valid: false,
+      rolling: false,
+      prerelease: false,
+      variant: null,
+      versionParts: [],
+      build: null,
+    };
   }
   const versionParts = versionSegment.split(".").map(Number);
-  const rest = segments.slice(1);
+  const build = /^\d+$/u.test(segments[1] ?? "") ? Number(segments[1]) : null;
+  const rest = segments.slice(build === null ? 1 : 2);
   const prerelease = rest.some((segment) => PRERELEASE_SEGMENT_PATTERN.test(segment));
   const variantSegments = rest.filter((segment) => !PRERELEASE_SEGMENT_PATTERN.test(segment));
   return {
@@ -239,7 +249,24 @@ function parseVersionTag(tagName) {
     prerelease,
     variant: variantSegments.length > 0 ? variantSegments.join("-") : null,
     versionParts,
+    build,
   };
+}
+
+/**
+ * Order two releases of one variant for a given pin. The version decides
+ * first. Within one version, a pin that names a build number follows the
+ * numbers, a missing one counting as 0. A pin that names none prefers the tag
+ * without a number, and never sees a numbered tag of its own version as newer:
+ * the tag axis already reports that its tag moved (#2141).
+ */
+function compareReleases(a, b, pinned) {
+  const byVersion = compareVersionParts(a.versionParts, b.versionParts);
+  if (byVersion !== 0) return byVersion;
+  if (pinned.build === null && (a.build === null) !== (b.build === null)) {
+    return a.build === null ? 1 : -1;
+  }
+  return (a.build ?? 0) - (b.build ?? 0);
 }
 
 /** Compare two dot-separated version part arrays numerically, component by component. */
@@ -772,11 +799,15 @@ async function checkRelease(entry, listTags, tagPublishedAt, now) {
     // `-full` tags, never a bare release or a `-rocm`/`-slim` build.
     if (!candidate.valid || candidate.rolling || candidate.prerelease) continue;
     if (candidate.variant !== pinned.variant) continue;
-    const release = { versionParts: candidate.versionParts, tag: candidateTag };
-    if (!latest || compareVersionParts(candidate.versionParts, latest.versionParts) > 0) {
+    const release = {
+      versionParts: candidate.versionParts,
+      build: candidate.build,
+      tag: candidateTag,
+    };
+    if (!latest || compareReleases(release, latest, pinned) > 0) {
       latest = release;
     }
-    if (compareVersionParts(candidate.versionParts, pinned.versionParts) > 0) {
+    if (compareReleases(release, pinned, pinned) > 0) {
       newer.push(release);
     }
   }
@@ -792,7 +823,7 @@ async function checkRelease(entry, listTags, tagPublishedAt, now) {
 
   // The minimum release age (#1997): newest first, the first release built at
   // least MINIMUM_RELEASE_AGE_DAYS ago is the required one.
-  newer.sort((a, b) => compareVersionParts(b.versionParts, a.versionParts));
+  newer.sort((a, b) => compareReleases(b, a, pinned));
   const nowMs = now.getTime();
   let cooling = null;
   let required = null;

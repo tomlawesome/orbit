@@ -26,6 +26,8 @@ import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const checker = fileURLToPath(new URL("./check-cosign-calls.mjs", import.meta.url));
+// The checker walks the whole checkout (#2128).
+// chunk-inputs: **
 const worktree = fileURLToPath(new URL("../../", import.meta.url));
 
 const scratch = mkdtempSync(join(tmpdir(), "check-cosign-calls-"));
@@ -656,6 +658,71 @@ describe("cosign called from a Dockerfile (#1843)", () => {
   }
 });
 
+describe("comment and blank lines inside a continued Dockerfile instruction (#2138)", () => {
+  const df = "Dockerfile";
+  /** Exact `file:line` set the checker reports. */
+  function reported(files) {
+    const result = run(fixture(files));
+    const out = result.stdout + result.stderr;
+    const found = [...out.matchAll(/^(\S+?):(\d+): \S/gm)].map((m) => `${m[1]}:${m[2]}`);
+    return { status: result.status, found, out };
+  }
+  function exactly(body, lines) {
+    const { status, found, out } = reported({ [df]: body });
+    assert.deepEqual(found, lines.map((n) => `${df}:${n}`), out);
+    assert.equal(status, lines.length ? 1 : 0, out);
+  }
+
+  it("flags cosign without the flag after a comment line", () => {
+    exactly("FROM x\nRUN apk add y; \\\n    # note\n    cosign sign img\n", [4]);
+  });
+
+  it("flags OTEL_ in a continued ENV and ARG after a comment line", () => {
+    exactly("FROM x\nENV A=1 \\\n    # note\n    OTEL_X=1\n", [4]);
+    exactly("FROM x\nARG A=1 \\\n    # note\n    OTEL_X=1\n", [4]);
+  });
+
+  it("copes with several comment lines in a row and an unindented comment", () => {
+    exactly("FROM x\nRUN apk add y; \\\n# a\n    # b\n# c\n    cosign sign img\n", [6]);
+    exactly("FROM x\nENV A=1 \\\n# a\n    # b\n    OTEL_X=1\n", [5]);
+    exactly("FROM x\nARG A=1 \\\n# a\n    OTEL_X=1\n", [4]);
+  });
+
+  it("copes with a blank line inside the instruction, alone and beside a comment", () => {
+    exactly("FROM x\nRUN apk add y; \\\n\n    cosign sign img\n", [4]);
+    exactly("FROM x\nENV A=1 \\\n\n    OTEL_X=1\n", [4]);
+    exactly("FROM x\nARG A=1 \\\n\n    OTEL_X=1\n", [4]);
+    exactly("FROM x\nRUN apk add y; \\\n    # note\n\n    cosign sign img\n", [5]);
+    exactly("FROM x\nENV A=1 \\\n\n    # note\n    OTEL_X=1\n", [5]);
+  });
+
+  it("keeps going after a comment line that itself ends in a backslash", () => {
+    exactly("FROM x\nRUN apk add y; \\\n    # note \\\n    cosign sign img\n", [4]);
+    exactly("FROM x\nENV A=1 \\\n    # note \\\n    OTEL_X=1\n", [4]);
+  });
+
+  it("passes a cosign call with the flag after a comment line", () => {
+    exactly("FROM x\nRUN apk add y; \\\n    # note\n    cosign sign --tlog-upload=false img\n", []);
+  });
+
+  it("does not flag a comment line that mentions cosign sign or OTEL_", () => {
+    exactly("FROM x\nRUN apk add y \\\n    # cosign sign img\n    # OTEL_X=1\n    && true\n", []);
+  });
+
+  it("reports ENV OTEL_ once, at its own line, after an ended instruction and a comment", () => {
+    exactly("FROM x\nRUN apk add y\n# note\nENV OTEL_X=1\n", [4]);
+  });
+
+  it("still ends a shell-script continuation at a comment line", () => {
+    // Skipping comments would join the flag onto the call and pass; today the
+    // call ends at the comment, lacks the flag, and is reported at line 1.
+    const sh = "scripts/x.sh";
+    const { found, status, out } = reported({ [sh]: "cosign sign \\\n# note\n  --tlog-upload=false img\n" });
+    assert.deepEqual(found, [`${sh}:1`], out);
+    assert.equal(status, 1, out);
+  });
+});
+
 describe("the new code-file scan on this repository (#1843)", () => {
   // scripts/supply-chain-policy.mjs only mentions cosign in a comment, and
   // src/lib/host-facts.ts only has a cosignUsable field: neither is a call.
@@ -778,8 +845,8 @@ describe("includes from other projects are never fetched or scanned (#1843, owne
   });
 
   describe("on this repository", () => {
-    // #2128: ci/chunks-jobs.yml carries the back-merge skip and dev-landing includes too, at the same pins.
-    it("passes, and each ai/agent-infra include (three in .gitlab-ci.yml, two in ci/chunks-jobs.yml) prints a not-scanned line with its pinned ref and file", () => {
+    // #2128 step 3: ci/chunks-jobs.yml, the child pipeline, includes the chunks template only, at .gitlab-ci.yml's pin.
+    it("passes, and each ai/agent-infra include (four in .gitlab-ci.yml, one in ci/chunks-jobs.yml) prints a not-scanned line with its pinned ref and file", () => {
       const result = spawnSync("node", [checker, "--root", worktree], { encoding: "utf8" });
       assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
       const lines = (result.stdout + result.stderr).split("\n").filter((l) => notScanned.test(l));
@@ -788,8 +855,9 @@ describe("includes from other projects are never fetched or scanned (#1843, owne
         ["c93bc8e78bf5807b8f2c2f5d7c13784f4a54746d", "scripts/private-details/ci-template.yml"],
         ["01b40b582aafd54aac334fa009f1affc6e9c9a39", "scripts/backmerge-skip/ci-template.yml"],
         ["1dca70057bd93f68ded22c6b159f315c987c1663", "scripts/dev-landing/ci-template.yml"],
+        ["7392eef3ae8e613e642aa42b60f7de07bfbb7a74", "scripts/chunks/ci-template.yml"],
       ];
-      const chunkFileHas = (file) => file !== "scripts/private-details/ci-template.yml";
+      const chunkFileHas = (file) => file === "scripts/chunks/ci-template.yml";
       for (const [ref, file] of expected) {
         assert.ok(
           lines.some((l) => l.startsWith(".gitlab-ci.yml:") && l.includes("ai/agent-infra") && l.includes(ref) && l.includes(file)),
@@ -803,6 +871,30 @@ describe("includes from other projects are never fetched or scanned (#1843, owne
         }
       }
     });
+  });
+});
+
+// #2128 step 3: `chunks:run` starts ci/chunks-jobs.yml as a child pipeline and nothing includes it.
+describe("ci/chunks-jobs.yml is scanned though .gitlab-ci.yml does not include it (#2128)", () => {
+  const ci = "job:\n  script:\n    - true\n";
+  const jobs = "ci/chunks-jobs.yml";
+
+  it("fails on a bad signing call in it", () => {
+    fails({ ".gitlab-ci.yml": ci, [jobs]: "chunk:\n  script:\n    - cosign sign img\n" }, jobs, 3);
+  });
+
+  it("fails on a bad signing call in a file it includes with local:", () => {
+    fails({ ".gitlab-ci.yml": ci, [jobs]: "include:\n  - local: ci/more.yml\n", "ci/more.yml": "chunk:\n  script:\n    - cosign sign img\n" }, "ci/more.yml", 3);
+  });
+
+  it("accepts a good call in it", () => {
+    passes({ ".gitlab-ci.yml": ci, [jobs]: "chunk:\n  script:\n    - cosign sign --tlog-upload=false img\n" });
+  });
+
+  it("fails on a bad call added to this repository's own two files", () => {
+    const own = (file) => readFileSync(join(worktree, file), "utf8");
+    const body = `${own(jobs).trimEnd()}\n    - cosign sign img\n`;
+    fails({ ".gitlab-ci.yml": own(".gitlab-ci.yml"), [jobs]: body }, jobs, body.trimEnd().split("\n").length);
   });
 });
 

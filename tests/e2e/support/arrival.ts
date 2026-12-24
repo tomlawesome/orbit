@@ -44,8 +44,11 @@ export async function settleArrival(page: Page, timeout = SETTLE, returnTo?: str
  * warp at 200 ms, land at 4800 ms), and an assertion polling from outside the
  * page can miss the whole of it: on desktop-webkit the page went quiet for
  * longer than that between two polls, and the next poll saw "bare" (pipeline
- * 2203, job 32546, v19-arrival.spec.ts:166). A MutationObserver runs as a
- * microtask after each change, so it sees every state however the polls fall.
+ * 2203, job 32546, v19-arrival.spec.ts:166). A MutationObserver sees every
+ * state however the polls fall: its records carry each change's old class list
+ * (#1962). Reading only the list as it stands when the observer runs would miss
+ * a class put on and taken off in one task, as the climb's warp and land beats
+ * are when a page that paints rarely lets them fall due in the same frame.
  * Install before the document that flies; read with `bodyClassSeen`.
  */
 export async function witnessBodyClasses(page: Page) {
@@ -64,8 +67,8 @@ export async function witnessBodyClasses(page: Page) {
     (window as unknown as { __orbitBodyClasses: Set<string> }).__orbitBodyClasses = seen;
     (window as unknown as { __orbitBodyClassAdds: Map<string, number> }).__orbitBodyClassAdds = added;
     (window as unknown as { __orbitBodyClassTogether: Set<string> }).__orbitBodyClassTogether = together;
-    const note = () => {
-      const now = new Set<string>(document.body ? [...document.body.classList] : []);
+    /* One state <body> wore: a class list, as it stands or as a record's old value. */
+    const wore = (now: Set<string>) => {
       const names = [...now].sort();
       names.forEach((first, index) => names.slice(index + 1).forEach((second) => together.add(`${first} ${second}`)));
       now.forEach((name) => {
@@ -75,9 +78,17 @@ export async function witnessBodyClasses(page: Page) {
       });
       wearing = now;
     };
+    const current = () => new Set<string>(document.body ? [...document.body.classList] : []);
+    /* Each record's old value is the state just before its change, so the
+       records in order, then the list as it stands, are every state since the
+       last call (the first old value is the state already noted). */
+    const note = (records: MutationRecord[]) => {
+      for (const record of records) wore(new Set((record.oldValue ?? "").split(/\s+/).filter(Boolean)));
+      wore(current());
+    };
     const start = () => {
-      note();
-      new MutationObserver(note).observe(document.body, { attributes: true, attributeFilter: ["class"] });
+      wore(current());
+      new MutationObserver(note).observe(document.body, { attributes: true, attributeFilter: ["class"], attributeOldValue: true });
     };
     if (document.body) start();
     else document.addEventListener("DOMContentLoaded", start, { once: true });

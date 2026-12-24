@@ -23,7 +23,7 @@
   /**
    * `releaseNotes` (#1713) is the server load's read, already filtered by role
    * and newest first; the page only draws it and records nothing.
-   * @type {{ data: { libraries: import("$lib/about/group.js").Library[] | null, releaseNotes?: import("orbit/lib/whats-new").WhatsNewAnswer | null } }}
+   * @type {{ data: { libraries: import("$lib/about/group.js").Library[] | null, releaseNotes?: import("orbit/lib/contract").WhatsNewAnswer | null } }}
    */
   let { data } = $props();
 
@@ -179,7 +179,7 @@
       {#each credits.licences as licence (licence.key)}
         <div class="kv" id={licence.id}>
           <b>{licence.name}</b>
-          <span>used by {licence.users}{#if licence.href}{SEPARATOR}<a rel="external" href={licence.href}>the text</a>{/if}</span>
+          <span>used by {licence.users}{#if licence.href}{SEPARATOR}<a rel="external noreferrer" href={licence.href}>the text</a>{/if}</span>
         </div>
       {/each}
     </section>

@@ -16,6 +16,7 @@ import {
 } from "@/server/local-credentials";
 import { createLocalUserAndSendSetupLink, sendSetupLink } from "@/server/local-credentials/setup-mail";
 import { ORIGIN } from "./support/auth";
+import { useCheapPasswordHashing } from "./support/cheap-password-hashing";
 import {
   cleanupIntegrationEnvironment,
   createIntegrationFixture,
@@ -40,6 +41,8 @@ import { readSetCookie } from "./support/set-cookie";
  * test driving the admin routes gets the bounded `smtp_unconfigured` — which
  * is itself the failed-send case the routes have to survive.
  */
+
+useCheapPasswordHashing();
 
 const { GET: listUsers, POST: createUser } = await loadRoute("admin/users");
 const { POST: reissueSetupLink } = await loadRoute("admin/users/[userId]/setup-link");

@@ -99,7 +99,7 @@
       </div>
     {:else if a.written}
       <div class="hh-written">
-        <Row title={exportFileName(a.written)} meta="ready until {a.readyUntil} · {a.written.includesDocuments ? 'documents in' : 'no documents'}"
+        <Row title={exportFileName(a.written)} meta="ready until {a.readyUntil} · {a.written.includesDocuments ? 'documents in' : 'no documents'}" metaWraps
              href={a.written.downloadUrl} trail="download">
           {#snippet mark()}<span class="p-paper">◆</span>{/snippet}
         </Row>

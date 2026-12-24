@@ -5,75 +5,19 @@ import { fileURLToPath } from "node:url";
 export const CI_PATH = fileURLToPath(new URL("../../.gitlab-ci.yml", import.meta.url));
 
 // #2128: `fast`, `fast_docker` and `integration` are the chunk jobs in
-// ci/chunks-jobs.yml, which .gitlab-ci.yml includes.
+// ci/chunks-jobs.yml. Since step 3 that file is the child pipeline's
+// configuration only: .gitlab-ci.yml does not include it.
 export const CHUNKS_JOBS_PATH = fileURLToPath(new URL("../../ci/chunks-jobs.yml", import.meta.url));
 
-// The chunk jobs as top-level blocks in the shape the readers below know: the
-// name unquoted, `extends` kept, and `rules:` written out from the anchored
-// list the chunk's kind uses (`rules: *chunk_rules_node` on `.chunk_node`).
-// Only the jobs: the file's own include, stages, variables and default give
-// way to .gitlab-ci.yml's, as GitLab merges an include.
+// The jobs file as top-level blocks in the shape the readers below know: the
+// quoted chunk names unquoted, everything else as written.
 export function chunkJobsText(file = CHUNKS_JOBS_PATH) {
-  const lines = readFileSync(file, "utf8").replaceAll("\r\n", "\n").split("\n");
-  const anchorBody = (anchor) => {
-    const at = lines.findIndex((line) => line.includes(`&${anchor}`));
-    if (at === -1) throw new Error(`no anchor &${anchor} in ci/chunks-jobs.yml`);
-    const indent = lines[at].length - lines[at].trimStart().length;
-    const body = [];
-    for (const line of lines.slice(at + 1)) {
-      if (line.trim() !== "" && line.length - line.trimStart().length <= indent) break;
-      body.push(line);
-    }
-    return body;
-  };
-  const kindRules = (hidden) => {
-    const at = lines.findIndex((line) => line === `${hidden}:`);
-    if (at === -1) throw new Error(`no ${hidden} in ci/chunks-jobs.yml`);
-    for (const line of lines.slice(at + 1)) {
-      if (/^\S/u.test(line)) break;
-      const alias = /^ {2}rules: \*(\S+)\s*$/u.exec(line);
-      if (alias) return anchorBody(alias[1]);
-    }
-    throw new Error(`${hidden} has no rules alias`);
-  };
-  // A kind's own `before_script:` list, else `.chunk`'s (the kinds extend it), with each
-  // `- *alias` entry written out as the literal block it stands for.
-  const beforeScript = (hidden) => {
-    for (const name of [hidden, ".chunk"]) {
-      const at = lines.findIndex((line) => line === `${name}:`);
-      if (at === -1) continue;
-      const rest = [];
-      for (const line of lines.slice(at + 1)) {
-        if (/^\S/u.test(line)) break;
-        rest.push(line);
-      }
-      const start = rest.findIndex((line) => /^ {2}before_script:\s*$/u.test(line));
-      if (start === -1) continue;
-      const out = [];
-      for (const line of rest.slice(start + 1)) {
-        if (/^ {2}\S/u.test(line)) break;
-        const alias = /^ {4}- \*(\S+)\s*$/u.exec(line);
-        if (alias) out.push("    - |", ...anchorBody(alias[1]).map((l) => (l.trim() === "" ? l : `      ${l.trim() === l ? l : l.slice(Math.min(...anchorBody(alias[1]).filter((x) => x.trim() !== "").map((x) => x.length - x.trimStart().length)))}`)));
-        else out.push(line);
-      }
-      return out;
-    }
-    return [];
-  };
-  const out = [];
-  lines.forEach((line, index) => {
-    const head = /^"([^"]+)":\s*$/u.exec(line);
-    if (!head) return;
-    const extended = /^ {2}extends: (\.chunk_\w+)\s*$/u.exec(lines[index + 1] ?? "");
-    if (!extended) throw new Error(`chunk job ${head[1]} does not start with extends: .chunk_<kind>`);
-    out.push(`${head[1]}:`, "  stage: fast", `  extends: ${extended[1]}`, "  rules:", ...kindRules(extended[1]).filter((l) => l.trim() !== "" && !l.trim().startsWith("#")), "  before_script:", ...beforeScript(extended[1]), "");
-  });
-  return out.join("\n");
+  return readFileSync(file, "utf8").replaceAll("\r\n", "\n").replaceAll(/^"([^"\n]+)":[ \t]*$/gmu, "$1:");
 }
 
-// .gitlab-ci.yml with the chunk jobs it includes.
+// .gitlab-ci.yml as written: the chunk jobs are not part of the main pipeline.
 export function readCi() {
-  return `${readFileSync(CI_PATH, "utf8")}\n${chunkJobsText()}\n`;
+  return readFileSync(CI_PATH, "utf8");
 }
 
 // Top-level blocks by name, in file order: a line that is `name:` at column

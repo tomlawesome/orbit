@@ -1,7 +1,16 @@
 import { randomUUID } from "node:crypto";
 import { and, asc, eq, isNotNull, isNull, sql } from "drizzle-orm";
 import { getDb } from "@/db";
-import { auditLog, households, instanceAuthority, memberships, sections, sessions, users } from "@/db/schema";
+import {
+  auditLog,
+  credentialSetupTokens,
+  households,
+  instanceAuthority,
+  memberships,
+  sections,
+  sessions,
+  users,
+} from "@/db/schema";
 import { AppError } from "@/lib/app-error";
 import { ACCOUNT_LIFECYCLE_LOCK_KEY, ADMINISTRATOR_LOCK_KEY } from "@/lib/auth/authority-locks";
 import { requireUuid } from "@/lib/uuid";
@@ -24,6 +33,14 @@ export interface InstanceUser {
   isInstanceAdmin: boolean;
   isPrimaryAdministrator: boolean;
   disabledAt: Date | null;
+  /**
+   * When the newest unused setup link of somebody who has never had a way to
+   * sign in stops working (#2131), also once that has passed; null when they
+   * have none. Absent for everybody else, and absent when Orbit cannot tell.
+   * Only the user list, and one user read as the list shapes them, carry it.
+   * The link itself never leaves the server.
+   */
+  setupLinkEndsAt?: Date | null;
 }
 
 /**
@@ -61,12 +78,49 @@ const instanceUserColumns = {
   disabledAt: users.disabledAt,
 };
 
+/**
+ * What the list adds, and `readInstanceUser` with it: who has not joined yet,
+ * and when their setup link ends (#2131).
+ *
+ * Having no password and no linked identity is not enough to say somebody has
+ * not joined. Removing a retired provider's links deletes the rows outright
+ * and its audit entry keeps counts only, so somebody who signed in through it
+ * for years is left looking like a new invitation. What does tell the two
+ * apart: only somebody an administrator invited has `local_user_created`, and
+ * an invited person gains a provider link, or gives up their password, only by
+ * an act of their own that is audited. No record of the invitation means
+ * unsure, and unsure counts as joined.
+ *
+ * Every table is aliased and written out: drizzle drops the table's name from
+ * a column in a one-table select, which would turn `users.id` into the
+ * subquery's own `id`.
+ */
+const listedUserColumns = {
+  ...instanceUserColumns,
+  notJoined: sql<boolean>`(
+    not exists (select 1 from local_credentials password where password.user_id = users.id)
+    and not exists (select 1 from external_identities linked where linked.user_id = users.id)
+    and exists (select 1 from audit_log invited where invited.household_id is null
+      and invited.entity_type = 'user' and invited.entity_id = users.id and invited.action = 'local_user_created')
+    and not exists (select 1 from audit_log joined where joined.household_id is null
+      and joined.entity_type = 'user' and joined.entity_id = users.id
+      and joined.action in ('identity_linked', 'password_removed'))
+  )`,
+  setupLinkEndsAt: sql<Date | null>`(
+    select link.expires_at from credential_setup_tokens link
+    where link.user_id = users.id and link.purpose = 'setup' and link.consumed_at is null
+    order by link.created_at desc limit 1
+  )`.mapWith(credentialSetupTokens.expiresAt),
+};
+
 type InstanceUserRow = {
   id: string;
   displayName: string;
   emailEnc: string | null;
   isInstanceAdmin: boolean;
   disabledAt: Date | null;
+  notJoined?: boolean;
+  setupLinkEndsAt?: Date | null;
 };
 
 function toInstanceUser(row: InstanceUserRow, cipher: MetadataCipher, primaryUserId: string | null): InstanceUser {
@@ -79,6 +133,7 @@ function toInstanceUser(row: InstanceUserRow, cipher: MetadataCipher, primaryUse
     isInstanceAdmin: row.isInstanceAdmin,
     isPrimaryAdministrator: row.id === primaryUserId,
     disabledAt: row.disabledAt,
+    ...(row.notJoined ? { setupLinkEndsAt: row.setupLinkEndsAt ?? null } : {}),
   };
 }
 
@@ -98,7 +153,7 @@ export async function listInstanceUsers(actorUserId: string): Promise<InstanceUs
 /** One user as `listInstanceUsers` shapes it, or null when there is none (#1869). The caller has checked the administrator. */
 export async function readInstanceUser(userId: string): Promise<InstanceUser | null> {
   const db = getDb();
-  const [row] = await db.select(instanceUserColumns).from(users).where(eq(users.id, userId)).limit(1);
+  const [row] = await db.select(listedUserColumns).from(users).where(eq(users.id, userId)).limit(1);
   if (!row) return null;
   const primaryUserId = await db.transaction((transaction) => primaryAdministratorId(transaction));
   return toInstanceUser(row, await openInstanceMetadataReader(db), primaryUserId);
@@ -123,7 +178,7 @@ async function instanceUserList(): Promise<InstanceUserList> {
 
   const [rows, [countRow]] = await Promise.all([
     db
-      .select(instanceUserColumns)
+      .select(listedUserColumns)
       .from(users)
       /* Display name only (#969): the address is ciphertext, so SQL cannot
          order by it any more. The tiebreak between equal display names moves
@@ -156,7 +211,7 @@ async function instanceUserList(): Promise<InstanceUserList> {
   // Guarantee they are always reachable, independent of sort order.
   if (primaryUserId && !listed.some((user) => user.id === primaryUserId)) {
     const [primaryRow] = await db
-      .select(instanceUserColumns)
+      .select(listedUserColumns)
       .from(users)
       .where(eq(users.id, primaryUserId))
       .limit(1);

@@ -273,33 +273,41 @@ between users and a running instance.
 
 ## Adding a local user
 
-Local sign-in is always available, whether or not OIDC is also on. In
-**Administration**, the **People** card has a form above the list of people.
-Enter the new user's email, display name, and how long their setup link
-should stay valid ("link valid for", 1 to 14 days, default 7), then press
-**create**. Orbit then asks you to confirm it is you, as it does for other
-sensitive actions. If you sign in with a password, you type it into the form
-and press **create and send the link**. Orbit **emails the setup link to that
-address**. The link is never shown on screen, never appears in the list of people,
-never returned by the API, and cannot be recovered afterwards. The new user opens it, sets their own password, and is signed in.
+Local sign-in is always available, whether or not OIDC is also on. Open
+**Administration → People** and press **invite someone**. A form opens above
+the list. Enter their email, their name, and how long their setup link should
+stay valid ("Link works for, in days", 1 to 14, default 7). If you sign in with
+a password, type it into "Your password". Then press **send the invite**. If you
+sign in through an identity provider, Orbit first asks you to confirm it is
+you there. Orbit **emails the setup link to that address**. The link is never
+shown on screen, never appears in the list of people, never returned by the
+API, and cannot be recovered afterwards. The new user opens it, sets their own
+password, and is signed in.
 
-On a phone, tap **invite someone**; a person's row has a **link** action.
+The form and its buttons are the same on a phone.
 
-![The "add a local user" form: email, display name, and a "link valid for" days field, with a create button](images/admin-add-local-user.png)
+![The invite form under People: their email, their name, "Link works for, in days" and your password, with "send the invite" and "cancel" buttons](images/admin-add-local-user.png)
 
 Because the link only ever leaves by email, **an instance with no outgoing
 mail cannot add a local user.** Set up sending first (see
-[Outgoing mail](#outgoing-mail) below). If sending fails when the account is created, the account still
-exists, and the People card says so with a short reason and a **retry**
-button, so nothing needs recreating.
+[Outgoing mail](#outgoing-mail) below). The form says so, with a "Set up mail
+first" link, while sending is not set up. If sending fails when the account is
+created, the account still exists. A red line under the button names the
+person ("Ned wasn't emailed"), says why, and has a **send again** button, so
+nothing needs recreating.
 
-A local user who has forgotten their password gets the same treatment: the
-**send a new setup link…** button on their row in the People card, behind the
-same recent-sign-in challenge as any other sensitive action. Sending a new
-link cancels any earlier one for that user. A setup link also signs the person
+A local user who has forgotten their password gets the same treatment. Open
+their row in **People** and press **Send a new setup link**. The form says
+where it goes ("Goes to … Any older link stops working."). Set the days, type
+your password if asked, and press **send the link**. It asks for the same
+proof as any other sensitive action. Sending a new link cancels any earlier one
+for that user. A setup link also signs the person
 in without waiting for an approval email, so it is the way in for someone
 whose approval mail is not arriving (see [Every password sign-in is approved
 by email](authentication.md#every-password-sign-in-is-approved-by-email)).
+
+A person who has never signed in shows "hasn't joined yet" at the end of their
+row. Their card says when the setup link ends, or that it has run out.
 
 ## Recovering the primary administrator
 
@@ -477,7 +485,7 @@ key-encryption key" is the master key that protects each document's own key.
 | `DOCUMENT_KEK` | Orbit | Direct 32-byte hexadecimal document key-encryption key. Leave empty when the file form is used. | `<64-character-random-hex>` |
 | `DOCUMENT_KEK_FILE` | Orbit | File containing the document key-encryption key. Compose mounts the generated file at `/run/orbit-secrets/orbit-document-kek`. | `.orbit-secrets/document-kek` |
 | `DOCUMENT_KEK_NEXT` / `DOCUMENT_KEK_NEXT_FILE` | Orbit | Second document key-encryption key, held alongside the first only while a key rotation is in progress (#954). Set only via the `docker-compose.kek-rotation.yml` overlay — see "Rotating the document key-encryption key" in `docs/administrator-operations.md`. | `<64-character-random-hex>` |
-| `DOCUMENT_MAX_BYTES` | Orbit | Largest upload accepted, in bytes, until an administrator sets their own limit under "Upload size limit" in Administration (1 to 100 MiB, no restart). "use the default" there goes back to this value. Allowed: 1048576 to 104857600. | `52428800` |
+| `DOCUMENT_MAX_BYTES` | Orbit | Largest upload accepted, in bytes, until an administrator sets their own limit under Administration → Documents → Limits, "Largest document" (1 to 100 MiB, no restart). "use the default" there goes back to this value. Allowed: 1048576 to 104857600. | `52428800` |
 | `DOCUMENT_HOUSEHOLD_QUOTA_BYTES` | Orbit | Most document storage one household may keep. | `5368709120` |
 | `DOCUMENT_INSTANCE_QUOTA_BYTES` | Orbit | Most document storage the whole instance may keep. | `21474836480` |
 | `DOCUMENT_RETENTION_DAYS` | Orbit | Days a deleted document can still be restored before it is purged for good. | `30` |
@@ -513,7 +521,7 @@ key-encryption key" is the master key that protects each document's own key.
 | `OIDC_EMAIL_VERIFIED_CLAIM` | Orbit | Which field says whether the email is verified. | `email_verified` |
 | `OIDC_NAME_CLAIM` | Orbit | Which field becomes the person's display name. | `name` |
 | `OIDC_AVATAR_CLAIM` | Orbit | Optional field holding the avatar URL. | `picture` |
-| `SMTP_HOST` / `SMTP_PORT` / `SMTP_SECURITY` / `SMTP_USER` / `SMTP_PASSWORD_FILE` / `SMTP_FROM` | Orbit | **Deprecated, still accepted.** Outgoing mail is set on the Mail card now (see [Outgoing mail](#outgoing-mail)). A complete set is copied into it once, on the first start that can read the encryption key, and ignored from then on; Update or Repair then removes them (see [Moving off the SMTP lines](#moving-off-the-smtp-lines)). | none |
+| `SMTP_HOST` / `SMTP_PORT` / `SMTP_SECURITY` / `SMTP_USER` / `SMTP_PASSWORD_FILE` / `SMTP_FROM` | Orbit | **Deprecated, still accepted.** Outgoing mail is set under Administration → Mail now (see [Outgoing mail](#outgoing-mail)). A complete set is copied into it once, on the first start that can read the encryption key, and ignored from then on; Update or Repair then removes them (see [Moving off the SMTP lines](#moving-off-the-smtp-lines)). | none |
 | `OPERATOR_ALERT_ADDRESS` | Orbit | Where Orbit writes about its encryption key. Not a secret. While the key is missing Orbit cannot mail at all (see "Restoring the document key-encryption key"), so this address hears once the key is back. Needs sending set up; unset, Orbit only logs. Set it at install time. | `you@example.com` |
 | `MAIL_IN_DKIM_DNS_SERVERS` | Orbit | Optional DNS server(s) asked only for the DKIM keys that prove who sent inbound mail, comma-separated `host[:port]` or `ip[:port]`. Unset, Orbit uses the system resolver. Set it when that resolver cannot answer TXT queries faithfully (split-horizon, filtering). The server named here is trusted for attribution: whoever answers its TXT lookups decides whose forwards are accepted, so point it only at a resolver you control. A malformed value stops mail collection (mail waits in the mailbox, nothing is deleted) and is logged as `configuration_invalid` until fixed. | `192.0.2.53:53` |
 | `VAPID_SUBJECT` | Orbit | Contact address sent with browser push notifications. VAPID is the standard for browser and PWA push; it is not Pushover. | `mailto:admin@example.com` |
@@ -532,14 +540,14 @@ is not set here any more. An instance administrator sets it on the
 administration screen, and Orbit stores the credential encrypted in the
 database (ADR-0017). No `IMAP_*` setting is accepted.
 
-Outgoing mail is not set here any more either: it is the Sending half of the
-same Mail card ([Outgoing mail](#outgoing-mail)). The `docker-compose.mail.yml`
+Outgoing mail is not set here any more either: it is the Sending part of the
+same Mail section ([Outgoing mail](#outgoing-mail)). The `docker-compose.mail.yml`
 overlay and the `.orbit-secrets/smtp-password` file are retired. Inbound mail
 is covered in [Mailbox provider operation](#mailbox-provider-operation).
 
 For production, use HTTPS, file-backed secrets, a private PostgreSQL
 connection, working identity-provider and push credentials, and sending set
-up on the Mail card. Keep
+up under Administration → Mail. Keep
 recovery bundles somewhere other than the Docker host before storing real
 household data.
 
@@ -555,37 +563,38 @@ once the key is back.
 
 Orbit sends invitations, setup links, sign-in approvals, reminders and address
 checks. How it sends is set in one place: **Administration → Mail**, the
-**Sending** half under the Mailbox half. Until it is set the card says
-"Orbit can’t send invitations, reminders or address checks until sending is
-set up.", reminders wait in the queue without using up their attempts, and
+**Sending** part under the Mailbox part. Until it is set that part says
+"Not set up. Orbit can’t send invites, reminders or address checks yet.",
+reminders wait in the queue without using up their attempts, and
 they go out on the first cycle after sending is set.
 
 Outlook.com, Hotmail and Microsoft 365 mailboxes are not supported for the
 relay: Microsoft refuses password sign-in for IMAP and SMTP, and Orbit does not
 offer the OAuth2 app registration that would replace it.
 
-Choose **set up sending…** (later **change sending…**) and pick what Orbit
+Choose **set up sending** (later **change sending…**) and pick what Orbit
 sends through:
 
 - **the mailbox account**: the same account and password as the mailbox
   above, so there is no second password. Orbit submits on port 587 with
   STARTTLS: to the mailbox's own host, or to `smtp.gmail.com` for the Gmail
   profile. Set up the mailbox first.
-- **another account**: a separate provider. Enter its host, port, security
-  (STARTTLS, usually port 587, or TLS, usually port 465; plain text is not
-  supported), user and password.
+- **another account**: a separate provider. Enter its mail server, port,
+  security (STARTTLS, usually port 587, or TLS, usually port 465; plain text
+  is not supported), user name and password.
 
 Both need a sender name and sender address: the `From` Orbit writes, as
-`Name <address>`. **verify and save** signs in to the server **before**
+`Name <address>`. **check and save** signs in to the server **before**
 anything is stored. If the server refuses the sign-in or cannot be reached,
 nothing is saved and what was there before keeps working. The password of
 another account is stored encrypted under the document key, in the same
 table as the mailbox password, and is never shown again; a planned key
 rotation rewraps it with everything else.
 
-The Sending half shows **sends as**, **via** (which account, and the host,
-port and security), **password** (the mailbox's, or who set it and when),
-**last sent**, and the last **outgoing mail test**. **test outgoing mail**
+The Sending part says how it is in one line, including when mail was last
+sent. Under **Connection details** it shows **Sends as**, **Through** (which
+account), **Server** (host and port), **User name**, **Password** (the
+mailbox's, or who set it and when) and **Last test**. **test outgoing mail**
 signs in without sending anything.
 
 ### Moving off the SMTP lines
@@ -594,11 +603,12 @@ Before this version outgoing mail was the `SMTP_*` lines in `.env-orbit`, with
 the password in `.orbit-secrets/smtp-password` mounted by the
 `docker-compose.mail.yml` overlay. On the first start of this version that can
 read the encryption key, Orbit copies a complete set of those lines into the
-Sending half, password encrypted, once. It never copies over sending set on
-the screen, and from then on it does not read the lines at all. The card then
-says "copied from .env-orbit on <date> · the SMTP lines there can go now".
+Sending part, password encrypted, once. It never copies over sending set on
+the screen, and from then on it does not read the lines at all. Sending then
+says "These settings were copied from .env-orbit on <date>. The SMTP lines in
+that file can go now."
 
-Update or Repair does this. Check that the Sending half shows the account you
+Update or Repair does this. Check that the Sending part shows the account you
 expect and run **test outgoing mail**; then the next `./update.sh` retires
 them, or `bash scripts/repair.sh --execute --safe-only` does when you choose
 its safe batch (the plan lists it as `retire-smtp-lines`, for the finding
@@ -637,9 +647,9 @@ Any set the old version could send with is copied as it was, `SMTP_FROM`
 included (with no `SMTP_FROM`, Orbit sends as `Orbit <orbit@localhost>`, as
 before). A set it could not send with either (a host with no user, a missing
 password file, a port out of range) is not copied: the start logs one line
-saying the lines are incomplete and ignored, nothing else stops, and the card
+saying the lines are incomplete and ignored, nothing else stops, and Sending
 says the SMTP lines in .env-orbit could not be copied, so set sending up there.
-If the key cannot be read at that start, the card and the log say so, and the
+If the key cannot be read at that start, Sending and the log say so, and the
 copy waits for the first start that can.
 
 ### Old undo copies
@@ -698,22 +708,24 @@ Mailbox ingestion is optional. An installation that does not use mail runs the
 base `docker-compose.yml` without mail secret files.
 
 **The mailbox is not container configuration.** Since ADR-0017 an instance
-administrator sets it on the administration screen, and Orbit stores the
+administrator sets it under Administration → Mail, and Orbit stores the
 password encrypted in its own database under the document key. No `IMAP_*`
 environment variable is accepted any more; one left in `.env-orbit` fails the
 configuration check as a setting Orbit does not know ("`.env-orbit` has
 `IMAP_HOST`, which is not an Orbit setting"): delete the line and rerun the
-update. Outgoing mail is set on the same card; see
+update. Outgoing mail is set in the same section; see
 [Outgoing mail](#outgoing-mail).
 
 To configure inbound mail:
 
 1. Sign in as an instance administrator, open **Administration → Mail**, and
-   under **Mailbox** enter the mailbox: host, port, account address, folder,
-   TLS server name, provider profile, envelope-recipient header, poll seconds
-   and the mailbox password.
+   under **Mailbox** press **set up the mailbox**. Enter the mail provider
+   (Mailcow, Gmail or Something else), the mailbox's address and password, and
+   the mail server. Under "More settings, already filled in" are the port, folder,
+   name on its certificate, how often to check (in seconds) and the header
+   naming the first recipient. Press **check and save**.
 
-   ![The mailbox settings form: host, port, account, folder, TLS name, provider, envelope header, poll seconds and password](images/admin-mailbox-settings-form.png)
+   ![The mailbox form under Mail: provider choice, the mailbox's address and password, the mail server and a closed "More settings, already filled in" line, with "check and save" and "cancel" buttons](images/admin-mailbox-settings-form.png)
 
 2. Orbit connects to the provider and signs in **before** it stores anything.
    If the provider refuses, whatever was there before is untouched and no part
@@ -723,8 +735,8 @@ To configure inbound mail:
    page's list of mailboxes, use the relay mailbox's login button (or sign in
    to Mailcow as that mailbox). From the **Mailbox** menu choose **Settings**,
    and set the top setting, **Set handling for tagged mail**, to **Do
-   nothing**. Then choose **Run
-   setup probe** on the mail settings screen. Mailcow's default files plus-addressed mail into a
+   nothing**. Then open **More for
+   the mailbox** and choose **Run the setup check**. Mailcow's default files plus-addressed mail into a
    subfolder that Orbit never reads (see below), and the probe reports
    `not_delivered` until this is changed.
 
@@ -736,7 +748,7 @@ sub-addressed mail to.
 
 Mailcow files sub-addressed mail into a subfolder named after the tag, by
 default, through the mailbox's **Set handling for tagged mail** setting. Orbit reads only the
-folder set on the mail settings screen (`INBOX` by default), so on Mailcow
+folder set in the mailbox form (`INBOX` by default), so on Mailcow
 forwarded mail can arrive where Orbit never looks, and nothing says so. Set
 that setting to **Do nothing** under the relay mailbox's **Mailbox ›
 Settings** (step 3 above). With the Mailcow
@@ -833,7 +845,8 @@ to the member, not to you: you can see that a rotation happened and who did
 it, never the address itself.
 
 **Largest mail message.** Mail has its own size limit, set apart from the
-upload limit, under **Administration → Mail** ("largest message"):
+upload limit, under **Administration → Mail**, in the Mailbox part's
+**Connection details** ("Largest message", then **change…**):
 from 1 MB to 50 MB, 25 MB by default. It bounds the whole message as the
 provider stores it, the set of its attachments and each attachment. A message
 larger than this is refused and not read: its sender's inbox shows it as too
@@ -849,21 +862,21 @@ limit; a `DOCUMENT_MAX_BYTES` below 25 MB set only in `.env-orbit` does not,
 and mail goes back to 25 MB until you set it here.
 
 **Exports kept.** How long, how many and how much of the households' archive
-exports Orbit keeps is set under **Administration → Exports kept** (#1792),
-with no restart. **Kept for** is how long each export stays ready to
+exports Orbit keeps is set under **Administration → Documents → Limits**, on
+the "Exports kept" row (#1792), with no restart. **Keep for, in hours** is how long each export stays ready to
 download: 1 to 720 hours, 6 by default. A shorter time applies to exports
 already written, counted from when each was written, so some may become
 unavailable at once and are removed within a minute; a longer one brings back
 nothing already removed. **Kept per system** is how many live exports one
 household keeps: 1 to 10, 2 by default; writing one more replaces that
-household's oldest. **Space for all exports** bounds every household's
+household's oldest. **Space for all of them, in GB** bounds every household's
 exports together: 1 to 102 400 GB, by default twice the household document
 quota rounded up to whole GiB (10 GB at the default 5 GiB quota), never less
 than 1 GB, and it follows the quota until you set your own. When a new export takes the total past it,
 Orbit removes exports until it fits: those already downloaded first, oldest
 first, then those not yet downloaded, oldest first, never the new one. An
 export larger than the whole space on its own is refused. **use the
-defaults** goes back to all three defaults. The history shows "Archive
+default** goes back to all three defaults. The history shows "Archive
 replaced by a newer one" (`portable_archive_replaced`) for an export a
 household's own newer one replaced, and "Archive removed to make room"
 (`portable_archive_evicted`) for one the space limit removed.
@@ -903,8 +916,9 @@ The administrator operations view shows only these mailbox states:
 #### Provider unavailable
 
 `provider_unavailable` is two checks in one word. The screen says which half
-failed: **outgoing mail failed** (the SMTP server that sends notifications) or
-**incoming mail failed** (the IMAP mailbox). The Orbit log has one warning per
+failed, under **Run the setup check**: **Outgoing mail failed** (the SMTP
+server that sends notifications) or **Incoming mail failed** (the IMAP
+mailbox), then "The server log says why." The Orbit log has one warning per
 failed check: `mail.smtp.verify` for outgoing mail, `imap.verify` for incoming
 mail, with a `reason` from the list below. It never holds a host name, a
 password or the provider's own message.
@@ -927,10 +941,10 @@ identifiers, credentials or raw provider errors. Being an administrator does
 not give you access to a user's private receipt, draft, staged attachment or
 their review page.
 
-What the mailbox settings screen shows, and only this: host, port, account
+What the mailbox settings show, and only this: host, port, account
 address, folder, TLS server name, provider profile, envelope-recipient header,
 poll seconds, verification state and time, who set the credential and when,
-the *shape* relay addresses take, and the bounded health words above. It never
+the *shape* relay addresses take ("Addresses look like"), and the bounded health words above. It never
 shows the mailbox password, the alias key or any member's relay address. None
 of those can be read back at all.
 
@@ -944,15 +958,18 @@ generic notification twice.
 
 ### Disable, restart, and credential rotation
 
-All of these are actions on the administration screen. None needs a redeploy,
-and none is a container setting.
+All of these are actions under **Administration → Mail**. **test this
+mailbox** and, while paused, **resume** are buttons on the Mailbox card itself;
+the other mailbox actions listed here are in **More for the mailbox**. None
+needs a redeploy, and none is a container setting.
 
-- **Pause ingest** stops new polling and keeps everything: the mailbox cursor,
-  receipts, private drafts and staging are untouched, exactly as the old
-  `IMAP_ENABLED=false` kept them. Resume picks up from the durable cursor.
-- **Check connection** re-runs the bounded TLS and sign-in check against the
+- **Pause collecting** stops new polling and keeps everything: the mailbox
+  cursor, receipts, private drafts and staging are untouched, exactly as the
+  old `IMAP_ENABLED=false` kept them. While paused, Mailbox says "Paused. Mail
+  is waiting in the mailbox." and shows a **resume** button, which picks up from the durable cursor.
+- **test this mailbox** re-runs the bounded TLS and sign-in check against the
   stored password and records the outcome as a bounded word.
-- **Run setup probe** sends one message from the instance to a plus-address
+- **Run the setup check** sends one message from the instance to a plus-address
   of the mailbox and watches for it to come back. It answers `delivered` when
   the message arrived with its envelope recipient intact, the only state in
   which mail can be matched to a member. It tells the two failures apart:
@@ -960,17 +977,17 @@ and none is a container setting.
   sub-addressed mail but strips the envelope recipient, and `not_delivered`
   means it does not deliver it at all. Orbit removes its own probe message
   from the mailbox.
-- **Rotate password** takes the new password, proves it against the provider
+- **Change the mailbox password** takes the new password, proves it against the provider
   first, and only then swaps it in. The new encrypted row becomes active and
   the old one is deleted in the same transaction, so a rotation never leaves a
   spent password behind, and a refused one leaves the previous password
   working.
-- **Remove credential** deletes the stored password and switches ingest off.
+- **Remove the mailbox password** deletes the stored password and switches ingest off.
   The host, account and folder stay, and so do the cursor, receipts, drafts
   and staging. It is refused (409 `sending_uses_mailbox`) while outgoing mail
   is sent through the mailbox account, because reminders and the sign-in
-  second factor depend on that credential; choose another sending account on
-  the Mail card first, then remove it. A refused removal changes nothing.
+  second factor depend on that credential; choose another sending account under
+  Sending first, then remove it. A refused removal changes nothing.
 - A routine restart re-checks the current provider settings before polling
   and resumes through the durable cursor and leases. Re-enabling after a
   restart or provider outage uses the kept cursor and receipt identities; it
@@ -1019,17 +1036,17 @@ instance, and its passphrase in a password manager or on paper — never both
 together. That separation is what stops anyone who gets hold of the file alone
 from being able to use it.
 
-The administration screen shows a "No recovery bundle exported" line, in amber
-at the top, until a bundle has been recorded, and again after every
-`DOCUMENT_KEK` rotation, because a bundle wrapped under the previous key can no
-longer recover the current one. The line is a reminder, not a gate: it never
-blocks use of the instance, and it clears the moment
-`export-recovery-bundle.sh` completes. Any administrator can dismiss it for
-themselves (press "dismiss", then press again to confirm); it stays away until
-the next completed key rotation brings it back, unless a bundle has been
-recorded by then.
+The administration screen shows a "No recovery bundle saved" row, in amber
+in the "Needs you" box at the top, until a bundle has been recorded, and again
+after every `DOCUMENT_KEK` rotation, because a bundle wrapped under the
+previous key can no longer recover the current one. Its **how to save one**
+button opens this section. The row is a reminder, not a gate: it never blocks
+use of the instance, and it clears the moment `export-recovery-bundle.sh`
+completes. Any administrator can hide it for themselves (press **hide**, then
+**hide it** to confirm, or **keep it**); it stays away until the next
+completed key change brings it back, unless a bundle has been recorded by then.
 
-![The "No recovery bundle exported" warning on the administration page](images/admin-no-recovery-bundle.png)
+![The amber "No recovery bundle saved" row in the "Needs you" box, with its "how to save one" button and "hide" link](images/admin-no-recovery-bundle.png)
 
 To use a recovery bundle, run `bash scripts/import-recovery-bundle.sh
 <recovery.tar>` (it asks for the passphrase, then for `IMPORT RECOVERY`, then
@@ -1078,11 +1095,12 @@ the outside.
 A household's own key wrapped under a key the instance does not hold is the
 narrower case: members see "locked — safe, but unreadable right now" at the
 field and a paused edit panel, and the administration screen shows one
-"Encrypted details are locked" card with how many items and mail-in messages
-are waiting. No count and no detail of the key reaches a member, and Orbit
+"Encrypted details are locked" row in the "Needs you" box, with how many items
+and mail messages are waiting and a **how to restore the key** button that
+opens this section. No count and no detail of the key reaches a member, and Orbit
 never says the data is gone, because it is not.
 
-![The "Encrypted details are locked" card, with counts of affected items and mail-in messages](images/admin-encrypted-details-locked.png)
+![The red "Encrypted details are locked" row in the "Needs you" box, naming the items and mail messages that can't be read, with its "how to restore the key" button](images/admin-encrypted-details-locked.png)
 
 To restore it, put the same key back where the deployment expects it and
 restart the exact deployed image:
@@ -1105,7 +1123,7 @@ restart the exact deployed image:
    ([Outgoing mail](#outgoing-mail)).
 4. Confirm the container log says `encryption.key state=ready` with the key
    id you expected, that the locked page has gone, and on the administration
-   screen that no "Encrypted details are locked" card remains. Nothing needs
+   screen that no "Encrypted details are locked" row remains. Nothing needs
    re-encrypting and no backfill runs, because the values were never changed.
 
 If you have no copy of the key file but do have a recovery bundle, import the
@@ -1178,8 +1196,9 @@ rotation is undone).
    From this restart you can also see that a rotation is open, until step 4
    removes the second key (#956):
 
-   - the administration screen shows a "Document key rotation in progress"
-     card with how long it has been open;
+   - the administration screen shows an amber "A change of encryption key
+     isn’t finished" row in the "Needs you" box, with how long it has been
+     open and a **how to finish it** button that opens this section;
    - every startup logs a `document.kek_rotation` line saying a rotation is in
      progress and for how long;
    - the audit history has one instance-level `document_kek_rotation_started`
@@ -1188,10 +1207,10 @@ rotation is undone).
 
    Orbit never refuses to start because a rotation has been open a long time;
    that would turn a slow rotation into an outage. So this visibility is the
-   whole guard: if the card or the log line is still there tomorrow, the
+   whole guard: if the row or the log line is still there tomorrow, the
    rotation was left unfinished.
 
-   ![The "Document key rotation in progress" card, with how long the rotation has been open](images/admin-key-rotation-in-progress.png)
+   ![The amber "A change of encryption key isn’t finished" row in the "Needs you" box, saying how long ago the change started, with its "how to finish it" button](images/admin-key-rotation-in-progress.png)
 
 3. Run the rewrap worker inside the running application container:
    ```sh
@@ -1412,8 +1431,8 @@ To turn it off:
 To turn it back on: `bash scripts/configure.sh --set-scanner on`, then
 update. The update starts `orbit-clamav` again and waits for it.
 
-While it is off, the administration page shows the scanner as "off by
-choice" with the command to turn it back on, the application logs one
+While it is off, **Administration → This Orbit → Services** shows the scanner
+as "off", with "off by choice" and the command to turn it back on, the application logs one
 warning at start-up (`event=document.scanner state=disabled
 action=enable_scanner`), and the installer's completion screen says so.
 
@@ -1452,10 +1471,16 @@ upload is held because it cannot be reached, every administrator is mailed
 "Orbit needs you: the virus scanner is down", with the time it stopped
 answering and how many new documents are held. Orbit sends it at most once
 in 24 hours for the same outage, and a repeat gives the time the outage began.
-Nothing is sent when it comes back, but the outage ends there: if the scanner
+A mail follows when it answers again, and the outage ends there: if the scanner
 stops answering again later, that is a new outage and is mailed again, at
-most once an hour. Held documents are scanned by the next retries. Fix the scanner (`docker compose --env-file .env-orbit logs
+most once an hour. Held documents are scanned by the next retries.
+
+If the scanner program stops, its container stops with it and Docker starts it
+again. It needs a minute or more to load its signatures before it answers. If
+it stays down, read its log (`docker compose --env-file .env-orbit logs
 orbit-clamav`), or turn scanning off as above if you mean to run without it.
+If only the signature updater stops, the scanner keeps running and the updater
+is started again a day later.
 
 ## Hostile document processor operation
 

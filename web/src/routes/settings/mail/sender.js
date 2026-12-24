@@ -9,7 +9,7 @@ import { clockOf, dayMonth, localZone, plural } from "$lib/format.js";
  */
 
 /** What the `sender check` row says, the tone it is drawn in, and the button that goes with it.
- *  @param {import("$lib/data/workspace.js").RelaySender} sender
+ *  @param {Omit<import("$lib/data/workspace.js").RelaySender, "address">} sender
  *  @param {number} [now]
  *  @returns {{ says: string, tone: "ok" | "warm", button: string | null, link?: { text: string, href: string } }} */
 export function checkRow(sender, now = Date.now()) {

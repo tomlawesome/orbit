@@ -1,6 +1,7 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { cleanupHousehold, householdRegister, sessionHeaders } from "./support/households";
 import { claimInstanceAsAdministrator } from "./support/bootstrap";
+import { homeIsLive } from "./support/keyboard";
 import { workerAccount } from "./support/worker-identity";
 import { resetDatabaseBetweenSpecFiles } from "./support/database";
 import { signIn } from "./support/signed-in";
@@ -17,12 +18,11 @@ resetDatabaseBetweenSpecFiles();
  *
  * §15-2g moved the owner's decision OFF the administration screen: join
  * requests live in household management only, and administration no longer
- * draws them. Household management is not built yet, so there is currently
- * no v19 screen on which this approval can be clicked. Rather than delete
- * the arc — sky → ask → approved → member's home is the thing worth
- * guarding — the approval step drives the real API the way the screen will
- * (GET /api/join-requests, POST /api/join-requests/{id}) from the owner's
- * own signed-in browser. Put it back on the UI when household-manage lands.
+ * draws them. This test looks at both screens while the request waits: the
+ * owner's household shows it, administration does not. The approval itself
+ * still drives the API that household management calls (GET
+ * /api/join-requests, POST /api/join-requests/{id}) from the owner's own
+ * signed-in browser.
  */
 
 const HOUSEHOLD = `Harbour House ${Date.now()}`;
@@ -95,7 +95,7 @@ async function arriveAdrift(page: Page, browser: Browser, account: string) {
   await page.goto("/home");
 }
 
-/* The owner's decision, as household management will make it (§15-2g): the
+/* The owner's decision, as household management makes it (§15-2g): the
  * real listing, then the real decision route, from the owner's own session.
  * Returns the request the server decided so the caller can assert on it. */
 async function approveJoinRequest(page: Page, householdName: string, applicant: string) {
@@ -150,34 +150,44 @@ test("a newcomer sees the labelled sky, asks, is approved, and enters the system
   const ownerContext = await browser.newContext({ ignoreHTTPSErrors: true });
   const ownerPage = await ownerContext.newPage();
   await signIn(ownerPage, { account: workerAccount("member") });
-  await createHousehold(ownerPage, HOUSEHOLD);
+  const { id: householdId } = await createHousehold(ownerPage, HOUSEHOLD);
 
   /* The newcomer: no membership, so the sky is labels — no dial, no manifest. */
   await arriveAdrift(page, browser, workerAccount("outsider"));
   await expect(page.getByRole("heading", { name: "you’re adrift" })).toBeVisible();
   await expect(page.locator(".dialwrap")).toHaveCount(0);
+  /* The server sends the words above; the labels are drawn once the page's
+     own read of the households is back, and home says so when they are. */
+  await homeIsLive(page);
   const target = page.locator(".minisys", { hasText: HOUSEHOLD.toUpperCase() });
   await expect(target).toBeVisible();
 
   /* The label is the surface; the question is the dialogue. */
   await target.click();
   await expect(page.getByRole("heading", { name: `Request to join ${HOUSEHOLD} system?` })).toBeVisible();
+  /* Home reads the households again before it draws the waiting mark. */
+  const readAgain = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/workspace");
   await page.locator(".askcard").getByRole("button", { name: "request to join" }).click();
+  await readAgain;
   await expect(target.locator("text=ASKED TO JOIN · WAITING")).toBeVisible();
 
   /* Asking again does nothing — the pending state absorbs the tap. */
   await target.click();
   await expect(page.getByRole("heading", { name: /Request to join/ })).toHaveCount(0);
 
-  /* The owner approves. §15-2g: this no longer happens on administration —
-     that screen dropped its join-request block, and household management,
-     the one place the decision now lives, is not built yet. Until it is, the
-     journey exercises the same routes the screen will call, from the owner's
-     signed-in session. */
-  const decided = await approveJoinRequest(ownerPage, HOUSEHOLD, workerAccount("outsider"));
-  expect(decided.request.status).toBe("approved");
+  /* While the request waits, the owner's household shows it. This is what
+     Orbit draws for a request, so the same three looks finding nothing on
+     administration below is a real absence. */
+  const requestOn = (screen: Page) => [
+    screen.locator(".joinreq"),
+    screen.getByText(/asks to join/i),
+    screen.getByRole("button", { name: /^(approve|decline)$/i }),
+  ];
+  await ownerPage.goto(`/household/${householdId}`);
+  await expect(ownerPage.locator(".joinreq", { hasText: workerAccount("outsider") })).toBeVisible();
+  for (const drawn of requestOn(ownerPage)) await expect(drawn.first()).toBeVisible();
 
-  /* And administration honours the ruling: no join-request UI on it at all.
+  /* And administration honours §15-2g: no join-request UI on it at all.
      Since #1440 the screen is the instance administrator's alone, so the
      member who owns the household is refused it, and the administrator is
      the one who looks. */
@@ -185,16 +195,28 @@ test("a newcomer sees the labelled sky, asks, is approved, and enters the system
   const adminContext = await browser.newContext({ ignoreHTTPSErrors: true });
   try {
     const adminPage = await adminContext.newPage();
+    const asked: string[] = [];
+    adminPage.on("request", (request) => {
+      if (new URL(request.url()).pathname.startsWith("/api/join-requests")) asked.push(request.url());
+    });
     await signIn(adminPage, { returnTo: "/administration" });
     await adminPage.goto("/administration");
-    await expect(adminPage.getByRole("heading", { name: "Administration" })).toBeVisible();
-    /* the panels have rendered, so their absence below is a real absence */
-    await expect(adminPage.locator(".card").first()).toBeVisible();
-    await expect(adminPage.locator(".joinreq")).toHaveCount(0);
-    await expect(adminPage.locator(".joinbadge")).toHaveCount(0);
+    await expect(adminPage.getByRole("heading", { name: "Administration", level: 1 })).toBeVisible();
+    /* People, the section a desk opens on, then Systems, where a request to
+       join one would be: each has rendered, so the absence is a real one */
+    await expect(adminPage.getByRole("heading", { name: "People", level: 2 })).toBeVisible();
+    for (const drawn of requestOn(adminPage)) await expect(drawn).toHaveCount(0);
+    await adminPage.getByRole("navigation", { name: "Administration" }).getByRole("button", { name: /^Systems/ }).click();
+    await expect(adminPage.getByRole("heading", { name: "Systems", level: 2 })).toBeVisible();
+    for (const drawn of requestOn(adminPage)) await expect(drawn).toHaveCount(0);
+    expect(asked, "administration asked for the join requests").toEqual([]);
   } finally {
     await adminContext.close();
   }
+
+  /* The owner approves, by the routes household management calls. */
+  const decided = await approveJoinRequest(ownerPage, HOUSEHOLD, workerAccount("outsider"));
+  expect(decided.request.status).toBe("approved");
 
   /* The newcomer's next visit is a member's home: the dial exists now. */
   await page.goto("/home");

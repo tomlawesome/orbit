@@ -3,8 +3,9 @@
  * Cosign call checker (#1841; owner, 2026-11-14: cosign sends no telemetry
  * and publishes nothing beyond what signing needs).
  *
- * Scans .gitlab-ci.yml and every file it includes with `local:` (nested
- * includes followed, each file once), .github/workflows/*.yml and *.yaml, and
+ * Scans .gitlab-ci.yml, ci/chunks-jobs.yml (the child pipeline of the test
+ * chunks) and every file they include with `local:` (nested includes followed,
+ * each file once), .github/workflows/*.yml and *.yaml, and
  * scripts/**\/*.sh, plus (anywhere under --root, except node_modules, .git,
  * .worktrees and __fixtures__ directories) every .mjs and .ts file other than
  * *.test.mjs and *.test.ts, and every Dockerfile (Dockerfile, Dockerfile.*,
@@ -182,13 +183,17 @@ function codeFiles(dir, out) {
   }
 }
 
+// The pipeline, and the child pipeline `chunks:run` starts (#2128): that
+// trigger names a file `chunks:plan` writes, so no include here leads to it.
+const CI_FILES = [".gitlab-ci.yml", "ci/chunks-jobs.yml"];
+
 // CI file -> what readIncludes found in it.
 const includes = new Map();
 
 function filesToScan(root) {
   const files = new Set();
   const seen = new Set(); // real paths, so a cycle or a symlinked name is read once
-  const queue = [join(root, ".gitlab-ci.yml")].filter((f) => existsSync(f));
+  const queue = CI_FILES.map((f) => join(root, f)).filter((f) => existsSync(f));
   while (queue.length) {
     const file = queue.shift();
     const real = realpathSync(file);
@@ -212,11 +217,16 @@ function filesToScan(root) {
 
 const isComment = (line) => /^\s*#/.test(line);
 
-/** Join backslash continuations; each logical line keeps where its physical lines start. */
-function logicalLines(lines) {
+/**
+ * Join backslash continuations; each logical line keeps where its physical
+ * lines start. In a shell script a comment or blank line ends a continuation;
+ * in a Dockerfile Docker drops it and the instruction goes on (#2138).
+ */
+function logicalLines(lines, { dockerfile = false } = {}) {
   const out = [];
   let cur = null;
   lines.forEach((line, i) => {
+    if (dockerfile && cur && (isComment(line) || line.trim() === "")) return;
     if (!cur) cur = { text: "", parts: [] };
     cur.parts.push({ offset: cur.text.length, line: i + 1 });
     const continued = !isComment(line) && /\\\s*$/.test(line);
@@ -699,7 +709,7 @@ function checkDockerfile(file) {
   const lines = readFileSync(file, "utf8").split("\n");
   const problems = new Map();
   const report = (line, reason) => problems.set(`${line}\0${reason}`, { line, reason });
-  for (const logical of logicalLines(lines)) {
+  for (const logical of logicalLines(lines, { dockerfile: true })) {
     const m = /^\s*(RUN|ENV|ARG)\s+/i.exec(logical.text);
     if (!m) continue;
     const kind = m[1].toUpperCase();

@@ -64,8 +64,6 @@ const HEIGHT_PROPS = new Set(["height", "min-height", "block-size", "min-block-s
 export const UNREADABLE = [
   { path: "lib/pocket/StagedPage.svelte", tag: "button", cls: "bp-page", count: 1,
     why: "the page preview is the button: its height is the picture's plus 28px of padding, never a fixed height" },
-  { path: "routes/administration/pocket.svelte", tag: "a", count: 1,
-    why: "an inline link in a note: `.ad-note a` pads it 14px above and below its line to reach the floor" },
   { path: "routes/home/pocket.svelte", tag: "g", cls: "pk-body", count: 2,
     why: "a body on the dial is an SVG group: its tap is an invisible circle of HIT_R (pocket-dial.js), not a CSS box" },
   { path: "routes/home/pocket.svelte", tag: "div", cls: "skies", count: 1,

@@ -1,25 +1,19 @@
 /*
- * The Sign-in providers card, held once for the desk's card and the phone's
- * (#1676, ADR-0041 §6, design/v19/provider-removal/round-3/t-the-one-line.html).
- * Like ./acts.svelte.js this holds no state of its own: each layout keeps
- * `providerState()` as `$state`, makes one `createArm()` for the two-tap, and
- * draws it in its own dialect.
+ * The old sign-in providers in People (#1676, ADR-0041 §6): one that is off in
+ * configuration and still has people linked to it. Like ./acts.svelte.js this
+ * holds no state of its own: the screen keeps `providerState()` as `$state`.
  *
- * The card lists only a provider that is off in configuration and still has
- * links, one `.kv` row each. Only the primary administrator, with a local
- * password, can remove them (the server refuses everyone else); the others see
- * a quiet line where the button would be. The confirm opens under the row with
- * the password and the two-tap. The result is the row's own words, People's
- * green line, and one problem line for each person who could not be mailed.
+ * Only the primary administrator, with a local password, can remove the links
+ * (the server refuses everyone else). The result stays on the page, with a
+ * line for each person who could not be emailed.
  */
 
 import { readSessions } from "$lib/data/workspace.js";
-import { dayMonth } from "$lib/format.js";
 import { card, readProviderLinks, removeProviderLinks } from "./acts.svelte.js";
 import { SETUP_LINK_DAYS } from "./words.js";
 
 /**
- * @typedef {{ count: number, at: string, sent: number, planned: number, until: string,
+ * @typedef {{ count: number, at: string, mailed: string[], until: string,
  *   notMailed: { userId: string, name: string, reason: string | null }[] }} ProviderDone
  * @typedef {{ issuer: string, provider: import("./acts.svelte.js").Provider | null, done: ProviderDone | null }} ProviderRow
  * @typedef {ReturnType<typeof providerState>} ProviderState
@@ -30,10 +24,7 @@ import { SETUP_LINK_DAYS } from "./words.js";
 export const providerState = () => ({
   /** @type {import("./acts.svelte.js").ProviderLinks | null} */
   links: null,
-  /** The issuer whose confirm is open. @type {string | null} */
-  open: null,
   password: "",
-  armed: false,
   /** The no-mail refusal, under its row. @type {string | null} */
   refusal: null,
   /**
@@ -78,38 +69,16 @@ export function providerRows(state) {
 export const signedOutToo = (state, provider, view) =>
   state.viaProvider && provider.members.some((one) => one.userId === view?.user?.id);
 
-/** @param {ProviderState} state @param {import("./acts.svelte.js").Provider} provider */
-export function openConfirm(state, provider) {
-  state.refusal = null;
-  state.card.problem = null;
-  /* No step-up here: the preview only offers this act to a primary
-     administrator who has a password, and the server refuses anyone else. */
-  state.open = provider.issuer;
-  state.password = "";
-}
-
-/** @param {ProviderState} state @param {{ disarm: () => void }} arm */
-export function closeConfirm(state, arm) {
-  arm.disarm();
-  state.open = null;
-  state.password = "";
-}
-
 /**
- * The two-tap: the first tap arms the button, the second on the same one fires.
- * @param {ProviderState} state @param {{ tap: (key?: string, button?: HTMLElement | null) => boolean, disarm: () => void }} arm
- * @param {import("./acts.svelte.js").Provider} provider @param {HTMLElement | null} button
+ * Removes a provider's links and keeps what came of it. A refusal is on the
+ * state: `card.problem`, or `refusal` when nobody could have been emailed.
+ * @param {ProviderState} state @param {import("./acts.svelte.js").Provider} provider
  */
-export function tapRemove(state, arm, provider, button) {
-  if (arm.tap(provider.issuer, button)) removeNow(state, arm, provider);
-}
-
-/** @param {ProviderState} state @param {{ disarm: () => void }} arm @param {import("./acts.svelte.js").Provider} provider */
-export function removeNow(state, arm, provider) {
+export function removeNow(state, provider) {
   return removeProviderLinks(provider, state.password, {
     card: state.card,
     cleared: () => { state.password = ""; },
-    refused: () => { state.refusal = provider.issuer; closeConfirm(state, arm); },
+    refused: () => { state.refusal = provider.issuer; state.password = ""; },
     landed: (answer) => {
       const { removed: count, recipients } = answer;
       const names = new Map(provider.members.map((member) => [member.userId, member.displayName]));
@@ -121,9 +90,8 @@ export function removeNow(state, arm, provider) {
         [provider.issuer]: {
           count,
           at: new Date(now).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }),
-          sent: asked.filter((one) => one.mailed).length,
-          planned: asked.length,
-          until: dayMonth(new Date(now + SETUP_LINK_DAYS.fallback * 86_400_000).toISOString()),
+          mailed: asked.filter((one) => one.mailed).map((one) => names.get(one.userId) ?? "a member"),
+          until: new Date(now + SETUP_LINK_DAYS.fallback * 86_400_000).toISOString(),
           notMailed: asked.filter((one) => !one.mailed).map((one) => ({
             userId: one.userId,
             name: names.get(one.userId) ?? "a member",
@@ -131,7 +99,7 @@ export function removeNow(state, arm, provider) {
           })),
         },
       };
-      closeConfirm(state, arm);
+      state.password = "";
     },
   });
 }
