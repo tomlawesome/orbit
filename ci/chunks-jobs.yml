@@ -1363,6 +1363,7 @@ chunks:kit:
       tests/integration/migrations.test.ts
       tests/integration/page-csp.test.ts
       tests/integration/postgres-harness.test.ts
+      tests/integration/preferences-cancels-queued-1364.test.ts
       tests/integration/preferences-recovery-bundle-dismissal-1508.test.ts
       tests/integration/schema-baseline.test.ts
       tests/integration/section-colour-migration.test.ts
@@ -1864,6 +1865,8 @@ chunks:kit:
       tests/unit/ring-tones-ink-mid.test.mjs
       tests/unit/rotate-relay-reconciled-1810.test.js
       tests/unit/rotate-wording-1879.test.mjs
+      tests/unit/route-dupes-1364.test.mjs
+      tests/unit/route-shared-functions-1364.test.mjs
       tests/unit/scan-refusal-timeout-1810.test.ts
       tests/unit/section-colour-editor.test.mjs
       tests/unit/section-colours.test.mjs

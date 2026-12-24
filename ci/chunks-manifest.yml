@@ -5465,6 +5465,7 @@ chunks:
         - "tests/integration/migrations.test.ts"
         - "tests/integration/page-csp.test.ts"
         - "tests/integration/postgres-harness.test.ts"
+        - "tests/integration/preferences-cancels-queued-1364.test.ts"
         - "tests/integration/preferences-recovery-bundle-dismissal-1508.test.ts"
         - "tests/integration/schema-baseline.test.ts"
         - "tests/integration/section-colour-migration.test.ts"
