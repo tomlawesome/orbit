@@ -313,6 +313,7 @@ chunks:kit:
       scripts/acceptance-mailbox.test.mjs
       scripts/acceptance-sigpipe-safety.test.mjs
       scripts/attest-tested-image.test.mjs
+      scripts/backup-keep-stopped-2028.test.mjs
       scripts/backup-restore-shell.test.mjs
       scripts/bundle-orbit-cli-rewrap-kek.test.mjs
       scripts/bundle-orbit-cli.test.mjs
@@ -814,6 +815,57 @@ chunks:kit:
     expire_in: 30 days
     when: on_success
 
+"test:node:install-update-forward":
+  extends: .chunk_node
+  variables:
+    CHUNK_SLUG: "test-node-install-update-forward"
+    CHUNK_COVERAGE: "true"
+    CHUNK_COSIGN: "false"
+  script:
+    - |
+      cat > .chunk-vitest <<'EOF'
+      scripts/install.update-forward-2028-checks.test.mjs
+      scripts/install.update-forward-2028-consent.test.mjs
+      scripts/install.update-forward-2028-refuse.test.mjs
+      scripts/install.update-forward-2028-review.test.mjs
+      scripts/install.update-forward-2028-row4.test.mjs
+      scripts/install.update-forward-2028-steps.test.mjs
+      scripts/install.update-forward-recheck-1990.test.mjs
+      EOF
+    - *chunk_node_run
+  artifacts:
+    name: "chunk-test-node-install-update-forward"
+    paths:
+      - .vitest/blob/
+    expire_in: 30 days
+    when: on_success
+
+"test:node:install-update-dead-ends":
+  extends: .chunk_node
+  variables:
+    CHUNK_SLUG: "test-node-install-update-dead-ends"
+    CHUNK_COVERAGE: "true"
+    CHUNK_COSIGN: "false"
+  script:
+    - |
+      cat > .chunk-vitest <<'EOF'
+      scripts/install.update-backup-gone-2028.test.mjs
+      scripts/install.update-case6-2028.test.mjs
+      scripts/install.update-lows-1990b.test.mjs
+      scripts/install.update-lows-1990c.test.mjs
+      scripts/install.update-refused-marker-2021.test.mjs
+      scripts/install.update-rollback-not-ready-2050.test.mjs
+      scripts/install.update-rolled-back-leftovers-1990.test.mjs
+      scripts/install.update-staging-tombstone-2023.test.mjs
+      EOF
+    - *chunk_node_run
+  artifacts:
+    name: "chunk-test-node-install-update-dead-ends"
+    paths:
+      - .vitest/blob/
+    expire_in: 30 days
+    when: on_success
+
 "test:node:repair-steps":
   extends: .chunk_node
   variables:
@@ -828,6 +880,7 @@ chunks:kit:
       scripts/repair-decisions-1804.test.mjs
       scripts/repair-held-1915.test.mjs
       scripts/repair-journeys-diagnostic-stdin.test.mjs
+      scripts/repair-journeys-prior-version.test.mjs
       scripts/repair-journeys-push-key-manifest-2118.test.mjs
       scripts/repair-local-oidc-2015.test.mjs
       scripts/repair-local-oidc-start-2015.test.mjs
@@ -860,6 +913,33 @@ chunks:kit:
     - *chunk_node_run
   artifacts:
     name: "chunk-test-node-repair-steps"
+    paths:
+      - .vitest/blob/
+    expire_in: 30 days
+    when: on_success
+
+"test:node:repair-update":
+  extends: .chunk_node
+  variables:
+    CHUNK_SLUG: "test-node-repair-update"
+    CHUNK_COVERAGE: "true"
+    CHUNK_COSIGN: "false"
+  script:
+    - |
+      cat > .chunk-vitest <<'EOF'
+      scripts/repair-backup-gone-2028.test.mjs
+      scripts/repair-case6-2028.test.mjs
+      scripts/repair-forward-2028.test.mjs
+      scripts/repair-lows-1990b.test.mjs
+      scripts/repair-lows-1990c.test.mjs
+      scripts/repair-rolled-back-leftovers-1990.test.mjs
+      scripts/repair-set-update-aside-2021.test.mjs
+      scripts/repair-staging-tombstone-2023.test.mjs
+      scripts/repair.update-not-ready-2050.test.mjs
+      EOF
+    - *chunk_node_run
+  artifacts:
+    name: "chunk-test-node-repair-update"
     paths:
       - .vitest/blob/
     expire_in: 30 days

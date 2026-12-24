@@ -461,12 +461,12 @@ describe("D. fast_coverage (points 16 and 17)", () => {
     });
   }
 
-  it("16: guard: it keeps its lane gate and reuse gate, its merge command, its floor check and the count of 18", () => {
+  it("16: guard: it keeps its lane gate and reuse gate, its merge command, its floor check and the count of 21", () => {
     expect(code).toContain("orbit_lane_admits fast_coverage || exit 0");
     expect(code).toContain("*reuse_gate");
     expect(code).toContain("--merge-reports .vitest/blob");
     expect(code).toContain("scripts/ci/coverage-floor-check.mjs");
-    expect(code).toMatch(/CHUNK_COVERAGE_BLOBS: "18"/u);
+    expect(code).toMatch(/CHUNK_COVERAGE_BLOBS: "21"/u);
     expect(code).toContain('[ "$found" -ne "$CHUNK_COVERAGE_BLOBS" ]');
   });
 

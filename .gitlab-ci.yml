@@ -1854,7 +1854,7 @@ fast_coverage:
       artifacts: false
   variables:
     COREPACK_HOME: $CI_BUILDS_DIR/.corepack
-    CHUNK_COVERAGE_BLOBS: "18"
+    CHUNK_COVERAGE_BLOBS: "21"
     # For the template's download steps in the script.
     CHUNKS_VERSION: !reference [.chunks-tool, variables, CHUNKS_VERSION]
     CHUNKS_SHA256: !reference [.chunks-tool, variables, CHUNKS_SHA256]

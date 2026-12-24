@@ -613,14 +613,14 @@ describe("chunk-coverage-blobs.sh on the repository's own ci/chunks-jobs.yml", (
   const entries = real.map((c, i) => (c.kind === "node" ? planEntry(c.name, "SKIP", green(5000 + i)) : planEntry(c.name, "RUN", "no green record")));
 
   // One run of the script in each of these two: both in one test took over 5 s on a busy host.
-  it("reads 18 coverage chunks, and fetches one file for each, from the job the plan names", async () => {
+  it("reads 21 coverage chunks, and fetches one file for each, from the job the plan names", async () => {
     writeFileSync(join(root, "ci", "chunks-jobs.yml"), readFileSync(CHUNKS_JOBS_PATH, "utf8"));
-    expect(coverage).toHaveLength(18);
+    expect(coverage).toHaveLength(21);
     writePlan(entries);
     const r = await run();
     expect(r.status, r.all).toBe(0);
     expect(blobs()).toEqual(coverage.map((c) => `${c.slug}.json`).sort());
-    expect(seen).toHaveLength(18);
+    expect(seen).toHaveLength(21);
   });
 
   it("fails on a coverage chunk of the real file that is not SKIP, naming it", async () => {
