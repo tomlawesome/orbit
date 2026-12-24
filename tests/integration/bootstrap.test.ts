@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { inArray } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db";
 import { auditLog, externalIdentities, instanceAuthority, userPreferences, users } from "@/db/schema";
@@ -345,6 +345,21 @@ describe("the claim itself", () => {
     });
     expect(await countUsers()).toBe(before);
     expect((await getDb().select({ id: externalIdentities.id }).from(externalIdentities)).length).toBe(identitiesBefore);
+  });
+
+  it("keeps a returning identity's stored address and flag when the provider moves it onto an address another account holds", async () => {
+    await provisionIdentity(identity("holder", "held@bootstrap.invalid"), { bootstrap: true });
+    for (const stored of [false, true]) {
+      const returning = identity(`mover-${stored}`);
+      const first = await provisionIdentity(returning);
+      await getDb().update(users).set({ emailVerified: stored }).where(eq(users.id, first.id));
+
+      const again = await provisionIdentity({ ...returning, email: "held@bootstrap.invalid", emailVerified: !stored });
+      expect(again.email).toBe(returning.email);
+      expect(again.emailVerified).toBe(stored);
+      const [row] = await getDb().select({ emailVerified: users.emailVerified }).from(users).where(eq(users.id, first.id));
+      expect(row.emailVerified).toBe(stored);
+    }
   });
 });
 

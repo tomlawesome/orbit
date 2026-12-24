@@ -48,11 +48,33 @@ describe("who a successful OIDC sign-in provisions", () => {
 });
 
 describe("the email a returning user keeps", () => {
-  it("takes the provider's new address when nobody else holds it", () => {
-    expect(resolveRefreshedEmail("old@example.test", "new@example.test", false)).toBe("new@example.test");
+  const stored = (emailVerified: boolean) => ({ email: "old@example.test", emailVerified });
+  const incoming = (emailVerified: boolean, email = "new@example.test") => ({ email, emailVerified });
+
+  it("takes the provider's new address and its flag when nobody else holds it", () => {
+    expect(resolveRefreshedEmail({ stored: stored(false), incoming: incoming(true), heldByAnother: false }))
+      .toEqual({ email: "new@example.test", emailVerified: true });
+    expect(resolveRefreshedEmail({ stored: stored(true), incoming: incoming(false), heldByAnother: false }))
+      .toEqual({ email: "new@example.test", emailVerified: false });
   });
 
   it("keeps the stored address rather than failing the sign-in on a collision", () => {
-    expect(resolveRefreshedEmail("old@example.test", "taken@example.test", true)).toBe("old@example.test");
+    expect(resolveRefreshedEmail({ stored: stored(true), incoming: incoming(true, "taken@example.test"), heldByAnother: true }))
+      .toEqual({ email: "old@example.test", emailVerified: true });
+  });
+
+  it("keeps the stored flag with the stored address on a collision, whatever the provider says", () => {
+    expect(resolveRefreshedEmail({ stored: stored(false), incoming: incoming(true, "taken@example.test"), heldByAnother: true }))
+      .toEqual({ email: "old@example.test", emailVerified: false });
+    expect(resolveRefreshedEmail({ stored: stored(true), incoming: incoming(false, "taken@example.test"), heldByAnother: true }))
+      .toEqual({ email: "old@example.test", emailVerified: true });
+  });
+
+  it("keeps an unreadable stored address as null with its stored flag on a collision", () => {
+    expect(resolveRefreshedEmail({
+      stored: { email: null, emailVerified: false },
+      incoming: incoming(true, "taken@example.test"),
+      heldByAnother: true,
+    })).toEqual({ email: null, emailVerified: false });
   });
 });

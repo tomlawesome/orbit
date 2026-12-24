@@ -295,11 +295,27 @@ and `http://127.0.0.1:3000/api/auth/callback` for the callback. Do not use
 plain HTTP, loopback names, or documentation placeholder domains for a real
 deployment.
 
-Authentik currently reports `email_verified` separately from the `email`
-claim (a claim is one named field inside the sign-in token). Orbit requires
-a usable email address but does not pretend an unverified address is
-verified: it records the claim as supplied and can use that status for
-future policy decisions.
+### Email addresses your provider has not checked
+
+A provider sends two claims about an address (a claim is one named field
+inside the sign-in token): `email`, and `email_verified`, which says whether
+the provider has checked it. Orbit needs a usable address and records
+`email_verified` as supplied, but does not require it to be true. Authentik has
+sent `false` by default since version 2025.10, and that needs no change.
+
+An emailed invitation can only be accepted by somebody signed in with the
+address it was sent to, and for a provider account that address is the one the
+provider sends. So if people can sign themselves up at your provider, or change
+their own address there, make sure the provider checks each address before they
+can use it:
+
+- In Authentik, leave **System > Settings > Allow users to change email** off,
+  which is the default. If people can sign up or change their address, set up
+  [Authentik's email check](https://docs.goauthentik.io/add-secure-apps/providers/oauth2/verify-email-address/).
+- Do not add a mapping that marks every address as verified. It checks nothing.
+
+If an administrator adds every account and types its address, there is nothing
+more to do.
 
 Relevant Authentik references:
 
