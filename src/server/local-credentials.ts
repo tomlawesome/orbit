@@ -1071,13 +1071,14 @@ export interface SignInMethods {
 
 
 /**
- * True when the instance would accept a provider identity as a way in
- * (ADR-0023 §1, §3). Read at the moment of the decision rather than cached:
- * an operator who has just turned the provider off has changed what "usable"
- * means for the next request.
+ * The issuer whose identities the instance accepts as a way in (ADR-0023 §1,
+ * §3), or null while the provider is off. An identity at any other issuer,
+ * left from a provider since replaced (ADR-0041), signs nobody in. Read at the
+ * moment of the decision rather than cached: an operator who has just turned
+ * the provider off has changed what "usable" means for the next request.
  */
-function identitiesAreUsable(): boolean {
-  return getAuthConfig().oidc !== null;
+function usableIssuer(): string | null {
+  return getAuthConfig().oidc?.issuer ?? null;
 }
 
 /**
@@ -1196,15 +1197,15 @@ export async function linkIdentity(userId: string, identity: VerifiedIdentity): 
 
 /**
  * Removes the caller's password (ADR-0023 §6), leaving the account signed in
- * by its provider identity alone — which is only allowed while the provider
- * is switched on.
+ * by its provider identity alone — which is only allowed while that identity
+ * is at the provider that is switched on.
  */
 export async function unlinkLocal(
   userId: string,
   recentAuthentication: RecentAuthentication,
 ): Promise<{ removed: boolean }> {
   assertUnlinkChallenge(recentAuthentication, userId);
-  const identitiesUsable = identitiesAreUsable();
+  const issuer = usableIssuer();
 
   return getDb().transaction(async (transaction) => {
     await transaction.execute(sql`select pg_advisory_xact_lock(hashtextextended(${ACCOUNT_LIFECYCLE_LOCK_KEY}, 0))`);
@@ -1217,10 +1218,10 @@ export async function unlinkLocal(
     if (!credential) throw new AppError("credential_not_found", "That sign-in method is not available", 404);
 
     const identities = await transaction
-      .select({ id: externalIdentities.id })
+      .select({ issuer: externalIdentities.issuer })
       .from(externalIdentities)
       .where(eq(externalIdentities.userId, userId));
-    if (!identitiesUsable || identities.length === 0) throw lastMethod();
+    if (!identities.some((identity) => identity.issuer === issuer)) throw lastMethod();
 
     await transaction.delete(localCredentials).where(eq(localCredentials.userId, userId));
     await transaction.insert(auditLog).values({
@@ -1249,7 +1250,7 @@ export async function unlinkIdentity(
   if (!validUuid(identityId)) {
     throw new AppError("identity_not_found", "That sign-in method is not available", 404);
   }
-  const identitiesUsable = identitiesAreUsable();
+  const issuer = usableIssuer();
 
   return getDb().transaction(async (transaction) => {
     await transaction.execute(sql`select pg_advisory_xact_lock(hashtextextended(${ACCOUNT_LIFECYCLE_LOCK_KEY}, 0))`);
@@ -1267,14 +1268,13 @@ export async function unlinkIdentity(
       .where(eq(localCredentials.userId, userId))
       .limit(1);
     const remaining = await transaction
-      .select({ id: externalIdentities.id })
+      .select({ issuer: externalIdentities.issuer })
       .from(externalIdentities)
       .where(and(eq(externalIdentities.userId, userId), ne(externalIdentities.id, identityId)));
-    /* A password always counts. Another identity counts only while the
-       provider is switched on, so unlinking down to nothing but identities on
-       a local-only instance is refused rather than silently locking the
-       account. */
-    if (!credential && !(identitiesUsable && remaining.length > 0)) throw lastMethod();
+    /* A password always counts. Another identity counts only at the provider
+       that is switched on, so unlinking down to identities nobody can sign in
+       with is refused rather than silently locking the account. */
+    if (!credential && !remaining.some((other) => other.issuer === issuer)) throw lastMethod();
 
     await transaction.delete(externalIdentities).where(eq(externalIdentities.id, identityId));
     await transaction.insert(auditLog).values({

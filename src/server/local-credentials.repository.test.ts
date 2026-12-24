@@ -526,7 +526,7 @@ describe("removing a sign-in method", () => {
   });
 
   it("unlinkLocal removes the password only while a provider identity remains and is usable", async () => {
-    const { ops } = use([[{ userId: USER }], [{ id: IDENTITY }]]);
+    const { ops } = use([[{ userId: USER }], [{ issuer: "https://idp.example.test" }]]);
     expect(await repository.unlinkLocal(USER, receipt)).toEqual({ removed: true });
     expect(rows(ops, "delete", localCredentials)).toHaveLength(1);
     expect(audits(ops)[0]).toMatchObject({ action: "password_removed", actorUserId: USER });
@@ -537,7 +537,7 @@ describe("removing a sign-in method", () => {
     await expect(repository.unlinkLocal(USER, receipt)).rejects.toMatchObject({ code: "link_last_method", status: 409 });
     expect(rows(none.ops, "delete", localCredentials)).toHaveLength(0);
     state.oidc = null;
-    use([[{ userId: USER }], [{ id: IDENTITY }]]);
+    use([[{ userId: USER }], [{ issuer: "https://idp.example.test" }]]);
     await expect(repository.unlinkLocal(USER, receipt)).rejects.toMatchObject({ code: "link_last_method" });
   });
 
@@ -562,7 +562,7 @@ describe("removing a sign-in method", () => {
   });
 
   it("unlinkIdentity removes it when another identity remains and the provider is on", async () => {
-    use([[{ id: IDENTITY }], [], [{ id: "other-identity" }]]);
+    use([[{ id: IDENTITY }], [], [{ issuer: "https://idp.example.test" }]]);
     expect(await repository.unlinkIdentity(USER, IDENTITY, receipt)).toEqual({ removed: true });
   });
 
@@ -571,7 +571,7 @@ describe("removing a sign-in method", () => {
     await expect(repository.unlinkIdentity(USER, IDENTITY, receipt)).rejects.toMatchObject({ code: "link_last_method" });
     expect(rows(last.ops, "delete", externalIdentities)).toHaveLength(0);
     state.oidc = null;
-    use([[{ id: IDENTITY }], [], [{ id: "other-identity" }]]);
+    use([[{ id: IDENTITY }], [], [{ issuer: "https://idp.example.test" }]]);
     await expect(repository.unlinkIdentity(USER, IDENTITY, receipt)).rejects.toMatchObject({ code: "link_last_method" });
   });
 });

@@ -1339,6 +1339,7 @@ chunks:kit:
       tests/integration/sign-in-hold-1901.test.ts
       tests/integration/sign-in-methods.test.ts
       tests/integration/sign-in-second-factor.test.ts
+      tests/integration/verification-gate-lanes.test.ts
       EOF
     - *chunk_integration_run
 
