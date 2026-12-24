@@ -1,4 +1,5 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { withEngine } from "../support/shell-fetch.mjs";
 
 /*
  * #1264: every gated screen is `no-store`, set once in the `handle` hook.
@@ -20,14 +21,14 @@ const mocks = vi.hoisted(() => ({
   readEffectiveMaintenance: vi.fn(),
 }));
 
-vi.mock("orbit/lib/auth/session", () => ({ readSession: mocks.readSession }));
+vi.mock("orbit/lib/auth/session", async () => (await import("../support/shell-fetch.mjs")).sessionModule(mocks.readSession));
 vi.mock("orbit/lib/env", () => ({ getAuthConfig: () => ({}) }));
 vi.mock("orbit/server/maintenance", () => ({
   readEffectiveMaintenance: mocks.readEffectiveMaintenance,
 }));
 /* #1405: the key gate reads the process's key verdict first; this file is about
    something else, so the key is usable. */
-vi.mock("orbit/server/key-state", () => ({ getKeyState: () => ({ verdict: "usable", heldKeyId: "a".repeat(24) }) }));
+vi.mock("orbit/server/key-state", () => ({ getKeyState: () => ({ verdict: "usable", heldKeyId: "a".repeat(24) }), assertKeyUsable: () => {} }));
 vi.mock("orbit/server/workspace-repository", () => ({
   hasOnwardHousehold: vi.fn().mockResolvedValue(true),
 }));
@@ -38,7 +39,7 @@ const SESSION = { user: { id: "u1", isInstanceAdmin: false }, activeHouseholdId:
  *  a 200 page that already carries an ETag and its own cache-control. */
 async function handleRoute(routeId, { cacheControl = "max-age=3600" } = {}) {
   const { handle } = await import("../../web/src/hooks.server.js");
-  const event = {
+  const event = withEngine({
     route: { id: routeId },
     url: new URL(`http://orbit.test${routeId}`),
     /* a GET, so no body: the body-size gate reads `request.body` first */
@@ -46,7 +47,7 @@ async function handleRoute(routeId, { cacheControl = "max-age=3600" } = {}) {
     cookies: {},
     locals: {},
     fetch: vi.fn(),
-  };
+  });
   const resolve = vi.fn(
     async () =>
       new Response("page", {
@@ -109,14 +110,14 @@ describe("hooks.server handle: cache-control on gated screens (#1264)", () => {
     mocks.readSession.mockResolvedValue(null);
     const { handle } = await import("../../web/src/hooks.server.js");
     const resolve = vi.fn();
-    const event = {
+    const event = withEngine({
       route: { id: "/home" },
       url: new URL("http://orbit.test/home"),
       request: new Request("http://orbit.test/home"),
       cookies: {},
       locals: {},
       fetch: vi.fn(),
-    };
+    });
     await expect(handle({ event, resolve })).rejects.toMatchObject({ status: 303 });
     expect(resolve).not.toHaveBeenCalled();
   }, COLD_IMPORT_TIMEOUT_MS);

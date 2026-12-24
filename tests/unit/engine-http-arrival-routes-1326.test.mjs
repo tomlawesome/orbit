@@ -1,6 +1,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ask, context, engineHttp } from "../support/engine-http.mjs";
+import { withEngine } from "../support/shell-fetch.mjs";
 
 /*
  * #1326, slice 6a, from its specification alone: the routes the arrival, the
@@ -416,7 +417,7 @@ async function invitePage(token, { cookies = {}, secure = true } = {}) {
   const jar = cookieJar(new Headers({ cookie: Object.entries(cookies).map(([name, value]) => `${name}=${value}`).join("; ") }));
   let data = null;
   try {
-    data = await load({ params: { token }, cookies: jar });
+    data = await load(withEngine({ url: new URL(`${APP}/invite/${token}`), params: { token }, cookies: jar }));
   } catch (thrown) {
     expect(thrown.status, String(thrown)).toBe(303);
   }
@@ -549,7 +550,7 @@ describe("POST /api/auth/approve/view (#1326 slice 6a)", () => {
     const request = { instance: "orbit.example", device: "Firefox on Linux", where: "192.0.2.7", requestedAt: "18 Sep 2026 at 09:05 UTC", expiresAt: "18 Sep 2026 at 09:20 UTC", state };
     await expectAnswer(await post(VIEW, { token: LINK_TOKEN }), { request });
     const { load } = await import("../../web/src/routes/approve/[token]/+page.server.js");
-    expect((await load({ params: { token: LINK_TOKEN } })).request).toEqual(request);
+    expect((await load(withEngine({ url: new URL(`${APP}/approve/${LINK_TOKEN}`), params: { token: LINK_TOKEN } }))).request).toEqual(request);
   });
 
   it("carries no field the page does not show, whatever the engine hands it", async () => {

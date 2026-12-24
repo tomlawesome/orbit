@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { engineHttp } from "../support/engine-http.mjs";
+import { withEngine } from "../support/shell-fetch.mjs";
 
 /*
  * THE INVITED LANDING'S SERVER CHAIN (#871, audit finding T-F1).
@@ -86,7 +87,7 @@ describe("invited-landing server chain (#871)", () => {
     const cookies = jar();
     const { load } = await import("../../web/src/routes/invite/[token]/+page.server.js");
 
-    const redirected = await redirectOf(load({ params: { token: "tok" }, cookies }));
+    const redirected = await redirectOf(load(withEngine({ params: { token: "tok" }, cookies })));
 
     expect(redirected.status).toBe(303);
     expect(redirected.location).toBe("/");
@@ -99,7 +100,7 @@ describe("invited-landing server chain (#871)", () => {
     const cookies = jar();
     const { load } = await import("../../web/src/routes/invite/[token]/+page.server.js");
 
-    const data = await load({ params: { token: "tok" }, cookies });
+    const data = await load(withEngine({ params: { token: "tok" }, cookies }));
 
     expect(data.state).toBe("expired");
     expect(cookies.get(COOKIE)).toBeUndefined();
@@ -109,7 +110,7 @@ describe("invited-landing server chain (#871)", () => {
     mocks.redeemInvitation.mockResolvedValue({ state: "joined" });
     const cookies = jar();
     const { load } = await import("../../web/src/routes/invite/[token]/+page.server.js");
-    await redirectOf(load({ params: { token: "tok" }, cookies }));
+    await redirectOf(load(withEngine({ params: { token: "tok" }, cookies })));
     const { GET } = await import("../../src/server/http/routes/auth/session.ts");
     const event = { cookies, request: new Request("http://localhost/api/auth/session") };
 
