@@ -247,8 +247,8 @@ export const PLACEHOLDERS = {
 type Refused = { what: string; text: string };
 
 /**
- * One row for each method of web/src/routes/api/{workspace,preferences,push,imap-inbox,join-requests}/**\/+server.js
- * and web/src/routes/api/households/[householdId]/{invitations,join-requests,lifecycle,members}/+server.js
+ * One row for each method of the routes under src/server/http/routes/{workspace,preferences,push,imap-inbox,join-requests}
+ * and src/server/http/routes/households/[householdId]/{invitations,join-requests,lifecycle,members}.ts
  * (14 files), so a reader can lay the table beside them. `[householdId]` is
  * answered with <household>; `[receiptId]`, `[attachmentId]` and `[requestId]`
  * with NOBODY. Every row is asked by the five callers, with each body it

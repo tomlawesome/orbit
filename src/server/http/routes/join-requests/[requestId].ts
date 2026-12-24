@@ -1,9 +1,7 @@
-import { json } from "@sveltejs/kit";
 import { z } from "zod";
-
-import { decideJoinRequest } from "orbit/server/join-requests";
-
-import { write } from "$lib/server/api.js";
+import { decideJoinRequest } from "@/server/join-requests";
+import { json } from "@/server/http/json";
+import { write } from "@/server/http/wrap";
 
 const decisionSchema = z.object({ action: z.enum(["approve", "decline"]) });
 const requestIdSchema = z.uuid();

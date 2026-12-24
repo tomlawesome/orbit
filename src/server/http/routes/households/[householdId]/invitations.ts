@@ -1,14 +1,11 @@
-import { json } from "@sveltejs/kit";
 import { z } from "zod";
-
 import {
   listHouseholdInvitations,
   sendHouseholdInvitation,
   withdrawHouseholdInvitation,
-} from "orbit/server/invitations";
-
-import { INVITATIONS_FIXTURE } from "$lib/data/fixtures/household.js";
-import { read, write } from "$lib/server/api.js";
+} from "@/server/invitations";
+import { json } from "@/server/http/json";
+import { read, write } from "@/server/http/wrap";
 
 /**
  * Email invitations for one household (#481).
@@ -31,27 +28,21 @@ const withdrawSchema = z.object({ invitationId: z.uuid() });
 
 export const GET = read(
   async (event, session) => {
-    const householdId = /** @type {string} */ (event.params.householdId);
+    const householdId = event.params.householdId;
     const invitations = await listHouseholdInvitations(session.user.id, householdId);
     return json({ invitations }, { headers: { "cache-control": "no-store" } });
-  },
-  {
-    fixture: (event) => json(
-      { invitations: INVITATIONS_FIXTURE[/** @type {string} */ (event.params.householdId)] ?? [] },
-      { headers: { "cache-control": "no-store" } },
-    ),
   },
 );
 
 export const POST = write(async (event, session) => {
-  const householdId = /** @type {string} */ (event.params.householdId);
+  const householdId = event.params.householdId;
   const { email } = sendSchema.parse(await event.request.json());
   const { invitation, invitations } = await sendHouseholdInvitation(session.user.id, householdId, email);
   return json({ invitation, invitations }, { headers: { "cache-control": "no-store" } });
 });
 
 export const DELETE = write(async (event, session) => {
-  const householdId = /** @type {string} */ (event.params.householdId);
+  const householdId = event.params.householdId;
   const { invitationId } = withdrawSchema.parse(await event.request.json());
   const invitations = await withdrawHouseholdInvitation(session.user.id, householdId, invitationId);
   return json({ invitations }, { headers: { "cache-control": "no-store" } });

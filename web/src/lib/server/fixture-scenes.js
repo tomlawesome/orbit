@@ -71,7 +71,7 @@ const SECTIONS_MAX_CHARS = 2400;
 /** The sky scenes, each the arrival fixture that draws it. */
 const SKIES = /** @type {const} */ ({ "empty-sky": "newcomer", "full-sky": "crowded", "overfull-sky": "overfull" });
 
-/** @typedef {import("@sveltejs/kit").Cookies} Cookies */
+/** @typedef {import("orbit/lib/contract").ApiCookies} Cookies  the engine's jar; SvelteKit's fits it too */
 
 /**
  * Whether this browser asked for `scene`.

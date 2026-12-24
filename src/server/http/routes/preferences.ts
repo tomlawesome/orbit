@@ -1,12 +1,9 @@
-import { json } from "@sveltejs/kit";
 import { and, eq, inArray, sql } from "drizzle-orm";
-
-import { getDb } from "orbit/db";
-import { notificationDeliveries, userPreferences } from "orbit/db/schema";
-import { themePreferenceSchema, themePreferenceUpdateSchema } from "orbit/lib/preferences";
-
-import { write } from "$lib/server/api.js";
-import { keepImportanceOfferDismissed, keepLabelDays, keepRecoveryBundleWarningDismissedAt, keepPlanetSize, keepSkyDriver } from "$lib/server/fixture-scenes.js";
+import { getDb } from "@/db";
+import { notificationDeliveries, userPreferences } from "@/db/schema";
+import { themePreferenceUpdateSchema } from "@/lib/preferences";
+import { json } from "@/server/http/json";
+import { write } from "@/server/http/wrap";
 
 /** Theme, text size, planet-name days, sky driver, planet size, the importance offer and notification-channel preferences (#735 port). */
 export const PUT = write(async (event, session) => {
@@ -52,8 +49,7 @@ export const PUT = write(async (event, session) => {
       },
     });
 
-    /** @type {Array<"email" | "web_push">} */
-    const disabledChannels = [];
+    const disabledChannels: Array<"email" | "web_push"> = [];
     if (preference.emailNotifications === false) disabledChannels.push("email");
     if (preference.pushNotifications === false) disabledChannels.push("web_push");
     if (disabledChannels.length) {
@@ -87,20 +83,4 @@ export const PUT = write(async (event, session) => {
     },
     { headers: { "cache-control": "no-store" } },
   );
-}, {
-  /* The fixture harness has no database: the same parse, the same 422 for bad
-     input, and the planet-name days kept for a browser that asked for
-     keep-saves (fixture-scenes.js). Nothing is stored for any other. */
-  fixture: async (event) => {
-    const preference = themePreferenceSchema.parse(await event.request.json());
-    keepLabelDays(event.cookies, preference.labelDays);
-    keepSkyDriver(event.cookies, preference.skyDriver);
-    keepPlanetSize(event.cookies, preference.planetSize);
-    keepImportanceOfferDismissed(event.cookies, preference.importanceOfferDismissed);
-    keepRecoveryBundleWarningDismissedAt(event.cookies, preference.recoveryBundleWarningDismissedAt);
-    return json(
-      { preference: { theme: preference.theme, textSize: preference.textSize, emailNotifications: preference.emailNotifications, pushNotifications: preference.pushNotifications, labelDays: preference.labelDays, skyDriver: preference.skyDriver, planetSize: preference.planetSize, importanceOfferDismissed: preference.importanceOfferDismissed } },
-      { headers: { "cache-control": "no-store" } },
-    );
-  },
 });

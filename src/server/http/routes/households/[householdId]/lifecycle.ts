@@ -1,9 +1,7 @@
-import { json } from "@sveltejs/kit";
 import { z } from "zod";
-
-import { hardDeleteHousehold, requestHouseholdDeletion, restoreHousehold } from "orbit/server/household-lifecycle";
-
-import { write } from "$lib/server/api.js";
+import { hardDeleteHousehold, requestHouseholdDeletion, restoreHousehold } from "@/server/household-lifecycle";
+import { json } from "@/server/http/json";
+import { write } from "@/server/http/wrap";
 
 const bodySchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("delete"), confirmation: z.string().min(1).max(60) }),
@@ -14,7 +12,7 @@ const bodySchema = z.discriminatedUnion("action", [
 /** A household's deletion, restoration and permanent removal, all one
  * action-tagged body so the three share one confirmation flow (#735 port). */
 export const POST = write(async (event, session) => {
-  const householdId = /** @type {string} */ (event.params.householdId);
+  const householdId = event.params.householdId;
   const body = bodySchema.parse(await event.request.json());
   if (body.action === "delete") {
     return json(await requestHouseholdDeletion(session.user.id, householdId, body.confirmation), {
