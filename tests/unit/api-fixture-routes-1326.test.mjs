@@ -238,6 +238,7 @@ const WITHOUT = [
   ["/api/admin/users/[userId]/email", "PUT"],
   ["/api/admin/users/[userId]/setup-link", "POST"],
   ["/api/settings/mail-relay", "PUT"],
+  ["/api/settings/mail-relay/senders", "GET"],
   ["/api/settings/mail-relay/senders", "POST"],
   ["/api/settings/mail-relay/senders/[id]", "DELETE"],
   ["/api/settings/mail-relay/verification", "POST"],
@@ -736,9 +737,10 @@ const FILES4 = {
   "/api/portable-archives/preview": "portable-archives/preview.ts",
 };
 
-/** Where each of the 23 files of slice 5 lives in the engine (the slice itself is at the end of this file). */
+/** Where each of the 23 files of slice 5 lives in the engine (the slice itself is at the end of this file), and the two slice 6 puts beside them. */
 const FILES5 = {
   "/api/auth/approve": "auth/approve.ts",
+  "/api/auth/approve/view": "auth/approve/view.ts",
   "/api/auth/availability": "auth/availability.ts",
   "/api/auth/bootstrap/claim": "auth/bootstrap/claim.ts",
   "/api/auth/bootstrap/local": "auth/bootstrap/local.ts",
@@ -756,6 +758,7 @@ const FILES5 = {
   "/api/auth/methods/local": "auth/methods/local.ts",
   "/api/auth/methods/oidc/[identityId]": "auth/methods/oidc/[identityId].ts",
   "/api/auth/session": "auth/session.ts",
+  "/api/auth/session/landed": "auth/session/landed.ts",
   "/api/auth/sessions": "auth/sessions.ts",
   "/api/auth/sessions/[sessionId]/revoke": "auth/sessions/[sessionId]/revoke.ts",
   "/api/auth/sessions/revoke": "auth/sessions/revoke.ts",
@@ -1227,13 +1230,15 @@ describe("the moved routes and their fixtures (#1326, slice 4)", () => {
  * #1326, slice 5: the sign-in routes. LIST5 is the `fixture` options the 23
  * route files held at 772223b03, read from the files: three, each on GET.
  * Every other method of the 23 had none. The expected answers were checked
- * against the old handlers before the files moved.
+ * against the old handlers before the files moved. Slice 6 adds two routes
+ * beside them: `landed` has a fixture, on POST, and `approve/view` has none.
  */
 const SESSION_ID = "/api/auth/session";
 const SESSIONS_ID = "/api/auth/sessions";
 const NOTICE_ID = "/api/auth/sign-in-notice";
+const LANDED_ID = "/api/auth/session/landed";
 
-const LIST5 = [[SESSION_ID, "GET"], [SESSIONS_ID, "GET"], [NOTICE_ID, "GET"]];
+const LIST5 = [[SESSION_ID, "GET"], [SESSIONS_ID, "GET"], [NOTICE_ID, "GET"], [LANDED_ID, "POST"]];
 
 /** With no fixture, and a session asked for: the maintenance guard is the first thing reached. */
 const GUARDED5 = [
@@ -1250,6 +1255,7 @@ const GUARDED5 = [
 /** With no fixture, and signed out: the handler's own first answer to a bare request, with no provider set up. */
 const OPEN5 = [
   ["/api/auth/approve", "POST", 403, "csrf_failed"],
+  ["/api/auth/approve/view", "POST", 403, "csrf_failed"],
   ["/api/auth/bootstrap/claim", "POST", 403, "csrf_failed"],
   ["/api/auth/bootstrap/local", "POST", 403, "csrf_failed"],
   ["/api/auth/local/login", "POST", 403, "csrf_failed"],
@@ -1270,7 +1276,7 @@ const NO_PROVIDER = { appUrl: new URL("https://orbit.example"), secureCookies: f
 describe("fixture answers of the sign-in routes (#1326, slice 5)", () => {
   beforeEach(closeEveryDoor);
 
-  it("holds a fixture for exactly the three routes that had one, on GET only, and for no other of the 23", () => {
+  it("holds a fixture for exactly the three routes that had one, on GET, and for `landed` on POST, and for no other sign-in route", () => {
     const held = Object.keys(fixtureRoutes).filter((id) => id.startsWith("/api/auth/")).sort();
     expect(held).toEqual(LIST5.map(([id]) => id).sort());
     for (const [id, method] of LIST5) expect(Object.keys(fixtureRoutes[id]), id).toEqual([method]);
@@ -1302,6 +1308,11 @@ describe("fixture answers of the sign-in routes (#1326, slice 5)", () => {
     it("answers the sample session: signed in, with a token, 200 and no-store", async () => {
       await expectSession({}, {});
       expect(SESSION_FIXTURE).toMatchObject({ authenticated: true, csrfToken: "fixture-csrf-token", user: { id: "u-fixture" } });
+    });
+
+    it("says the sample account has a household to go to (slice 6)", async () => {
+      const { body } = await answer(SESSION_ID, "GET", eventFor(SESSION_ID).event);
+      expect(body.hasHousehold).toBe(true);
     });
 
     it("says nothing more for a browser that keeps saves and has saved nothing", async () => {
@@ -1362,13 +1373,32 @@ describe("fixture answers of the sign-in routes (#1326, slice 5)", () => {
   });
 });
 
+describe("the routes slice 6 adds outside /api/auth (#1326)", () => {
+  it.each([
+    ["/api/instance/state", "GET"],
+    ["/api/maintenance", "GET"],
+    ["/api/invitations/begin", "POST"],
+    ["/api/invitations/redeem", "POST"],
+  ])("%s %s has no fixture, so the real handler runs", (id, method) => {
+    expect(Object.keys(fixtureRoutes)).not.toContain(id);
+    expect(harness({ id, method }, eventFor("/").event)).toBeUndefined();
+  });
+});
+
 describe("the moved routes and their fixtures (#1326, slice 5)", () => {
   beforeEach(closeEveryDoor);
   afterEach(() => { mocks.getAuthConfig.mockReset().mockImplementation(() => ({})); });
 
   it.each(LIST5)("%s %s answers from its fixture before the maintenance guard and the session", async (id, method) => {
     const route = await loadRoute(id);
-    const response = await route[method](eventFor(id).event, asHarness(id, method));
+    const response = await route[method](eventFor(id, { method }).event, asHarness(id, method));
+    if (id === LANDED_ID) {
+      expect(response.status).toBe(204);
+      expect(await response.text()).toBe("");
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      expect(reached()).toBe(0);
+      return;
+    }
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject(id === SESSION_ID ? { user: { id: "u-fixture" } } : id === SESSIONS_ID ? { sessions: [{}, {}] } : { notice: null });
     expect(reached()).toBe(0);
@@ -1403,7 +1433,7 @@ describe("the moved routes and their fixtures (#1326, slice 5)", () => {
     expect(seen).not.toHaveBeenCalled();
   });
 
-  it("no engine file of the 23 imports a fixture module", () => {
+  it("no engine file of these imports a fixture module", () => {
     for (const file of Object.values(FILES5)) {
       const path = join(ROOT, "src/server/http/routes", file);
       expect(readFileSync(path, "utf8"), file).not.toMatch(/from\s+["'][^"']*(fixture|\$lib|placeholder)[^"']*["']/i);

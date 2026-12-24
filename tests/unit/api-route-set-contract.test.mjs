@@ -93,6 +93,9 @@ const EXPECTED_ROUTES = [
   // the person reading the approval mail is not signed in, and answering does
   // not sign them in. The token in the body is its whole authorisation.
   "/api/auth/approve",
+  // #1326 slice 6: what the approval page shows. It takes the token in the body
+  // and writes nothing.
+  "/api/auth/approve/view",
   "/api/auth/availability",
   // The claim (M7, ADR-0022 §2): signed out by design, and called by the
   // door and by the e2e claim helper, never by the identity provider.
@@ -132,6 +135,9 @@ const EXPECTED_ROUTES = [
   "/api/auth/sign-in-notice",
   "/api/auth/logout",
   "/api/auth/session",
+  // #1326 slice 6: uses up the invited landing, which the session read did
+  // before.
+  "/api/auth/session/landed",
   // The OIDC step-up (M7, ADR-0023 §5): the challenge for a reader with no
   // password, called by every sensitive action's screen, never by the provider.
   "/api/auth/step-up/start",
@@ -158,6 +164,13 @@ const EXPECTED_ROUTES = [
   "/api/imap-inbox",
   "/api/imap-inbox/[receiptId]",
   "/api/imap-inbox/[receiptId]/attachments/[attachmentId]/preview",
+  // #1326 slice 6: the two public reads the pages draw from while nobody is
+  // signed in and while the key is unusable, and the two halves of an
+  // invitation link: looking at it signed out, and taking it up signed in.
+  "/api/instance/state",
+  "/api/invitations/begin",
+  "/api/invitations/redeem",
+  "/api/maintenance",
   "/api/join-requests",
   "/api/join-requests/[requestId]",
   "/api/portable-archives/[archiveId]/download",

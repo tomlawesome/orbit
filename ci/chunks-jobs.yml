@@ -1639,6 +1639,7 @@ chunks:kit:
       tests/unit/archive-v2-stall.test.mjs
       tests/unit/arm-single-source.test.mjs
       tests/unit/arm.test.mjs
+      tests/unit/arrival-invited-landed-1326.test.mjs
       tests/unit/auth-approve-route.test.mjs
       tests/unit/auth-callback-invited-hold-1901.test.mjs
       tests/unit/auth-callback-session-order.test.mjs
@@ -1699,6 +1700,7 @@ chunks:kit:
       tests/unit/encryption-at-rest-doc.test.mjs
       tests/unit/engine-browser-parity.test.mjs
       tests/unit/engine-http-archive-watchdog-1326.test.mjs
+      tests/unit/engine-http-arrival-routes-1326.test.mjs
       tests/unit/engine-http-cookies.test.mjs
       tests/unit/engine-http-mount.test.mjs
       tests/unit/engine-http-route-table-1326.test.mjs

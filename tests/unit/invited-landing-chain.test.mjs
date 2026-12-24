@@ -1,18 +1,23 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { engineHttp } from "../support/engine-http.mjs";
+
 /*
  * THE INVITED LANDING'S SERVER CHAIN (#871, audit finding T-F1).
  *
  * Redeeming an invitation at `/invite/[token]` sets the one-shot invited-
- * landing cookie and redirects 303 to "/"; the next `GET /api/auth/session`
- * reads and clears that cookie and answers `justJoined`. No test covered
- * either step (the rig spec starts from a fixture that sets `justJoined` by
- * hand). Both route files and the real cookie module run here, sharing one
+ * landing cookie and redirects 303 to "/"; `GET /api/auth/session` answers
+ * `justJoined` for as long as that cookie is there, and the arrival's
+ * `POST /api/auth/session/landed` clears it (#1326 slice 6a: the first read
+ * did that before, so a second tab could use the welcome up). No test covered
+ * these steps (the rig spec starts from a fixture that sets `justJoined` by
+ * hand). The route files and the real cookie module run here, sharing one
  * in-memory cookie jar; only the session, the invitation store and the
  * household list are mocked at their own module boundaries.
  */
 const mocks = vi.hoisted(() => ({
   readSession: vi.fn(),
+  requireSession: vi.fn(),
   redeemInvitation: vi.fn(),
   inspectInvitation: vi.fn(),
   listVisibleHouseholds: vi.fn(),
@@ -21,7 +26,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("orbit/lib/env", () => ({ getAuthConfig: () => ({ secureCookies: false }) }));
 vi.mock("orbit/lib/auth/session", () => ({
   readSession: mocks.readSession,
-  requireSession: vi.fn(),
+  requireSession: mocks.requireSession,
   assertCsrf: vi.fn(),
   csrfTokenForSession: () => "csrf-token",
 }));
@@ -70,6 +75,7 @@ describe("invited-landing server chain (#871)", () => {
   beforeEach(() => {
     vi.resetModules();
     mocks.readSession.mockReset().mockResolvedValue(session);
+    mocks.requireSession.mockReset().mockResolvedValue(session);
     mocks.redeemInvitation.mockReset();
     mocks.inspectInvitation.mockReset();
     mocks.listVisibleHouseholds.mockReset().mockResolvedValue([{ id: "h-1" }]);
@@ -99,7 +105,7 @@ describe("invited-landing server chain (#871)", () => {
     expect(cookies.get(COOKIE)).toBeUndefined();
   });
 
-  it("the session route answers justJoined once after a redemption, then clears the cookie", async () => {
+  it("the session route answers justJoined on every read after a redemption, until the arrival's POST clears the cookie", async () => {
     mocks.redeemInvitation.mockResolvedValue({ state: "joined" });
     const cookies = jar();
     const { load } = await import("../../web/src/routes/invite/[token]/+page.server.js");
@@ -107,15 +113,23 @@ describe("invited-landing server chain (#871)", () => {
     const { GET } = await import("../../src/server/http/routes/auth/session.ts");
     const event = { cookies, request: new Request("http://localhost/api/auth/session") };
 
-    const first = await (await GET(event)).json();
-    expect(first.justJoined).toBe(true);
-    expect(first.visibleHouseholds).toEqual([{ id: "h-1" }]);
+    const before = cookies.sets.length;
+    for (const which of ["first", "second"]) {
+      const read = await (await GET(event)).json();
+      expect(read.justJoined, `the ${which} read`).toBe(true);
+      expect(read.visibleHouseholds, `the ${which} read`).toEqual([{ id: "h-1" }]);
+      expect(cookies.get(COOKIE), `after the ${which} read`).toBe("1");
+    }
+    expect(cookies.sets, "a read sets no cookie").toHaveLength(before);
+
+    const { POST } = await engineHttp("routes/auth/session/landed");
+    const landed = await POST({ cookies, request: new Request("http://localhost/api/auth/session/landed", { method: "POST" }) });
+    expect(landed.status).toBe(204);
     expect(cookies.get(COOKIE)).toBeUndefined();
 
-    const second = await (await GET(event)).json();
-    expect(second.authenticated).toBe(true);
-    expect(second).not.toHaveProperty("justJoined");
-    expect(second).not.toHaveProperty("visibleHouseholds");
-    expect(mocks.listVisibleHouseholds).toHaveBeenCalledTimes(1);
+    const later = await (await GET(event)).json();
+    expect(later.authenticated).toBe(true);
+    expect(later).not.toHaveProperty("justJoined");
+    expect(later).not.toHaveProperty("visibleHouseholds");
   });
 });
