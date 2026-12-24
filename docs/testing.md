@@ -131,7 +131,8 @@ Merge requests into `dev` and pushes to `dev` run:
   journeys (`repair_journeys`) against that build.
 
 The nine browser jobs run elsewhere (#1412). They are the stack suite in
-two jobs side by side -- `smoke` in Chromium, desktop and phone, and
+two jobs side by side -- `smoke` in Chromium, desktop and phone, in two chunks
+with a stack each (#2166), and
 `smoke_webkit` running the WebKit sign-in sliver, desktop and phone on one
 stack (#1192, #2165, ADR-0039 section 4) -- plus `smoke_local_only` and
 the rig on the no-Docker runners (#1615): `rig_chromium` (journeys on desktop

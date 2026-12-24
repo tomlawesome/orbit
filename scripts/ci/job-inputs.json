@@ -130,7 +130,8 @@
       "deny": [
         "@image"
       ],
-      "definitionCoversPipeline": true
+      "definitionCoversPipeline": true,
+      "shards": 2
     },
     "smoke_webkit": {
       "artefact": "image",

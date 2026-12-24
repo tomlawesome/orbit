@@ -421,7 +421,7 @@ this table is what runs.
 | --- | --- |
 | Merge request into `dev` | every test chunk whose inputs changed, and the coverage floors over all of them (`fast_coverage`, #2128); lint and type check; `rig_chromium` (journeys, web changes; three shards) once it measures under 10 minutes on three runs (the rule is written and switched off until then) |
 | Push to `dev` | `gitleaks` and `private-details` only (#1737): the merge request already tested what lands |
-| Promotion (push to `preview`) | everything but the nightly browser suite and the tap-floor measurement: the full Vitest run and the Chromium pixel screens (`screens_chromium`, three chunks of one worker each, #2163), then `browser_report`, the stack on Chromium desktop and phone (`smoke`, `smoke_local_only`) plus the WebKit sign-in sliver (`smoke_webkit`, desktop and phone on one stack, #2165) |
+| Promotion (push to `preview`) | everything but the nightly browser suite and the tap-floor measurement: the full Vitest run and the Chromium pixel screens (`screens_chromium`, three chunks of one worker each, #2163), then `browser_report`, the stack on Chromium desktop and phone (`smoke`, two chunks, #2166; `smoke_local_only`) plus the WebKit sign-in sliver (`smoke_webkit`, desktop and phone on one stack, #2165) |
 | Nightly | the same, plus the full tap-floor measurement (`pocket_measure`), which never fails the pipeline for a miss: a miss ends it as a warning, and `pocket_measure_filing`, which installs nothing and alone holds the filing token, files the screens that missed as one issue labelled `priority: low`; a failure that names no screen fails the filing job and is the night's ordinary failure |
 
 The rig runs `fullyParallel` with workers sized to its runner, because it
@@ -442,8 +442,12 @@ they are their own job, split into three chunks (#2163): each chunk runs one tes
 at a time (`workers: 1`, `fullyParallel: false`), a test file is never divided
 between chunks, and a failed test repeats once by itself in CI. All 184 tests in
 one block took 11.5 to 12.3 minutes when they passed and ran out of 15 on a
-loaded runner. The stack jobs are not sharded: a shard would pay their stack start-up
-again. Each shard writes a blob report beside its `list` log, and
+loaded runner. Of the stack jobs only `smoke` is divided, into two chunks that each
+pay for a stack of their own and run at the same time (#2166). Playwright's
+`--shard` cannot divide that suite, whose projects depend on each other, so
+`tests/e2e/playwright.config.ts` divides its spec files by recorded time
+(`tests/e2e/chunk-weights.json`). The other stack jobs would pay the stack
+start-up again for little. Each shard writes a blob report beside its `list` log, and
 `browser_report` (always runs, may fail, nothing needs it) merges them into
 one HTML report and one JUnit file for GitLab's Tests tab. A red shard reads
 by its GitLab name, for example `rig_webkit 2/3`.
@@ -599,6 +603,8 @@ deliberate simplification rather than hashing the built `web/build` site.
 The shard is the unit (#1546): a sharded job (`shards` in
 `job-inputs.json`) is the GitLab jobs `rig_webkit 1/4` … `rig_webkit 4/4`,
 each looked up and recorded under its full name, with one key for all of them.
+`smoke 1/2` and `smoke 2/2` (#2166) are the same, though their key is finished
+in `build_image` from the one source key `classify` publishes for `smoke`.
 One shard's pass never stands for another's, and changing the count orphans
 the old evidence because the names no longer match. The evidence file is named
 by the job's slug (`ci-evidence/rig-webkit-2-3.json`), since the slash in the

@@ -3962,16 +3962,27 @@ supply_chain_image:
 # iteration path for this same sequence, and it insists on building its own
 # image, on a free 13777/OIDC/SMTP port trio, and on renaming the containers --
 # none of which a job that must test the exact tarball above can give it.
+#
+# Two chunks (#2166), each a job with a stack of its own, running at the same
+# time. tests/e2e/playwright.config.ts reads GitLab's CI_NODE_INDEX and
+# CI_NODE_TOTAL and divides the spec files by their recorded times
+# (tests/e2e/chunk-weights.json); chunk 1 alone runs the checks on an unclaimed
+# instance and the maintenance window. The gate run and the quarantine run after
+# it read the same two variables, so both are the same chunk. The count must
+# equal `shards` in scripts/ci/job-inputs.json: each chunk records and reuses its
+# own evidence.
 smoke:
   stage: acceptance
   extends: [.privileged_runner, .browser_suite]
-  # The suite's own 35m cap + the quarantine run after it (capped at 8m,
-  # agent-infra#30): 43m (#1943 D-F3, owner 83a).
-  timeout: 43m
+  parallel: 2
+  # The suite's own 25m cap + the quarantine run after it (capped at 8m,
+  # agent-infra#30): 33m (#1943 D-F3, owner 83a).
+  timeout: 33m
   needs: *needs_gated_image_checked
-  # One heavy pipeline at a time (#1546, owner 1c): a later pipeline's smoke
-  # queues behind an earlier one's instead of the two slowing each other.
-  resource_group: heavy-smoke
+  # One heavy pipeline at a time (#1546, owner 1c): a later pipeline's chunk
+  # queues behind an earlier one's same chunk instead of the two slowing each
+  # other. A group per chunk, so one pipeline's two chunks run together.
+  resource_group: heavy-smoke-$CI_NODE_INDEX
   variables:
     ORBIT_IMAGE: $ORBIT_IMAGE_TAG
     ORBIT_ACCEPTANCE_OIDC: "true"
@@ -3996,9 +4007,30 @@ smoke:
     # configuration is created from ORBIT_IMAGE, the image just loaded.
     - bash scripts/ci/create-test-configuration.sh
     - *stack_diagnostics_on_failure
+    # Early image fetch, step 1 of 2 (#2166 point 17): the stack's images that are
+    # neither built here nor the image under test, fetched while the test services
+    # build below. To remove it, delete this step and step 2; the stack then
+    # fetches them as it starts. Take it out if it saves under 30 s per stack on
+    # three runs. The trap stops a fetch still running when an earlier step fails.
+    - |
+      docker compose --env-file .env-orbit $COMPOSE_FILES pull orbit-db orbit-clamav orbit-tika > /tmp/orbit-image-fetch.log 2>&1 &
+      orbit_image_fetch_pid=$!
+      orbit_image_fetch_on_exit() {
+        orbit_image_fetch_status=$?
+        set +e
+        kill "$orbit_image_fetch_pid" 2> /dev/null
+        (exit "$orbit_image_fetch_status")
+        orbit_stack_diagnostics_on_exit
+      }
+      trap orbit_image_fetch_on_exit EXIT
     # The old workflow builds the disposable OIDC provider as a step of its own,
     # before the stack starts. Not extracted, because it is one command.
     - docker compose --env-file .env-orbit $COMPOSE_FILES build orbit-oidc orbit-dkim-dns orbit-greenmail
+    # Early image fetch, step 2 of 2: a failed fetch fails the job here, with what
+    # it printed.
+    - |
+      wait "$orbit_image_fetch_pid" || { rc=$?; echo "smoke: fetching the stack's images failed (exit $rc); its output:"; cat /tmp/orbit-image-fetch.log; exit "$rc"; }
+      trap orbit_stack_diagnostics_on_exit EXIT
     - bash scripts/ci/start-acceptance-stack.sh
     - bash scripts/ci/verify-health-endpoint.sh
     - |
@@ -4029,7 +4061,7 @@ smoke:
         exit 0
       fi
     - |
-      timeout -k 30s 35m bash scripts/test-frontend.sh || { rc=$?; if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then echo "smoke: suite exceeded 35m; the runner is starved (#1921)"; fi; exit "$rc"; }
+      timeout -k 30s 25m bash scripts/test-frontend.sh || { rc=$?; if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then echo "smoke: suite exceeded 25m; the runner is starved (#1921)"; fi; exit "$rc"; }
     # Quarantined tests (agent-infra#30): run and reported, never failing the job.
     - |
       timeout -k 30s 8m bash scripts/test-frontend.sh --quarantine || { echo "smoke: a quarantined test failed (non-blocking, capped at 8 minutes; see the issue named in the test)"; touch .quarantine-failed; }
@@ -4052,7 +4084,8 @@ smoke:
     - bash scripts/ci/stop-acceptance-stack.sh || true
     - *docker_in_job_teardown
   artifacts:
-    name: orbit-playwright-report
+    # Per chunk, so a job that downloads both keeps both reports.
+    name: orbit-playwright-report-$CI_NODE_INDEX
     paths:
       - playwright-report/
       - ci-evidence/
@@ -4091,9 +4124,10 @@ smoke:
 # (#2165): the sliver is a few minutes of tests, and a job per device paid for
 # a whole stack to run each half. ORBIT_E2E_WEBKIT_DEVICES
 # (tests/e2e/playwright.config.ts) still picks one device for a run by hand.
-# Everything else is `smoke` exactly -- same gates, `needs`, stack, image,
-# reuse key (scripts/ci/job-inputs.json) and artefacts -- so a red here means
-# the same as a red there.
+# Everything else is `smoke` but for its chunks and its early image fetch
+# (#2166) -- same gates, `needs`, stack, image, reuse key
+# (scripts/ci/job-inputs.json) and artefacts -- so a red here means the same as
+# a red there.
 smoke_webkit:
   stage: acceptance
   extends: [.privileged_runner, .browser_suite]

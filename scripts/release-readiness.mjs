@@ -33,6 +33,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { readConfig, shardNames } from "./ci/job-inputs.mjs";
 import { plainLog } from "./ci/nightly-browsers.mjs";
 import { parseVersion } from "./calculate-version.mjs";
 import { blockedFromMap, isBlockedStartingRelease, sameBlockedFrom } from "./ci/upgrade-versions.mjs";
@@ -210,8 +211,11 @@ function isSettled(value) {
  * A parallel job is "name i/n" and every one of 1..n must be in the pipeline: a
  * chunk that never ran (#2163) is no green chunk. Fails closed: two different
  * totals, or an index outside 1..n, is a problem too. A job with no "i/n" in its
- * name has no chunks and is not judged here.
+ * name has no chunks and is not judged here, except `smoke` (#2166): each chunk
+ * scripts/ci/job-inputs.json declares for it must be there by name, so one
+ * undivided `smoke` does not count.
  */
+const SMOKE_CHUNKS = shardNames(readConfig(), "smoke");
 function missingChunks(gate, runs) {
   const totals = new Map();
   for (const job of runs) {
@@ -233,7 +237,11 @@ function missingChunks(gate, runs) {
       if (!seen.has(index)) problems.push(`${gate} ${index}/${total} did not run`);
     }
   }
-  return problems;
+  if (gate === "smoke") {
+    const ran = new Set(runs.map((job) => String(job.job)));
+    for (const name of SMOKE_CHUNKS) if (!ran.has(name)) problems.push(`${name} did not run`);
+  }
+  return [...new Set(problems)];
 }
 
 /**

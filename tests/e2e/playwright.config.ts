@@ -1,4 +1,7 @@
+import { readdirSync } from "node:fs";
 import { defineConfig, devices, type Project } from "@playwright/test";
+import chunkWeights from "./chunk-weights.json";
+import { partitionSpecFiles } from "./support/chunk-partition";
 
 // Every path below is resolved relative to THIS file's directory, which is
 // tests/e2e/ since #442. The suite is this directory, and both output trees
@@ -130,6 +133,53 @@ if (!(QUARANTINE_MODES as readonly string[]).includes(quarantineMode)) {
 const quarantineFilter: Pick<Project, "grep" | "grepInvert"> =
   quarantineMode === "only" ? { grep: /@quarantine/ } : quarantineMode === "exclude" ? { grepInvert: /@quarantine/ } : {};
 
+// #2166: which chunk of the suite this run is. CI's `smoke` is two jobs, each
+// with its own stack, and GitLab numbers them (CI_NODE_INDEX of CI_NODE_TOTAL);
+// ORBIT_E2E_CHUNK=i/n picks one by hand and wins over both. With neither, or
+// one chunk of one, the run is the whole suite. A value that is not a chunk is
+// an error: falling back to the whole suite or to chunk 1 would hide a chunk
+// that never ran. Playwright's own --shard cannot divide this suite: it splits
+// only projects nothing depends on, and here that is the last maintenance
+// project alone.
+function selectedChunk(): { index: number; total: number } {
+  const named = process.env.ORBIT_E2E_CHUNK;
+  if (named !== undefined) {
+    const match = /^([1-9]\d*)\/([1-9]\d*)$/u.exec(named);
+    if (!match || Number(match[1]) > Number(match[2])) {
+      throw new Error(`ORBIT_E2E_CHUNK is "${named}"; expected i/n, two whole numbers with 1 <= i <= n`);
+    }
+    return { index: Number(match[1]), total: Number(match[2]) };
+  }
+  const total = process.env.CI_NODE_TOTAL || "1";
+  if (!/^[1-9]\d*$/u.test(total)) throw new Error(`CI_NODE_TOTAL is "${total}"; expected a whole number of at least 1`);
+  if (Number(total) === 1) return { index: 1, total: 1 };
+  const index = process.env.CI_NODE_INDEX ?? "";
+  if (!/^[1-9]\d*$/u.test(index) || Number(index) > Number(total)) {
+    throw new Error(`CI_NODE_INDEX is "${index}"; expected a whole number from 1 to CI_NODE_TOTAL (${total})`);
+  }
+  return { index: Number(index), total: Number(total) };
+}
+const chunk = selectedChunk();
+
+// The spec files are divided by their recorded times (chunk-weights.json), a
+// file never between two chunks; each device project of a chunk runs the same
+// files. The list is every file Playwright's default pattern would find here
+// but the two BULK_IGNORE names, so no new spec can fall between the chunks.
+const chunkFiles: Pick<Project, "testMatch"> = chunk.total === 1
+  ? {}
+  : {
+    testMatch: partitionSpecFiles(
+      readdirSync(__dirname, { recursive: true, encoding: "utf8" })
+        .filter((file) => /\.(spec|test)\.[cm]?[jt]sx?$/u.test(file) && !BULK_IGNORE.some((ignored) => ignored.test(file))),
+      chunkWeights,
+      chunk.total,
+    )[chunk.index - 1].map((file) => new RegExp(`(^|[\\\\/])${file.replace(/[.*+?^$()[\]{}|\\]/gu, "\\$&")}$`, "u")),
+  };
+
+// bootstrap-protection.spec.ts and maintenance.spec.ts run in chunk 1 alone.
+// Every other chunk has a fresh stack of its own, so its "setup" claims at once.
+const hasUnclaimed = !reuseKeptStack && chunk.index === 1;
+
 const deviceProjects: Project[] = [
   ...(runs("chromium")
     ? [
@@ -191,7 +241,7 @@ const deviceProjects: Project[] = [
       dependencies: ["setup"],
     }]
     : []),
-].map((project) => ({ ...project, ...quarantineFilter }));
+].map((project) => ({ ...project, ...chunkFiles, ...quarantineFilter }));
 
 // #1080: maintenance.spec.ts opens an INSTANCE-WIDE maintenance window — the
 // one piece of state per-worker identities cannot unshare, because a window
@@ -206,7 +256,7 @@ const deviceProjects: Project[] = [
 // not add one for WebKit -- out of scope for the issue that added
 // desktop-webkit/mobile-webkit above; they still gate maintenance-desktop's
 // start via deviceProjects.map() below like any other device project.
-const maintenanceProjects: Project[] = [
+const maintenanceProjects: Project[] = (chunk.index > 1 ? [] : [
   ...(runs("chromium")
     ? [
       { name: "maintenance-desktop", use: { ...devices["Desktop Chrome"] } },
@@ -216,7 +266,7 @@ const maintenanceProjects: Project[] = [
   ...(runs("firefox")
     ? [{ name: "maintenance-firefox", use: { ...devices["Desktop Firefox"], launchOptions: firefoxLaunchOptions } }]
     : []),
-].map((project, index, chain) => ({
+]).map((project, index, chain) => ({
   ...project,
   ...quarantineFilter,
   testMatch: /maintenance\.spec\.ts/,
@@ -297,7 +347,7 @@ export default defineConfig({
     // run. Two projects with no dependency edge between them have no such
     // guarantee and may be scheduled concurrently -- that laxer arrangement
     // (just leaving the spec out of "setup"'s dependents) is what raced here.
-    ...(reuseKeptStack
+    ...(!hasUnclaimed
       ? []
       : [{ name: "unclaimed", testMatch: /bootstrap-protection\.spec\.ts/, use: { ...devices["Desktop Chrome"] } }]),
     // #1039: claims the stack once "unclaimed" above has finished, so any
@@ -307,7 +357,8 @@ export default defineConfig({
     // does not cover (OIDC only) and why. #1150: on the --reuse path
     // "unclaimed" is dropped above, so this dependency would point at a
     // project that no longer exists -- drop it too, in the same condition.
-    { name: "setup", testMatch: /.*\.setup\.ts/, dependencies: reuseKeptStack ? [] : ["unclaimed"] },
+    // #2166: so is it in every chunk but the first.
+    { name: "setup", testMatch: /.*\.setup\.ts/, dependencies: hasUnclaimed ? ["unclaimed"] : [] },
     ...deviceProjects,
     ...maintenanceProjects,
   ],
