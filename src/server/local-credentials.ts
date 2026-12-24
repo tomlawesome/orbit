@@ -8,9 +8,9 @@
  *
  * Two properties are load-bearing and easy to lose in a later edit:
  *
- *  - **Every failure looks the same.** Unknown address, wrong password,
- *    disabled account and an account with no credential all return the same
- *    verdict, and all spend the same Argon2id derivation — the decoy hash of
+ *  - **Every failed sign-in looks the same.** Unknown address, wrong password,
+ *    disabled or locked account and an account with no credential all return the
+ *    same verdict, and all spend the same Argon2id derivation — the decoy hash of
  *    ADR-0021 §5 stands in where there is no stored hash. Nothing here returns
  *    a reason a caller could turn into "that address exists".
  *  - **The counter is a row, not a variable.** `local_credentials` carries
@@ -271,10 +271,10 @@ export async function createLocalUser(
 }
 
 /**
- * What a sign-in attempt was worth. `rejected` is deliberately one word for
- * four different situations; `throttled` covers both the persisted lock and a
- * verification gate that is already saturated (ADR-0021 §4), because a caller
- * is owed the same answer either way.
+ * What an attempt was worth. `rejected` is deliberately one word for every way
+ * a sign-in fails, a locked account included. `throttled` is a verification
+ * gate that is already saturated (ADR-0021 §4) or, for a signed-in user's
+ * confirmation only, the persisted lock.
  */
 export type CredentialVerdict =
   | { outcome: "verified"; userId: string }
@@ -293,8 +293,8 @@ export async function verifyCredential(email: string, password: string): Promise
   /* No stored address is this long (emailSchema), so there is nothing to look
      up: skip the blind-index hash and the query, and take the same no-account
      path as an unknown address (#1604 PR-6/P-26). */
-  if (email.trim().length > MAX_EMAIL_LENGTH) return verifyWithLookup(async () => undefined, password);
-  return verifyWithLookup(() => findAccountByEmail(email), password);
+  if (email.trim().length > MAX_EMAIL_LENGTH) return verifyWithLookup(async () => undefined, password, "sign_in");
+  return verifyWithLookup(() => findAccountByEmail(email), password, "sign_in");
 }
 
 /**
@@ -304,15 +304,19 @@ export async function verifyCredential(email: string, password: string): Promise
  * address no longer decrypts can still prove they hold the password.
  */
 export async function verifyCredentialForUser(userId: string, password: string): Promise<CredentialVerdict> {
-  return verifyWithLookup(() => findAccountById(userId), password);
+  return verifyWithLookup(() => findAccountById(userId), password, "confirmation");
 }
+
+/** Who is asking: anybody at the sign-in form, or a signed-in user confirming an action. */
+type VerificationPurpose = "sign_in" | "confirmation";
 
 async function verifyWithLookup(
   lookup: () => Promise<CredentialAccount | undefined>,
   password: string,
+  purpose: VerificationPurpose,
 ): Promise<CredentialVerdict> {
   try {
-    return await attemptVerification(await lookup(), password);
+    return await attemptVerification(await lookup(), password, purpose);
   } catch (error) {
     if (error instanceof VerificationGateRefusedError) {
       /* The gate refused before any derivation ran, so this costs an attacker
@@ -379,6 +383,7 @@ async function findAccountByEmail(email: string): Promise<CredentialAccount | un
 async function attemptVerification(
   account: CredentialAccount | undefined,
   password: string,
+  purpose: VerificationPurpose,
 ): Promise<CredentialVerdict> {
   const db = getDb();
 
@@ -394,7 +399,14 @@ async function attemptVerification(
 
   const now = new Date();
   if (account.lockedUntil && account.lockedUntil > now) {
-    return { outcome: "throttled" };
+    /* A signed-in user is asking about their own account, so they are told to
+       wait. At sign-in only an account that exists can be locked, so saying so
+       would give it away: it gets the answer and the cost of any other failure,
+       with the decoy, so that the right password cannot pass either. */
+    if (purpose === "confirmation") return { outcome: "throttled" };
+    await verifyAgainstDecoy(password);
+    rejected();
+    return { outcome: "rejected" };
   }
 
   const { verified, needsRehash } = await verifyPassword(account.passwordHash, password);

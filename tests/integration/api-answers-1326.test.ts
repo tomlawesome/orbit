@@ -1126,6 +1126,12 @@ const SIGN_IN_SEQUENCE_ANSWERS: [name: string, status: number, code: string, ...
   ["lock: the right password in use, the account locked", 429, "too_many_attempts"],
 ];
 
+/**
+ * Changed on purpose since the recording: a sign-in to a locked account is answered like any other failed one (ADR-0023's
+ * amendment of 2026-12-24). The recording keeps the 429 it saw, so the table above does too.
+ */
+const LOCKED_SIGN_INS = new Set(["lock: a wrong password, 7 of 7, the account", "lock: the right password, the account locked"]);
+
 /** Where slice 5's answers lead: the Location of a redirect, or the JSON's `location` or `redirectTo`. The provider's address is held whole. */
 const AUTHORIZE = (of: string, more = ""): string =>
   `<provider>/authorize?client_id=orbit-browser-tests&redirect_uri=<origin, encoded>%2Fapi%2Fauth%2Fcallback&response_type=code&scope=openid+profile+email&state=<state of the ${of}>&nonce=<nonce>&code_challenge=<code challenge>&code_challenge_method=S256${more}`;
@@ -1327,6 +1333,10 @@ describe.skipIf(recordTo)("the API answers what it answered before its handlers 
     const expected = recording?.answers.find((one) => one.probe.name === name)?.answer;
     expect(expected, "no recorded answer").toBeDefined();
     const answer = await ask(origin, probe, sessions);
+    if (LOCKED_SIGN_INS.has(name)) {
+      expect(expected?.status, "the recording keeps the old answer").toBe(429);
+      return expect(answer).toEqual(answerOf(recording, "lock: a wrong password, 6 of 7, the account"));
+    }
     if (!LOST_VERSION_HEADER.probes.has(name) || expected === undefined) return expect(answer).toEqual(expected);
     /* The one allowed difference: the header may be missing, nothing else may. The recording must still hold it. Its value is the build's own, so one that is there is only held to be a number. */
     const { [LOST_VERSION_HEADER.header]: recorded, ...rest } = expected.headers;

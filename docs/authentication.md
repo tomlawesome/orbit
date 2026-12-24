@@ -360,8 +360,10 @@ for readers who want to check it, is in
   instance is already claimed.
 - `credentials_invalid`: the email, password, or account state did not match —
   Orbit does not say which, on purpose.
-- `too_many_attempts`: the credential is temporarily locked from repeated
-  failures; wait for the backoff to clear.
+- `too_many_attempts`: too many passwords are being checked at once; try again
+  shortly. When confirming an action inside Orbit it can also mean your
+  password is locked for up to 15 minutes after repeated wrong tries. A locked
+  account signing in gets `credentials_invalid`, like any other failed sign-in.
 - `password_unchanged`: the new password is the one a refused sign-in marked;
   choose a different one (see "Approving each password sign-in by email").
 - `password_mismatch`: the two new-password entries do not match, or the

@@ -312,10 +312,33 @@ describe("verifying a sign-in", () => {
     expect(ops).toHaveLength(0);
   });
 
-  it("is throttled, without checking the password, while the persisted lock runs", async () => {
+  it("confirms a signed-in user as throttled, with no derivation, while the persisted lock runs", async () => {
     use([[{ ...account, lockedUntil: new Date(NOW.getTime() + 5_000) }]]);
-    expect(await repository.verifyCredential("a@example.test", "pw")).toEqual({ outcome: "throttled" });
+    expect(await repository.verifyCredentialForUser(USER, "pw")).toEqual({ outcome: "throttled" });
     expect(verifyPassword).not.toHaveBeenCalled();
+    expect(verifyAgainstDecoy).not.toHaveBeenCalled();
+  });
+
+  it("answers a locked address as rejected, with one derivation and no write, even for the right password", async () => {
+    const { ops } = use([[{ ...account, lockedUntil: new Date(NOW.getTime() + 5_000) }]]);
+    expect(await repository.verifyCredential("a@example.test", "pw")).toEqual({ outcome: "rejected" });
+    expect(vi.mocked(verifyPassword).mock.calls.length + vi.mocked(verifyAgainstDecoy).mock.calls.length).toBe(1);
+    expect(ops.filter((op) => op.kind !== "select")).toHaveLength(0);
+  });
+
+  it("answers throttled for a locked, an unknown and a disabled address only when the gate refuses", async () => {
+    const refusal = new VerificationGateRefusedError("queue_full");
+    vi.mocked(verifyPassword).mockRejectedValue(refusal);
+    vi.mocked(verifyAgainstDecoy).mockRejectedValue(refusal);
+    const cases: Step[][] = [
+      [[{ ...account, lockedUntil: new Date(NOW.getTime() + 5_000) }]],
+      [[]],
+      [[{ ...account, disabledAt: NOW }]],
+    ];
+    for (const steps of cases) {
+      use(steps);
+      expect(await repository.verifyCredential("a@example.test", "pw")).toEqual({ outcome: "throttled" });
+    }
   });
 
   it("checks the password again once the lock has run out", async () => {
