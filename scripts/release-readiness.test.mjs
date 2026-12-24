@@ -7,6 +7,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vites
 
 // #2128: `fast` is the node chunks, which since step 3 run in a child pipeline, so the fast gates
 // are FAST_GATES (fast_coverage alone), not "fast" and its five shards.
+import { UPGRADE_CELLS } from "./ci/upgrade-cell-key.mjs";
 import { FAST_GATES, realLookups, runReadiness } from "./release-readiness.mjs";
 
 /*
@@ -37,6 +38,7 @@ const MAIN_IDS = [
   "main-tree-equals-preview",
   "ghcr-image",
   "evidence-window",
+  "upgrade-proof",
 ];
 const GUIDE_STEPS = ["acceptance", "roadmap", "notes-review", "owner-approval", "promote-stable", "countersign"];
 const GOOD_CHANGELOG = [
@@ -97,8 +99,6 @@ function goodLookups(overrides = {}) {
     baseImageCurrent: async () => true,
     sidecarPinsCurrent: async () => true,
     upgradeMatrix: async () => ({
-      matrix: "true",
-      launcher: "true",
       updateFrom: ["v0.3.7", "v0.3.6", "v0.3.5"],
       newestStable: ["v0.3.7", "v0.3.6", "v0.3.5"],
       // #2113 note 86732 (assumed shape): every stable tag, newest first, and
@@ -115,6 +115,8 @@ function goodLookups(overrides = {}) {
     mainTreeEqualsPreview: async () => true,
     ghcrImage: async () => ({ shaTag: true, previewTag: true, handoff: true }),
     evidenceAgeDays: async () => 2,
+    // #2152: the shape is in release-readiness-upgrade-proof-2152.test.mjs.
+    upgradeProof: async () => ({ cells: UPGRADE_CELLS.map(({ name }) => ({ name, ok: true, reason: "" })) }),
     ...overrides,
   };
 }
@@ -314,27 +316,23 @@ describe("check: sidecar-pins", () => {
 
 describe("check: upgrade-matrix", () => {
   const matrix = (o) => async () => ({
-    matrix: "true",
-    launcher: "true",
     updateFrom: ["v0.3.7", "v0.3.6", "v0.3.5"],
     newestStable: ["v0.3.7", "v0.3.6", "v0.3.5"],
     releases: ["v0.3.7", "v0.3.6", "v0.3.5", "v0.3.4"],
     blockedFrom: {},
     ...o,
   });
-  it("fails when ORBIT_UPGRADE_MATRIX is false", async () => {
-    await expectFails("upgrade-matrix", "preview", { upgradeMatrix: matrix({ matrix: "false" }) });
-  });
-  it("fails when ORBIT_UPGRADE_LAUNCHER is false", async () => {
-    await expectFails("upgrade-matrix", "preview", { upgradeMatrix: matrix({ launcher: "false" }) });
+  // #2152: nothing reads the two skip flags any more, so neither blocks a release.
+  it.each(["matrix", "launcher"])("no longer fails when the %s flag is false (#2152)", async (flag) => {
+    expect(byId(await run("preview", { upgradeMatrix: matrix({ [flag]: "false" }) }), "upgrade-matrix").ok).toBe(true);
   });
   it("fails when updateFrom is not the newest three stable tags", async () => {
     await expectFails("upgrade-matrix", "preview", {
       upgradeMatrix: matrix({ updateFrom: ["v0.3.6", "v0.3.5", "v0.3.4"] }),
     });
   });
-  it("passes when both flags are not false and updateFrom matches", async () => {
-    expect(byId(await run("preview", { upgradeMatrix: matrix({ matrix: "true", launcher: "1" }) }), "upgrade-matrix").ok).toBe(true);
+  it("passes when updateFrom matches", async () => {
+    expect(byId(await run("preview", { upgradeMatrix: matrix({}) }), "upgrade-matrix").ok).toBe(true);
   });
   // #2113: v0.3.8 is a blocked starting release, left out of updateFrom with no
   // older release in its place. newestStable stays the newest three stable

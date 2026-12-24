@@ -6,6 +6,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { UPGRADE_CELLS } from "./ci/upgrade-cell-key.mjs";
 import { FAST_GATES, realLookups, renderReport, runReadiness } from "./release-readiness.mjs";
 
 /*
@@ -261,8 +262,6 @@ function readinessWith(dir, target) {
     baseImageCurrent: async () => true,
     sidecarPinsCurrent: real.sidecarPinsCurrent,
     upgradeMatrix: async () => ({
-      matrix: "true",
-      launcher: "true",
       updateFrom: ["v0.3.7", "v0.3.6", "v0.3.5"],
       newestStable: ["v0.3.7", "v0.3.6", "v0.3.5"],
     }),
@@ -281,6 +280,7 @@ function readinessWith(dir, target) {
     mainTreeEqualsPreview: async () => true,
     ghcrImage: async () => ({ shaTag: true, previewTag: true, handoff: true }),
     evidenceAgeDays: async () => 2,
+    upgradeProof: async () => ({ cells: UPGRADE_CELLS.map(({ name }) => ({ name, ok: true, reason: "" })) }), // #2152
   };
   return runReadiness({ target, repoDir: dir, lookups });
 }

@@ -1,0 +1,598 @@
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { UPGRADE_CELLS } from "./ci/upgrade-cell-key.mjs";
+import { realLookups, runReadiness } from "./release-readiness.mjs";
+
+/*
+ * `upgrade-proof` (#2152 part 3): before the promotion into `main`, every
+ * upgrade cell of the merged `dev` -> `preview` promotion shows a real pass.
+ * Written from the specification alone.
+ *
+ * THE CONTRACT
+ *
+ * 1. MAIN_CHECKS gains "upgrade-proof"; PREVIEW_CHECKS does not. It reads one
+ *    new lookup, upgradeProof(), which needs no version and no git: the API and
+ *    the source commit come from where the other lookups take them. It resolves
+ *    to
+ *      { cells: [{ name, ok, reason }] }     one per UPGRADE_CELLS entry
+ *    and throws when there is no promotion or pipeline to judge. The check
+ *    passes only when all of UPGRADE_CELLS are there with `ok` exactly true.
+ *    Its message gives, for each failing cell and no other, the cell's name,
+ *    the id of the job at fault when there is one, and what is wrong.
+ *
+ * 2. The promotion is the merged merge request from `dev` into `preview` whose
+ *    merge_commit_sha is the source commit (the preview tip). An older
+ *    promotion never stands in for it. Its pipeline is the newest
+ *    merge_request_event pipeline of that merge request for its final `sha`.
+ *    GitLab also lists dev's push and schedule pipelines, and pipelines of
+ *    earlier pushes, under the merge request.
+ *
+ * 3. A cell's job is the latest run with its exact name, read from every page
+ *    of the pipeline's jobs. (GitLab leaves retried runs out of that list
+ *    unless asked with include_retried.) It must be `success`.
+ *
+ * 4. Lines come from a job's artefacts, as upgrade-cells-gate.mjs reads them,
+ *    never from its log: jobs/<id>/artifacts/upgrade-cells/<slot>-<shape>.line,
+ *    and beside it the proof, .json. The promotion's own job may show:
+ *      PASS   the cell script's line, for this cell's shape. Enough by itself.
+ *      SKIP   upgrade-cell-verdict.sh's line. The job it names must be
+ *             `success`, have this cell's name, belong to the pipeline and
+ *             commit the line names, and hold a PASS line for the same release
+ *             and shape and a proof with that job, pipeline, commit and line
+ *             and the key the line begins.
+ *    For the four `always` cells the named job's pipeline must also be a
+ *    merge_request_event pipeline of a merge request into `preview`.
+ *
+ * 5. Everything else fails: anything missing, malformed or unreadable, and any
+ *    API error. No age limit (owner 123c).
+ *
+ * OPEN, so not tested: `upgrade_cell_rollback: [latest-3, rollback]` skips
+ * itself, naming no job, whenever latest-3 is not a blocked starting release
+ * (seen in pipeline 8124). Read to the letter, the specification refuses every
+ * such release. Settle that before building.
+ *
+ * The lines and proofs here are the real scripts' output; GitLab is a fake
+ * fetch that answers the listings as GitLab does, whichever route is taken.
+ */
+
+const root = mkdtempSync(join(tmpdir(), "release-readiness-upgrade-proof-"));
+afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+const TOKEN = "TEST-READ-TOKEN-NOT-REAL";
+const sha = (digit) => digit.repeat(40);
+const TIP = sha("a"); // preview's tip: the promotion's merge commit
+const PROMOTED = sha("b"); // dev as promoted
+const EARLIER_COMMIT = sha("c"); // where the earlier passes ran
+const OLD_TIP = sha("d");
+const OLD_PROMOTED = sha("e");
+
+const PROMOTION = 1642;
+const EARLIER_MR = 1630;
+const OLD_PROMOTION = 1619;
+const PIPELINE = 8124;
+const EARLIER_PIPELINE = 8100;
+const OLD_PIPELINE = 8000;
+
+// v0.3.8 is a blocked starting release, so all eighteen cells really run.
+const SLOTS = { "latest-1": "v0.3.10", "latest-2": "v0.3.9", "latest-3": "v0.3.8" };
+const cellNamed = (name) => UPGRADE_CELLS.find((cell) => cell.name === name);
+const MAIL = cellNamed("upgrade_cell: [latest-1, mail]");
+const PLAIN = cellNamed("upgrade_cell: [latest-1, plain]");
+const BYSTANDER = cellNamed("upgrade_cell: [latest-2, oidc]");
+const ALWAYS = UPGRADE_CELLS.filter(({ always }) => always);
+
+const index = (cell) => UPGRADE_CELLS.indexOf(cell);
+const ownJob = (cell) => 97_000 + index(cell);
+const earlierJob = (cell) => 90_000 + index(cell);
+const oldJob = (cell) => 80_000 + index(cell);
+const keyOf = (cell) => createHash("sha256").update(cell.id).digest("hex");
+const jobUrl = (id) => `https://gitlab.example.test/ai/orbit/-/jobs/${id}`;
+
+// --- the real scripts' output ------------------------------------------------
+
+const script = (name) => fileURLToPath(new URL(`./ci/${name}`, import.meta.url));
+const lines = { pass: new Map(), skip: new Map(), proof: new Map() };
+let failLine;
+let emptySlotLine;
+
+// Ends a cell as upgrade-cell.sh ends it; only its Docker clean-up is left out.
+const END_CELL = `
+end_cell() (
+  source "$UPGRADE_CELL"
+  cell_cleanup() { :; }
+  WORK="$PWD" SLOT="$1" SHAPE="$2" VERSION="$3" V_KIND='' SECONDS=0
+  trap cell_finish EXIT
+  shift 3
+  "$@"
+)`;
+
+beforeAll(() => {
+  const bin = join(root, "bin");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "dockerd"), '#!/bin/sh\necho "Docker version 29.6.2, build 0123abc"\n');
+  chmodSync(join(bin, "dockerd"), 0o755);
+  const gates = {
+    pass: (cell) => `${cell.id}=run ${keyOf(cell)}`,
+    skip: (cell) => `${cell.id}=skip ${keyOf(cell)} ${earlierJob(cell)} ${EARLIER_PIPELINE} ${EARLIER_COMMIT} ${jobUrl(earlierJob(cell))} 29.6.2`,
+  };
+  for (const [name, line] of Object.entries(gates)) {
+    mkdirSync(join(root, name, ".orbit-upgrade"), { recursive: true });
+    writeFileSync(join(root, name, ".orbit-upgrade", "gate.env"), `${UPGRADE_CELLS.map(line).join("\n")}\n`);
+  }
+  mkdirSync(join(root, "other"));
+  const program = [
+    "set -u",
+    END_CELL,
+    'cd "$ROOT/pass"',
+    ...UPGRADE_CELLS.map((cell) =>
+      `{ end_cell ${cell.slot} ${cell.shape} ${SLOTS[cell.slot]} true; CI_JOB_ID=${earlierJob(cell)} bash "$RECORD" ${cell.job} ${cell.slot} ${cell.shape}; } &`),
+    'cd "$ROOT/skip"',
+    ...UPGRADE_CELLS.map((cell) => `bash "$VERDICT" ${cell.job} ${cell.slot} ${cell.shape} &`),
+    'cd "$ROOT/other"',
+    'end_cell latest-1 mail v0.3.10 fail seed readback-exited-0 "it broke" &',
+    `end_cell latest-2 mail '' skip "slot latest-2 is empty" &`,
+    "wait",
+  ].join("\n");
+  const made = spawnSync("bash", ["-c", program], {
+    encoding: "utf8",
+    env: {
+      PATH: `${bin}:${process.env.PATH}`,
+      HOME: root,
+      ROOT: root,
+      UPGRADE_CELL: script("upgrade-cell.sh"),
+      RECORD: script("upgrade-cell-record.sh"),
+      VERDICT: script("upgrade-cell-verdict.sh"),
+      CI_PIPELINE_ID: String(EARLIER_PIPELINE),
+      CI_COMMIT_SHA: EARLIER_COMMIT,
+      ORBIT_UPGRADE_SLOT_LATEST_1: SLOTS["latest-1"],
+      ORBIT_UPGRADE_SLOT_LATEST_2: SLOTS["latest-2"],
+      ORBIT_UPGRADE_SLOT_LATEST_3: SLOTS["latest-3"],
+    },
+  });
+  const read = (...path) => {
+    try {
+      return readFileSync(join(root, ...path), "utf8");
+    } catch (error) {
+      throw new Error(`the cell scripts wrote no ${path.join("/")}: ${made.stdout}${made.stderr}`, { cause: error });
+    }
+  };
+  for (const cell of UPGRADE_CELLS) {
+    const file = `${cell.slot}-${cell.shape}`;
+    lines.pass.set(cell, read("pass", "upgrade-cells", `${file}.line`));
+    lines.proof.set(cell, read("pass", "upgrade-cells", `${file}.json`));
+    lines.skip.set(cell, read("skip", "upgrade-cells", `${file}.line`));
+  }
+  failLine = read("other", "upgrade-cells", "latest-1-mail.line");
+  emptySlotLine = read("other", "upgrade-cells", "latest-2-mail.line");
+});
+
+// --- the fake GitLab ---------------------------------------------------------
+
+const mergeRequest = (iid, source, target, change = {}) => ({
+  iid, source_branch: source, target_branch: target, state: "merged", sha: sha("9"), merge_commit_sha: sha("8"), squash_commit_sha: null, ...change,
+});
+
+/*
+ * One released state. `own` are the cells the promotion ran itself; the rest
+ * skipped, on passes from a merge request into `earlierTarget`. An older
+ * promotion with eighteen passes of its own is always there to be mistaken for
+ * the right one.
+ */
+function world({ own = ALWAYS, earlierTarget = "dev" } = {}) {
+  const pipelines = new Map();
+  const jobs = new Map();
+  const pipeline = (id, commit, ref, source = "merge_request_event", status = "success") => pipelines.set(id, { ...LONG_AGO, id, sha: commit, ref, source, status });
+  const job = (id, name, pipelineId, files = {}, change = {}) => jobs.set(id, { id, name, status: "success", allow_failure: false, pipelineId, files, retried: false, ...change });
+  pipeline(PIPELINE, PROMOTED, `refs/merge-requests/${PROMOTION}/head`);
+  pipeline(PIPELINE - 1, PROMOTED, "dev", "push");
+  pipeline(EARLIER_PIPELINE, EARLIER_COMMIT, `refs/merge-requests/${EARLIER_MR}/head`);
+  pipeline(OLD_PIPELINE, OLD_PROMOTED, `refs/merge-requests/${OLD_PROMOTION}/head`);
+  job(96_000, "classify", PIPELINE);
+  job(95_000, "lint", PIPELINE - 1);
+  for (const cell of UPGRADE_CELLS) {
+    const path = `upgrade-cells/${cell.slot}-${cell.shape}`;
+    const passed = () => ({ [`${path}.line`]: lines.pass.get(cell), [`${path}.json`]: lines.proof.get(cell) });
+    job(ownJob(cell), cell.name, PIPELINE, own.includes(cell) ? { [`${path}.line`]: lines.pass.get(cell) } : { [`${path}.line`]: lines.skip.get(cell) });
+    job(earlierJob(cell), cell.name, EARLIER_PIPELINE, passed());
+    job(oldJob(cell), cell.name, OLD_PIPELINE, { [`${path}.line`]: lines.pass.get(cell) });
+  }
+  return {
+    pipelines,
+    jobs,
+    pipeline,
+    job,
+    // As GitLab lists them: any merge request that holds the commit, newest first.
+    ofCommit: new Map([[TIP, [1650, 1644, PROMOTION]], [OLD_TIP, [1650, 1644, PROMOTION, OLD_PROMOTION]]]),
+    mergeRequests: new Map([
+      mergeRequest(1650, "preview", "main", { state: "opened", sha: TIP, merge_commit_sha: null }),
+      mergeRequest(1644, "preview", "dev", { sha: TIP }),
+      mergeRequest(PROMOTION, "dev", "preview", { sha: PROMOTED, merge_commit_sha: TIP }),
+      mergeRequest(1641, "dev", "preview", { state: "closed", sha: PROMOTED, merge_commit_sha: null }),
+      mergeRequest(EARLIER_MR, "batch-a", earlierTarget, { sha: EARLIER_COMMIT }),
+      mergeRequest(OLD_PROMOTION, "dev", "preview", { sha: OLD_PROMOTED, merge_commit_sha: OLD_TIP }),
+    ].map((entry) => [entry.iid, entry])),
+    // Extra pipelines GitLab lists under a merge request, besides those on its own ref.
+    alsoListed: new Map([[PROMOTION, [PIPELINE - 1]]]),
+    fault: () => undefined,
+  };
+}
+
+const lineOf = (cell) => `upgrade-cells/${cell.slot}-${cell.shape}.line`;
+const proofOf = (cell) => `upgrade-cells/${cell.slot}-${cell.shape}.json`;
+// Years ago: a pass has no age limit (owner 123c), so every pass here is old.
+const LONG_AGO = { created_at: "2020-01-02T03:04:05.000Z", started_at: "2020-01-02T03:04:05.000Z", finished_at: "2020-01-02T03:05:05.000Z" };
+const refusal = (status) => ({ ok: false, status, headers: { get: () => null }, json: async () => ({ message: `${status}` }), text: async () => `${status}` });
+const body = (text) => ({ ok: true, status: 200, headers: { get: () => null }, json: async () => JSON.parse(text), text: async () => text });
+
+function answer(state, url) {
+  const query = url.searchParams;
+  const route = decodeURIComponent(url.pathname).replace(/^\/api\/v4\/projects\/49\//u, "");
+  const reply = (value) => (value === undefined ? refusal(404) : body(JSON.stringify(value)));
+  const paged = (list) => {
+    const size = Math.min(Number(query.get("per_page") ?? 20), 100);
+    const page = Number(query.get("page") ?? 1);
+    return reply(list.slice((page - 1) * size, page * size));
+  };
+  const matching = (names) => (entry) => names.every((name) => !query.has(name) || query.get(name) === "all" || String(entry[name]) === query.get(name));
+  const newestFirst = (list) => [...list].sort((a, b) => b.id - a.id);
+  const mergeEvents = (iid) => newestFirst([...state.pipelines.values()].filter(({ ref }) => ref === `refs/merge-requests/${iid}/head`));
+  const asJob = ({ id, name, status, allow_failure, pipelineId }) => {
+    const pipeline = state.pipelines.get(pipelineId);
+    return { ...LONG_AGO, id, name, status, allow_failure, ref: pipeline.ref, web_url: jobUrl(id), commit: { id: pipeline.sha }, pipeline: { ...pipeline } };
+  };
+  let match;
+  if ((match = /^repository\/commits\/([0-9a-f]{40})\/merge_requests$/u.exec(route))) {
+    return paged((state.ofCommit.get(match[1]) ?? []).map((iid) => state.mergeRequests.get(iid)));
+  }
+  if (route === "merge_requests") return paged([...state.mergeRequests.values()].filter(matching(["source_branch", "target_branch", "state"])));
+  if ((match = /^merge_requests\/(\d+)$/u.exec(route))) {
+    const found = state.mergeRequests.get(Number(match[1]));
+    return reply(found && { ...found, head_pipeline: mergeEvents(found.iid)[0] ?? null });
+  }
+  if ((match = /^merge_requests\/(\d+)\/pipelines$/u.exec(route))) {
+    const iid = Number(match[1]);
+    return paged([...mergeEvents(iid), ...(state.alsoListed.get(iid) ?? []).map((id) => state.pipelines.get(id))]);
+  }
+  if (route === "pipelines") return paged(newestFirst([...state.pipelines.values()].filter(matching(["ref", "sha", "source", "status"]))));
+  if ((match = /^pipelines\/(\d+)$/u.exec(route))) return reply(state.pipelines.get(Number(match[1])));
+  if ((match = /^pipelines\/(\d+)\/jobs$/u.exec(route))) {
+    const wanted = Number(match[1]);
+    const retried = query.get("include_retried") === "true";
+    return paged(newestFirst([...state.jobs.values()].filter((job) => job.pipelineId === wanted && (retried || !job.retried))).map(asJob));
+  }
+  if ((match = /^jobs\/(\d+)$/u.exec(route))) {
+    const found = state.jobs.get(Number(match[1]));
+    return reply(found && asJob(found));
+  }
+  if ((match = /^jobs\/(\d+)\/artifacts\/(.+)$/u.exec(route))) {
+    const text = state.jobs.get(Number(match[1]))?.files[match[2]];
+    return text === undefined ? refusal(404) : body(text);
+  }
+  return refusal(404);
+}
+
+const ENV = { CI_API_V4_URL: "https://gitlab.example.test/api/v4", CI_PROJECT_ID: "49", CI_COMMIT_SHA: TIP, ORBIT_REUSE_TOKEN: TOKEN };
+beforeEach(() => {
+  for (const name of ["CI_MERGE_REQUEST_SOURCE_BRANCH_SHA", "GITLAB_TOKEN", "CI_JOB_TOKEN"]) vi.stubEnv(name, undefined);
+  for (const [name, value] of Object.entries(ENV)) vi.stubEnv(name, value);
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+});
+
+// The check's result against a state, and every request it made. The other
+// checks have no lookups here, so they fail without starting anything.
+async function check(state) {
+  const asked = [];
+  vi.stubGlobal("fetch", async (input) => {
+    const url = new URL(String(input));
+    asked.push(`${url.pathname}${url.search}`);
+    return state.fault(`${url.pathname}${url.search}`) ?? answer(state, url);
+  });
+  const { upgradeProof } = realLookups({ repoDir: root, target: "main", remote: "origin" });
+  const report = await runReadiness({ target: "main", repoDir: root, lookups: { upgradeProof } });
+  const result = report.results.find(({ id }) => id === "upgrade-proof");
+  expect(result, "no upgrade-proof check ran for --target main").toBeDefined();
+  return { ...result, asked };
+}
+
+async function expectPass(state) {
+  const result = await check(state);
+  expect(result.ok, result.message).toBe(true);
+  return result;
+}
+
+// The untouched state passes and the changed one fails, so a check that always
+// fails cannot pass this. The message blames `cell` and says each of `why`.
+async function failsAfter(change, { options, cell, why = [] } = {}) {
+  await expectPass(world(options));
+  const state = world(options);
+  change(state);
+  const result = await check(state);
+  expect(result.ok, result.message).toBe(false);
+  if (cell) {
+    expect(result.message).toContain(cell.name);
+    expect(result.message, "a cell with its proof is not blamed").not.toContain(BYSTANDER.name);
+  }
+  for (const part of why) expect(result.message).toContain(String(part));
+  return result;
+}
+
+const ownLine = (cell, text) => (state) => { state.jobs.get(ownJob(cell)).files[lineOf(cell)] = text; };
+const setOwn = (cell, change) => (state) => Object.assign(state.jobs.get(ownJob(cell)), change);
+const setNamed = (cell, change) => (state) => Object.assign(state.jobs.get(earlierJob(cell)), change);
+const editProof = (cell, change) => (state) => {
+  const { files } = state.jobs.get(earlierJob(cell));
+  files[proofOf(cell)] = JSON.stringify({ ...JSON.parse(files[proofOf(cell)]), ...change });
+};
+
+// --- the check ---------------------------------------------------------------
+
+describe("upgrade-proof accepts", () => {
+  it("the usual promotion: four cells passed on it, fourteen stand on a dev merge request's passes", async () => {
+    await expectPass(world());
+  });
+
+  it("a promotion that ran all eighteen itself", async () => {
+    await expectPass(world({ own: UPGRADE_CELLS }));
+  });
+
+  it("all eighteen standing on a pass from a merge request into preview (60a)", async () => {
+    await expectPass(world({ own: [], earlierTarget: "preview" }));
+  });
+
+  it("the four standing on an earlier pipeline of the promotion itself, after a re-push", async () => {
+    const state = world({ own: [] });
+    state.pipelines.get(EARLIER_PIPELINE).ref = `refs/merge-requests/${PROMOTION}/head`;
+    await expectPass(state);
+  });
+
+  it("cells listed past the first hundred jobs of the pipeline", async () => {
+    const state = world();
+    for (let n = 0; n < 150; n += 1) state.job(98_000 + n, `later job ${n}`, PIPELINE);
+    await expectPass(state);
+  });
+});
+
+describe("upgrade-proof: the promotion's own job", () => {
+  it("fails when any one of the eighteen has no job, naming it", async () => {
+    await expectPass(world({ own: UPGRADE_CELLS }));
+    for (const cell of UPGRADE_CELLS) {
+      const state = world({ own: UPGRADE_CELLS });
+      state.jobs.delete(ownJob(cell));
+      const result = await check(state);
+      expect(result.ok, cell.name).toBe(false);
+      expect(UPGRADE_CELLS.filter(({ name }) => result.message.includes(name)).map(({ name }) => name)).toEqual([cell.name]);
+    }
+  });
+
+  it("names every failing cell, not only the first", async () => {
+    await failsAfter((state) => {
+      state.jobs.delete(ownJob(MAIL));
+      state.jobs.delete(ownJob(PLAIN));
+    }, { cell: MAIL, why: [PLAIN.name] });
+  });
+
+  // A job that did not end well proves nothing, whatever line it left behind.
+  it.each(["failed", "canceled", "skipped", "manual", "running", "created"])("fails when the job is %s, even with a PASS line", async (status) => {
+    await failsAfter(setOwn(PLAIN, { status }), { cell: PLAIN, why: [ownJob(PLAIN), status] });
+  });
+
+  it("fails when the job failed but was allowed to", async () => {
+    await failsAfter(setOwn(PLAIN, { status: "failed", allow_failure: true }), { cell: PLAIN });
+  });
+
+  // Green with no line: the lane's own skip, or a cell that never started.
+  it("fails for a green job that left no line", async () => {
+    await failsAfter((state) => { state.jobs.get(ownJob(PLAIN)).files = {}; }, { cell: PLAIN, why: [ownJob(PLAIN)] });
+  });
+
+  it.each([
+    ["is empty", () => ""],
+    ["is a FAIL", () => failLine],
+    ["is the SKIP of an empty slot, which names no job", () => emptySlotLine],
+    ["is another shape's PASS", () => lines.pass.get(PLAIN)],
+    ["is another shape's SKIP", () => lines.skip.get(cellNamed("upgrade_cell: [latest-1, oidc]"))],
+    ["is a PASS cut short", () => lines.pass.get(MAIL).replace(/ seconds=\d+/u, "")],
+    ["only quotes a PASS", () => `echo ${lines.pass.get(MAIL)}`],
+    ["is a SKIP that names no job", () => lines.skip.get(MAIL).replace(/in job \d+, /u, "")],
+    ["is a SKIP that names no key", () => lines.skip.get(MAIL).replace(/, key [0-9a-f]+/u, "")],
+  ])("fails when the line %s", async (_name, line) => {
+    await failsAfter((state) => ownLine(MAIL, line())(state), { cell: MAIL, why: [ownJob(MAIL)] });
+  });
+});
+
+describe("upgrade-proof: a retried job counts by its latest run", () => {
+  const retry = (cell, first, second) => (state) => {
+    Object.assign(state.jobs.get(ownJob(cell)), first, { retried: true });
+    state.job(99_000, cell.name, PIPELINE, { [lineOf(cell)]: lines.pass.get(cell) }, second);
+  };
+
+  it.each(["failed", "canceled"])("passes when the first run was %s and the retry passed", async (status) => {
+    const state = world();
+    retry(PLAIN, { status, files: {} }, {})(state);
+    await expectPass(state);
+  });
+
+  it("fails when the first run passed and the retry failed", async () => {
+    await failsAfter(retry(PLAIN, {}, { status: "failed" }), { cell: PLAIN, why: [99_000] });
+  });
+});
+
+describe("upgrade-proof: the job a SKIP names", () => {
+  const named = earlierJob(MAIL);
+
+  it.each(["failed", "canceled", "running"])("fails when it is %s", async (status) => {
+    await failsAfter(setNamed(MAIL, { status }), { cell: MAIL, why: [named, status] });
+  });
+
+  it("fails when it does not exist", async () => {
+    await failsAfter((state) => state.jobs.delete(named), { cell: MAIL, why: [named] });
+  });
+
+  it("fails when it is another job, even one with this cell's files", async () => {
+    await failsAfter(setNamed(MAIL, { name: "upgrade_cell: [latest-1, plain]" }), { cell: MAIL, why: [named] });
+  });
+
+  it.each([
+    ["is gone", () => undefined],
+    ["is empty", () => ""],
+    ["is a FAIL", () => failLine],
+    ["is itself a SKIP: a pass is never handed on", () => lines.skip.get(MAIL)],
+    ["is another shape's PASS", () => lines.pass.get(PLAIN)],
+    ["is a PASS from another release", () => lines.pass.get(MAIL).replace("v0.3.10", "v0.3.9")],
+  ])("fails when its line %s", async (_name, line) => {
+    await failsAfter((state) => {
+      state.jobs.get(named).files[lineOf(MAIL)] = line();
+      // The proof agrees, so only the line itself can be what is refused.
+      editProof(MAIL, { line: (line() ?? "").split("\n")[0] })(state);
+    }, { cell: MAIL, why: [named] });
+  });
+
+  it.each([
+    ["is gone", (state) => { delete state.jobs.get(named).files[proofOf(MAIL)]; }],
+    ["is not JSON", (state) => { state.jobs.get(named).files[proofOf(MAIL)] = "{"; }],
+    ["has another key", editProof(MAIL, { key: "f".repeat(64) })],
+    ["is another job's", editProof(MAIL, { job: named + 1 })],
+    ["is another pipeline's", editProof(MAIL, { pipeline: EARLIER_PIPELINE + 1 })],
+    ["is another commit's", editProof(MAIL, { commit: sha("7") })],
+    ["has another line", editProof(MAIL, { line: "upgrade-cell PASS version=v0.3.10 shape=mail seconds=999" })],
+  ])("fails when its proof %s", async (_name, change) => {
+    await failsAfter(change, { cell: MAIL, why: [named] });
+  });
+
+  it("fails when GitLab has it in another pipeline, though the SKIP and the proof agree", async () => {
+    await failsAfter(setNamed(MAIL, { pipelineId: OLD_PIPELINE }), { cell: MAIL, why: [named] });
+  });
+
+  it("fails when it ran in another pipeline than the SKIP says", async () => {
+    await failsAfter(ownLine(MAIL, lines.skip.get(MAIL).replace(`pipeline ${EARLIER_PIPELINE}`, "pipeline 8101")), { cell: MAIL, why: [named] });
+  });
+
+  it("fails when it ran on another commit than the SKIP says", async () => {
+    await failsAfter(ownLine(MAIL, lines.skip.get(MAIL).replace(EARLIER_COMMIT.slice(0, 12), "777777777777")), { cell: MAIL, why: [named] });
+  });
+});
+
+describe("upgrade-proof: the four that always run", () => {
+  const options = { own: [], earlierTarget: "preview" };
+
+  it.each(ALWAYS.map((cell) => [cell.name, cell]))("fails when %s stands on a dev merge request's pass", async (_name, cell) => {
+    await expectPass(world({ own: ALWAYS }));
+    const result = await check(world({ own: ALWAYS.filter((other) => other !== cell) }));
+    expect(result.ok, result.message).toBe(false);
+    expect(UPGRADE_CELLS.filter(({ name }) => result.message.includes(name)).map(({ name }) => name)).toEqual([cell.name]);
+    expect(result.message).toContain(String(earlierJob(cell)));
+  });
+
+  // Only a merge-request pipeline is free of variables a caller could set.
+  it("fails when the pass is from a push", async () => {
+    await failsAfter((state) => Object.assign(state.pipelines.get(EARLIER_PIPELINE), { source: "push", ref: "hotfix/1.2" }), { options, cell: PLAIN });
+  });
+
+  it("fails when the merge request of the pass cannot be found", async () => {
+    await failsAfter((state) => state.mergeRequests.delete(EARLIER_MR), { options, cell: PLAIN });
+  });
+
+  it("fails when the pass has another key", async () => {
+    await failsAfter(editProof(PLAIN, { key: "f".repeat(64) }), { options, cell: PLAIN, why: [earlierJob(PLAIN)] });
+  });
+});
+
+describe("upgrade-proof: which pipeline is judged", () => {
+  const brokenPromotion = (state) => {
+    for (const cell of UPGRADE_CELLS) state.jobs.delete(ownJob(cell));
+  };
+
+  it("is not an older promotion's, however green", async () => {
+    await failsAfter(brokenPromotion);
+  });
+
+  it("fails when preview's tip is not a merged promotion, as after a hotfix, and says so", async () => {
+    const result = await failsAfter((state) => Object.assign(state.mergeRequests.get(PROMOTION), { source_branch: "hotfix/1.2" }));
+    expect(result.message).toMatch(/promotion|merge request/iu);
+  });
+
+  it("fails when the promotion's merge commit is another commit than the tip", async () => {
+    await failsAfter((state) => { state.mergeRequests.get(PROMOTION).merge_commit_sha = sha("6"); });
+  });
+
+  it("is the newest one at the merged commit: a red earlier one there does not matter", async () => {
+    const state = world();
+    state.pipeline(PIPELINE - 10, PROMOTED, `refs/merge-requests/${PROMOTION}/head`, "merge_request_event", "failed");
+    state.job(1000, PLAIN.name, PIPELINE - 10, {}, { status: "failed" });
+    await expectPass(state);
+  });
+
+  it("is the newest one at the merged commit: a green earlier one there does not help", async () => {
+    await failsAfter((state) => {
+      state.pipeline(PIPELINE + 1, PROMOTED, `refs/merge-requests/${PROMOTION}/head`);
+      state.job(1000, "classify", PIPELINE + 1);
+    });
+  });
+
+  it("is never one for an earlier push of the same merge request", async () => {
+    await failsAfter((state) => { state.pipelines.get(PIPELINE).sha = sha("5"); });
+  });
+
+  it("is never dev's own newer pipeline on the same commit", async () => {
+    const state = world();
+    state.pipeline(PIPELINE + 5, PROMOTED, "dev", "schedule");
+    state.job(1000, "nightly", PIPELINE + 5);
+    state.alsoListed.set(PROMOTION, [PIPELINE + 5, PIPELINE - 1]);
+    await expectPass(state);
+  });
+});
+
+describe("upgrade-proof never passes on doubt", () => {
+  const options = { own: [PLAIN], earlierTarget: "preview" };
+
+  // Each answer the check used is spoiled in turn, whatever routes it chose.
+  it.each([
+    ["a server error", () => refusal(500)],
+    ["a refused credential", () => refusal(401)],
+    ["an answer of the wrong form", () => body("{}")],
+    ["no answer", () => { throw new TypeError("fetch failed"); }],
+  ])("fails when any one of its requests gets %s, and never prints the credential", async (_name, spoiled) => {
+    const { asked } = await expectPass(world(options));
+    expect(asked.length).toBeGreaterThan(UPGRADE_CELLS.length);
+    for (const request of new Set(asked)) {
+      const state = world(options);
+      state.fault = (path) => (path === request ? spoiled() : undefined);
+      const result = await check(state);
+      expect(result.ok, request).toBe(false);
+      expect(result.message.trim()).not.toBe("");
+      expect(result.message).not.toContain(TOKEN);
+    }
+  });
+
+  it("fails with no credential to read GitLab with", async () => {
+    await expectPass(world());
+    vi.stubEnv("ORBIT_REUSE_TOKEN", undefined);
+    expect((await check(world())).ok).toBe(false);
+  });
+
+  const report = async (upgradeProof) =>
+    (await runReadiness({ target: "main", repoDir: root, lookups: { upgradeProof } })).results.find(({ id }) => id === "upgrade-proof");
+  const proven = () => UPGRADE_CELLS.map(({ name }) => ({ name, ok: true, reason: "" }));
+
+  it.each([
+    ["nothing", () => null],
+    ["no cells", () => ({ cells: [] })],
+    ["seventeen cells", () => ({ cells: proven().slice(1) })],
+    ["a cell neither passed nor failed", () => ({ cells: proven().map((cell, at) => (at === 0 ? { ...cell, ok: undefined } : cell)) })],
+  ])("fails when the lookup gives %s", async (_name, answered) => {
+    expect((await report(async () => ({ cells: proven() })))?.ok).toBe(true);
+    const result = await report(async () => answered());
+    expect(result.ok).toBe(false);
+    expect(result.message).toContain(UPGRADE_CELLS[0].name);
+  });
+});
