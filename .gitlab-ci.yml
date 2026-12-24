@@ -4013,7 +4013,7 @@ smoke:
     # fetches them as it starts. Take it out if it saves under 30 s per stack on
     # three runs. The trap stops a fetch still running when an earlier step fails.
     - |
-      docker compose --env-file .env-orbit $COMPOSE_FILES pull orbit-db orbit-clamav orbit-tika > /tmp/orbit-image-fetch.log 2>&1 &
+      timeout -k 30s 10m docker compose --env-file .env-orbit $COMPOSE_FILES pull orbit-db orbit-clamav orbit-tika > /tmp/orbit-image-fetch.log 2>&1 &
       orbit_image_fetch_pid=$!
       orbit_image_fetch_on_exit() {
         orbit_image_fetch_status=$?
@@ -4131,8 +4131,9 @@ smoke:
 smoke_webkit:
   stage: acceptance
   extends: [.privileged_runner, .browser_suite]
-  # The suite's own 25m cap + the 8m quarantine run (#1943 D-F3, owner 83a).
-  timeout: 33m
+  # The suite's own 40m cap + the 8m quarantine run (#1943 D-F3, owner 83a): the pair
+  # this job had before it took the phone too (#2165). A slow night takes about 40m.
+  timeout: 48m
   needs: *needs_gated_image_checked
   # One heavy pipeline at a time (#1546, owner 1c): a later pipeline's smoke_webkit
   # queues behind an earlier one's instead of the two slowing each other.
@@ -4195,7 +4196,7 @@ smoke_webkit:
         exit 0
       fi
     - |
-      timeout -k 30s 25m bash scripts/test-frontend.sh || { rc=$?; if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then echo "smoke_webkit: suite exceeded 25m; the runner is starved (#1921)"; fi; exit "$rc"; }
+      timeout -k 30s 40m bash scripts/test-frontend.sh || { rc=$?; if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then echo "smoke_webkit: suite exceeded 40m; the runner is starved (#1921)"; fi; exit "$rc"; }
     # Quarantined tests (agent-infra#30): run and reported, never failing the job.
     - |
       timeout -k 30s 8m bash scripts/test-frontend.sh --quarantine || { echo "smoke_webkit: a quarantined test failed (non-blocking, capped at 8 minutes; see the issue named in the test)"; touch .quarantine-failed; }

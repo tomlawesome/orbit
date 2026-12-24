@@ -3984,8 +3984,7 @@ describe("smoke job timeouts (#1943, owner decision 83a)", () => {
     }
   });
 
-  // #2165: smoke_webkit runs both devices; its suite cap stays 25m and its job limit stays 48m, as before the merge, because a slow
-  // night reaches about 40 minutes.
+  // #2165: smoke_webkit runs both devices and keeps the pair it had (40m suite, 48m job): a slow night takes about 40 minutes.
   // #2166: smoke is two chunks and its suite cap goes from 35m to 25m, so its job limit from 43m to 33m.
   it("pins the smoke timeout to 33m and the smoke_webkit timeout to 48m (#1943, owner decision 83a; #2165, #2166)", () => {
     expect(timeoutText("smoke")).toBe("33m");
