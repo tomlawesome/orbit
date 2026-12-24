@@ -12,24 +12,30 @@ import { realLookups, runReadiness } from "./release-readiness.mjs";
 
 /*
  * `upgrade-proof` (#2152 part 3): before the promotion into `main`, every
- * upgrade cell of the merged `dev` -> `preview` promotion shows a real pass.
+ * upgrade cell of the promotion merged into `preview` shows a real pass.
  * Written from the specification alone.
  *
  * THE CONTRACT
  *
  * 1. MAIN_CHECKS gains "upgrade-proof"; PREVIEW_CHECKS does not. It reads one
- *    new lookup, upgradeProof(), which needs no version, and git only for rule
- *    6: the API, the source commit, the remote and its tags come from where the
+ *    new lookup, upgradeProof(), which needs no version, and git only for the
+ *    release tags: the API, the source commit, the remote and its tags come from where the
  *    other lookups take them. It resolves to
- *      { cells: [{ name, ok, reason }] }     one per UPGRADE_CELLS entry
+ *      { pipeline, cells: [{ name, ok, reason }] }   one per UPGRADE_CELLS entry
  *    and throws when there is no promotion or pipeline to judge. The check
  *    passes only when all of UPGRADE_CELLS are there with `ok` exactly true.
  *    Its message gives, for each failing cell and no other, the cell's name,
- *    the id of the job at fault when there is one, and what is wrong.
+ *    the id of the job at fault when there is one, and what is wrong. It then
+ *    says to retry the cell's job in the promotion's pipeline, by its id (the
+ *    lookup's `pipeline`), and to make a new promotion if the job only skips
+ *    again. It never points at a label: the promotion is merged, so its
+ *    pipeline's labels are fixed.
  *
- * 2. The promotion is the merged merge request from `dev` into `preview` whose
- *    merge_commit_sha is the source commit (the preview tip). An older
- *    promotion never stands in for it. Its pipeline is the newest
+ * 2. The promotion is the one merged merge request into `preview` whose
+ *    merge_commit_sha is the source commit (the preview tip), from any source
+ *    branch: a fix/* branch has carried a release. None fails, and so does more
+ *    than one. One that ran no cells, such as a hotfix or a back-merge, fails
+ *    because its cells are missing. An older promotion never stands in. Its pipeline is the newest
  *    merge_request_event pipeline of that merge request for its final `sha`.
  *    GitLab also lists dev's push and schedule pipelines, and pipelines of
  *    earlier pushes, under the merge request.
@@ -41,14 +47,15 @@ import { realLookups, runReadiness } from "./release-readiness.mjs";
  * 4. Lines come from a job's artefacts, as upgrade-cells-gate.mjs reads them,
  *    never from its log: jobs/<id>/artifacts/upgrade-cells/<slot>-<shape>.line,
  *    and beside it the proof, .json. The promotion's own job may show:
- *      PASS   the cell script's line, for this cell's shape. Enough by itself.
+ *      PASS   the cell script's line, for this cell's shape and the release in
+ *             its slot (see 7). Enough by itself.
  *      SKIP   upgrade-cell-verdict.sh's line (but see 6). The job it names must be
  *             `success`, have this cell's name, belong to the pipeline and
  *             commit the line names, and hold a PASS line for the same release
  *             and shape and a proof with that job, pipeline, commit and line
  *             and the key the line begins.
- *    For the four `always` cells the named job's pipeline must also be a
- *    merge_request_event pipeline of a merge request into `preview`.
+ *    The named job's pipeline must be a merge_request_event pipeline. For the
+ *    four `always` cells its merge request must also be one into `preview`.
  *
  * 5. Everything else fails: anything missing, malformed or unreadable, and any
  *    API error. No age limit (owner 123c).
@@ -60,8 +67,12 @@ import { realLookups, runReadiness } from "./release-readiness.mjs";
  *      cell runs only for a blocked starting release, and <v> is not one (#2113)"
  *    (one line, both <v> the same). It counts only when readiness itself finds
  *    that isBlockedStartingRelease(<v>), from ci/upgrade-versions.mjs, answers
- *    exactly false, and that <v> is latest-3 among the remote's stable tags,
- *    less the retracted ones. No answer to either question is a failure.
+ *    exactly false, and that <v> is the release in latest-3 (see 7). No answer
+ *    to either question is a failure.
+ *
+ * 7. The release in latest-N is the Nth newest of the remote's stable tags, less
+ *    the retracted ones, when readiness runs. Tags that cannot be read fail
+ *    every cell that needs them.
  *
  * The lines and proofs here are the real scripts' output; GitLab is a fake
  * fetch that answers the listings as GitLab does, whichever route is taken.
@@ -88,6 +99,7 @@ const OLD_PROMOTED = sha("e");
 const PROMOTION = 1642;
 const EARLIER_MR = 1630;
 const OLD_PROMOTION = 1619;
+const OTHER_MR = 1638; // into preview, merged as another commit
 const PIPELINE = 8124;
 const EARLIER_PIPELINE = 8100;
 const OLD_PIPELINE = 8000;
@@ -245,12 +257,13 @@ function world({ own = ALWAYS, earlierTarget = "dev" } = {}) {
     pipeline,
     job,
     // As GitLab lists them: any merge request that holds the commit, newest first.
-    ofCommit: new Map([[TIP, [1650, 1644, PROMOTION]], [OLD_TIP, [1650, 1644, PROMOTION, OLD_PROMOTION]]]),
+    ofCommit: new Map([[TIP, [1650, 1644, PROMOTION, OTHER_MR]], [OLD_TIP, [1650, 1644, PROMOTION, OTHER_MR, OLD_PROMOTION]]]),
     mergeRequests: new Map([
       mergeRequest(1650, "preview", "main", { state: "opened", sha: TIP, merge_commit_sha: null }),
       mergeRequest(1644, "preview", "dev", { sha: TIP }),
       mergeRequest(PROMOTION, "dev", "preview", { sha: PROMOTED, merge_commit_sha: TIP }),
       mergeRequest(1641, "dev", "preview", { state: "closed", sha: PROMOTED, merge_commit_sha: null }),
+      mergeRequest(OTHER_MR, "fix/other", "preview"),
       mergeRequest(EARLIER_MR, "batch-a", earlierTarget, { sha: EARLIER_COMMIT }),
       mergeRequest(OLD_PROMOTION, "dev", "preview", { sha: OLD_PROMOTED, merge_commit_sha: OLD_TIP }),
     ].map((entry) => [entry.iid, entry])),
@@ -354,6 +367,8 @@ async function check(state) {
   return { ...result, asked };
 }
 
+const blamed = ({ message }) => UPGRADE_CELLS.map(({ name }) => name).filter((name) => message.includes(name));
+
 async function expectPass(state) {
   const result = await check(state);
   expect(result.ok, result.message).toBe(true);
@@ -395,6 +410,13 @@ describe("upgrade-proof accepts", () => {
     await expectPass(world({ own: UPGRADE_CELLS }));
   });
 
+  // !1560 did this, and became v0.3.10.
+  it.each([["ran all eighteen", UPGRADE_CELLS], ["ran four and skipped the rest", ALWAYS]])("a promotion from a fix branch that %s", async (_name, own) => {
+    const state = world({ own });
+    state.mergeRequests.get(PROMOTION).source_branch = "fix/2051-example-preview";
+    await expectPass(state);
+  });
+
   it("all eighteen standing on a pass from a merge request into preview (60a)", async () => {
     await expectPass(world({ own: [], earlierTarget: "preview" }));
   });
@@ -420,8 +442,29 @@ describe("upgrade-proof: the promotion's own job", () => {
       state.jobs.delete(ownJob(cell));
       const result = await check(state);
       expect(result.ok, cell.name).toBe(false);
-      expect(UPGRADE_CELLS.filter(({ name }) => result.message.includes(name)).map(({ name }) => name)).toEqual([cell.name]);
+      expect(blamed(result)).toEqual([cell.name]);
     }
+  });
+
+  it("fails when any one of the eighteen passed for a release that is not in its slot, naming it", async () => {
+    await expectPass(world({ own: UPGRADE_CELLS }));
+    for (const cell of UPGRADE_CELLS) {
+      const state = world({ own: UPGRADE_CELLS });
+      ownLine(cell, lines.pass.get(cell).replace(SLOTS[cell.slot], cell.slot === "latest-1" ? SLOTS["latest-2"] : SLOTS["latest-1"]))(state);
+      const result = await check(state);
+      expect(result.ok, cell.name).toBe(false);
+      expect(blamed(result)).toEqual([cell.name]);
+      expect(result.message).toContain(String(ownJob(cell)));
+    }
+  });
+
+  it("fails when newer releases have moved every slot since the cells passed", async () => {
+    await failsAfter((state) => { state.repoDir = tagRepo(LATER_SLOTS); }, { options: { own: UPGRADE_CELLS } });
+  });
+
+  it("fails when the release tags that say what is in the slot cannot be read", async () => {
+    const result = await failsAfter((state) => { state.repoDir = root; }, { options: { own: UPGRADE_CELLS } });
+    expect(blamed(result)).toHaveLength(UPGRADE_CELLS.length);
   });
 
   it("names every failing cell, not only the first", async () => {
@@ -457,6 +500,21 @@ describe("upgrade-proof: the promotion's own job", () => {
     ["is a SKIP that names no key", () => lines.skip.get(MAIL).replace(/, key [0-9a-f]+/u, "")],
   ])("fails when the line %s", async (_name, line) => {
     await failsAfter((state) => ownLine(MAIL, line())(state), { cell: MAIL, why: [ownJob(MAIL)] });
+  });
+});
+
+// The promotion is merged, so its labels are fixed: only a retry or a new one helps.
+describe("upgrade-proof: what a failure tells the reader to do", () => {
+  it.each([
+    ["failed", setOwn(PLAIN, { status: "failed" })],
+    ["is missing", (state) => state.jobs.delete(ownJob(PLAIN))],
+    ["skipped on a pass that does not count", (state) => ownLine(PLAIN, lines.skip.get(PLAIN))(state)],
+  ])("when a cell %s: retry it in the promotion's pipeline, else promote again, never a label", async (_name, change) => {
+    const { message } = await failsAfter(change, { cell: PLAIN });
+    expect(message).toMatch(/\bretry\b/iu);
+    expect(message).toMatch(new RegExp(`\\bpipeline ${PIPELINE}\\b`, "u"));
+    expect(message).toMatch(/\bnew promotion\b/iu);
+    expect(message).not.toMatch(/rerun|label/iu);
   });
 });
 
@@ -532,6 +590,14 @@ describe("upgrade-proof: the job a SKIP names", () => {
   });
 });
 
+describe("upgrade-proof: the pipeline of the job a SKIP names", () => {
+  // Only a merge-request pipeline is free of variables a caller could set.
+  it.each([["push", "hotfix/1.2"], ["schedule", "dev"], ["web", "dev"], ["api", "dev"]])("fails for each of the fourteen when it is a %s pipeline", async (source, ref) => {
+    const result = await failsAfter((state) => Object.assign(state.pipelines.get(EARLIER_PIPELINE), { source, ref }));
+    expect(blamed(result)).toEqual(UPGRADE_CELLS.filter(({ always }) => !always).map(({ name }) => name));
+  });
+});
+
 describe("upgrade-proof: the four that always run", () => {
   const options = { own: [], earlierTarget: "preview" };
 
@@ -539,13 +605,13 @@ describe("upgrade-proof: the four that always run", () => {
     await expectPass(world({ own: ALWAYS }));
     const result = await check(world({ own: ALWAYS.filter((other) => other !== cell) }));
     expect(result.ok, result.message).toBe(false);
-    expect(UPGRADE_CELLS.filter(({ name }) => result.message.includes(name)).map(({ name }) => name)).toEqual([cell.name]);
+    expect(blamed(result)).toEqual([cell.name]);
     expect(result.message).toContain(String(earlierJob(cell)));
   });
 
-  // Only a merge-request pipeline is free of variables a caller could set.
   it("fails when the pass is from a push", async () => {
-    await failsAfter((state) => Object.assign(state.pipelines.get(EARLIER_PIPELINE), { source: "push", ref: "hotfix/1.2" }), { options, cell: PLAIN });
+    const result = await failsAfter((state) => Object.assign(state.pipelines.get(EARLIER_PIPELINE), { source: "push", ref: "hotfix/1.2" }), { options });
+    expect(blamed(result)).toEqual(expect.arrayContaining(ALWAYS.map(({ name }) => name)));
   });
 
   it("fails when the merge request of the pass cannot be found", async () => {
@@ -580,7 +646,7 @@ describe("upgrade-proof: the latest-3 rollback cell that has nothing to do", () 
       ownLine(cell, printed().replace("shape=rollback", `shape=${cell.shape}`))(state);
       const result = await check(state);
       expect(result.ok, cell.name).toBe(false);
-      expect(UPGRADE_CELLS.filter(({ name }) => result.message.includes(name)).map(({ name }) => name)).toEqual([cell.name]);
+      expect(blamed(result)).toEqual([cell.name]);
     }
   });
 
@@ -629,8 +695,24 @@ describe("upgrade-proof: which pipeline is judged", () => {
     await failsAfter(brokenPromotion);
   });
 
-  it("fails when preview's tip is not a merged promotion, as after a hotfix, and says so", async () => {
-    const result = await failsAfter((state) => Object.assign(state.mergeRequests.get(PROMOTION), { source_branch: "hotfix/1.2" }));
+  it.each(["hotfix/1.2", "main"])("fails when the tip was merged from %s with no cell jobs, naming all eighteen", async (source) => {
+    const result = await failsAfter((state) => {
+      state.mergeRequests.get(PROMOTION).source_branch = source;
+      brokenPromotion(state);
+    });
+    expect(blamed(result)).toHaveLength(UPGRADE_CELLS.length);
+  });
+
+  it.each([
+    ["went into another branch", { target_branch: "dev" }],
+    ["is not merged", { state: "closed" }],
+  ])("fails when the merge request that made the tip %s, and says so", async (_name, change) => {
+    const result = await failsAfter((state) => Object.assign(state.mergeRequests.get(PROMOTION), change));
+    expect(result.message).toMatch(/promotion|merge request/iu);
+  });
+
+  it("fails when two merged merge requests claim the tip, and says so", async () => {
+    const result = await failsAfter((state) => { state.mergeRequests.get(OTHER_MR).merge_commit_sha = TIP; });
     expect(result.message).toMatch(/promotion|merge request/iu);
   });
 
