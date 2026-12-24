@@ -274,7 +274,7 @@ describe("a pass with the same key", () => {
   it("is found from a later commit that changed only denied paths", async () => {
     const api = passes({ cells: [MAIL] });
     const passed = head();
-    commit({ "CHANGELOG.md": "two\n", "docs/releases/v0.3.13.md": "notes\n", "src/a.test.ts": "x\n" });
+    commit({ "CHANGELOG.md": "two\n", "docs/releases/v0.0.0.md": "notes\n", "src/a.test.ts": "x\n" });
 
     expect((await gate(api)).get(MAIL.id).rest[3]).toBe(passed);
   });

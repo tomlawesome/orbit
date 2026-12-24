@@ -160,7 +160,7 @@ describe("the key", () => {
     expect(keyOf(change)).not.toBe(keyOf());
   });
 
-  it.each(["CHANGELOG.md", "README.md", "docs/releases/v0.3.13.md", "docs/adr/0052.md", ".github/workflows/x.yml", "src/lib/a.test.ts", "web/src/b.test.tsx"])(
+  it.each(["CHANGELOG.md", "README.md", "docs/releases/v0.0.0.md", "docs/adr/0052.md", ".github/workflows/x.yml", "src/lib/a.test.ts", "web/src/b.test.tsx"])(
     "does not change for %s, or a release-notes commit would rerun everything",
     (path) => {
       expect(keyOf((value) => value.entries.push({ mode: "100644", oid: oid("e"), path }))).toBe(keyOf());
