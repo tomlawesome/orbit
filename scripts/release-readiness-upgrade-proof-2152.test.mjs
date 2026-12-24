@@ -780,7 +780,15 @@ describe("upgrade-proof: which pipeline is judged", () => {
 describe("upgrade-proof never passes on doubt", () => {
   const options = { own: [PLAIN], earlierTarget: "preview" };
 
-  // Each answer the check used is spoiled in turn, whatever routes it chose.
+  // Each answer the check used is spoiled in turn, whatever routes it chose. Of
+  // the requests about one job, only those for a cell of each kind: one that
+  // passed, one of the four that skipped, one of the fourteen. Each check reads
+  // the git tags, so all eighteen would be slow and show nothing more.
+  const oneOfEach = [PLAIN, cellNamed("upgrade_cell_rollback: [latest-1, rollback]"), MAIL].flatMap((cell) => [ownJob(cell), earlierJob(cell)]);
+  const worthSpoiling = (request) => {
+    const job = /\/jobs\/(\d+)/u.exec(request);
+    return !job || oneOfEach.includes(Number(job[1]));
+  };
   it.each([
     ["a server error", () => refusal(500)],
     ["a refused credential", () => refusal(401)],
@@ -789,7 +797,9 @@ describe("upgrade-proof never passes on doubt", () => {
   ])("fails when any one of its requests gets %s, and never prints the credential", async (_name, spoiled) => {
     const { asked } = await expectPass(world(options));
     expect(asked.length).toBeGreaterThan(UPGRADE_CELLS.length);
-    for (const request of new Set(asked)) {
+    const spoil = [...new Set(asked)].filter(worthSpoiling);
+    expect(spoil.length).toBeGreaterThan(oneOfEach.length);
+    for (const request of spoil) {
       const state = world(options);
       state.fault = (path) => (path === request ? spoiled() : undefined);
       const result = await check(state);
