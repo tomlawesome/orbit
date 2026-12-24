@@ -34,7 +34,7 @@ function stubFetch({ sessionOk }) {
     const href = String(url);
     if (href.includes("/api/auth/session")) {
       return sessionOk
-        ? new Response(JSON.stringify(answerWith(SESSION_FIXTURE, { csrfToken: "t" })), { status: 200 })
+        ? new Response(JSON.stringify(answerWith(SESSION_FIXTURE, { csrfToken: "t", user: { id: "u1" } })), { status: 200 })
         : new Response("", { status: 503 });
     }
     if (href.includes("/api/workspace")) {

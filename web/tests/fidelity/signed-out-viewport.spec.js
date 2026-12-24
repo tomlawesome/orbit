@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { APP, settle } from "./pocket-states.js";
 import { settled } from "./settled.js";
-import { AVAILABILITY_FIXTURES } from "../../src/lib/data/fixtures/sign-in.js";
+import { AVAILABILITY_FIXTURES, HEALTH_FIXTURES } from "../../src/lib/data/fixtures/sign-in.js";
 
 /* Same app the fidelity gate photographs (playwright.config.js webServer). */
 
@@ -38,7 +38,7 @@ for (const height of HEIGHTS) {
       route.fulfill({ status: 401, contentType: "application/json", body: '{"error":"unauthenticated"}' }),
     );
     await page.route("**/api/health", (route) =>
-      route.fulfill({ status: 200, contentType: "application/json", body: '{"status":"ready"}' }),
+      route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(HEALTH_FIXTURES.ready) }),
     );
     await page.route("**/api/auth/availability", (route) =>
       route.fulfill({
@@ -100,7 +100,7 @@ for (const [width, height] of [[390, 844], [390, 664], [360, 640], [320, 568]]) 
         route.fulfill({ status: 401, contentType: "application/json", body: '{"error":"unauthenticated"}' }),
       );
       await page.route("**/api/health", (route) =>
-        route.fulfill({ status: 200, contentType: "application/json", body: '{"status":"ready"}' }),
+        route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(HEALTH_FIXTURES.ready) }),
       );
       await page.route("**/api/auth/availability", (route) =>
         route.fulfill({

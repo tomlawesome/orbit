@@ -13,7 +13,7 @@ import pixelmatch from "pixelmatch";
 // @ts-expect-error -- pngjs ships no declaration file and none is vendored for this project;
 // there is no `@type`/`@typedef` spelling that fixes a missing module declaration.
 import { PNG } from "pngjs";
-import { AVAILABILITY_FIXTURES } from "../../src/lib/data/fixtures/sign-in.js";
+import { AVAILABILITY_FIXTURES, HEALTH_FIXTURES } from "../../src/lib/data/fixtures/sign-in.js";
 import { settled } from "./settled.js";
 import { APP } from "./pocket-states.js";
 import { turnTourOn } from "./tour-switch.js";
@@ -432,7 +432,7 @@ const SCREENS = [
     /*
      * MIXED MODE: the ratified door, unchanged, plus the one quiet line. The
      * `login` entry above photographs the same screen WITHOUT the line — its
-     * body carries no methods at all — so the pair is what proves the ruling
+     * body is the `provider` answer, which has no local account — so the pair is what proves the ruling
      * was kept: everything but the line is the same pixels.
      */
     name: "door-mixed",
@@ -1157,18 +1157,17 @@ async function capture(
    * tests/unit/door-state.test.mjs and the e2e suite, not here.
    */
   await page.route("**/api/health", (/** @type {import("@playwright/test").Route} */ route) =>
-    route.fulfill({ status: 200, contentType: "application/json", body: '{"status":"ready"}' }),
+    route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(HEALTH_FIXTURES.ready) }),
   );
   /*
-   * WHICH FACE THE OPEN DOOR WEARS (#914). The default body deliberately
-   * carries no `claimed` and no `methods`, exactly as it did before M7 — and
-   * `doorModeOf` reads that as the ratified door, which is what keeps the
-   * login, first-run and logout baselines standing across this change rather
-   * than needing a re-cut for a screen that did not move.
+   * WHICH FACE THE OPEN DOOR WEARS (#914). The default body is the whole
+   * `provider` answer (claimed, a provider, no local account), which
+   * `doorModeOf` reads as the ratified door, the same face the short body
+   * drew before M7 (#2145): that is what keeps the login, first-run and
+   * logout baselines standing rather than needing a re-cut.
    *
-   * A screen that IS one of the new cards says so instead, as a whole
-   * availability body: the three fields above plus whatever claim and method
-   * facts put the card it is photographing on the screen. Stated per screen
+   * A screen that IS one of the new cards says so instead, with the stored
+   * answer for that door. Stated per screen
    * rather than reached by clicking, for the reason the login's own entry
    * gives — the selection stays in the gate, next to the budget.
    */

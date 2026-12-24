@@ -13,7 +13,7 @@
 import { finiteMotionSettled } from "./finite-motion.js";
 import { turnTourOn } from "./tour-switch.js";
 import { MAIL_SETUP_MAILBOX, MAIL_SETUP_NO_MAILBOX, MAIL_SETUP_SCENES } from "./mail-setup-scenes.js";
-import { AVAILABILITY_FIXTURES } from "../../src/lib/data/fixtures/sign-in.js";
+import { AVAILABILITY_FIXTURES, HEALTH_FIXTURES } from "../../src/lib/data/fixtures/sign-in.js";
 import { answerWith } from "../../src/lib/data/answer-with.js";
 
 /* Same app the fidelity gate photographs (playwright.config.js webServer). */
@@ -1027,7 +1027,7 @@ const APPROVAL = {
  * @param {{ availability?: unknown, signedOut?: boolean }} [options]
  */
 async function doorAnswers(page, { availability = HEALTHY, signedOut = true } = {}) {
-  await page.route("**/api/health", (route) => answer(route, 200, { status: "ready" }));
+  await page.route("**/api/health", (route) => answer(route, 200, HEALTH_FIXTURES.ready));
   if (availability === null) await page.route("**/api/auth/availability", (route) => route.fulfill({ status: 500, body: "" }));
   else await page.route("**/api/auth/availability", (route) => answer(route, 200, availability));
   if (signedOut) await page.route("**/api/auth/session", (route) => answer(route, 401, { error: "unauthenticated" }));

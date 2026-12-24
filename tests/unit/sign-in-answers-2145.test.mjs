@@ -4,9 +4,11 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 /*
- * #2145: a test takes its session, availability and health answers from the
- * stored ones (web/src/lib/data/fixtures/sign-in.js, workspace.js), not from a
- * literal of its own. A test about a broken, missing or late answer keeps its
+ * #2145: a test takes its session and availability answers from the stored
+ * ones (web/src/lib/data/fixtures/sign-in.js, workspace.js), not from a literal
+ * of its own. The scan does not cover health answers: no rule tells a health
+ * answer's `status: "ready"` from the engine's internal readiness values and
+ * the door's input samples without false hits, so those are kept by hand. A test about a broken, missing or late answer keeps its
  * own, with `// own-answer: <reason>` on the line above.
  *
  * What counts as a hand-written answer, line by line:

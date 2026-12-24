@@ -5,6 +5,7 @@
 
 import type { AuthenticatedSession } from "@/lib/auth/session";
 import type { BootPhase } from "@/server/boot";
+import type { SignInMethods } from "@/server/local-credentials";
 import type { SetupSendError } from "@/server/local-credentials/setup-mail";
 import type { PublicReadiness } from "@/server/readiness";
 
@@ -48,11 +49,8 @@ export interface HealthAnswer {
   timestamp: string;
 }
 
-/** `GET /api/auth/methods`: the caller's own sign-in methods; times are ISO text. */
-export interface SignInMethodsAnswer {
-  local: { set: boolean; changedAt: string | null };
-  oidc: { id: string; issuer: string; linkedAt: string; lastLoginAt: string }[];
-}
+/** `GET /api/auth/methods`: the caller's own sign-in methods. The engine hands json() its dates; the contract's Wire<> turns them to ISO text. */
+export type SignInMethodsAnswer = SignInMethods;
 
 /** `POST /api/admin/users/{userId}/setup-link`: where the link went, never the link. */
 export interface SetupLinkAnswer {

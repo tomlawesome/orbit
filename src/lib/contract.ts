@@ -185,7 +185,7 @@ export type AvailabilityAnswer = EngineAvailabilityAnswer;
 /** `GET /api/health`. */
 export type HealthAnswer = EngineHealthAnswer;
 /** `GET /api/auth/methods`. */
-export type SignInMethodsAnswer = EngineSignInMethodsAnswer;
+export type SignInMethodsAnswer = Wire<EngineSignInMethodsAnswer>;
 /** `POST /api/admin/users/{userId}/setup-link`. */
 export type SetupLinkAnswer = EngineSetupLinkAnswer;
 /** `GET /api/instance/state`. */

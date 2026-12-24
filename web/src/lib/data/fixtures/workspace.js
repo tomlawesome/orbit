@@ -21,12 +21,12 @@
 export const SESSION_FIXTURE = {
   authenticated: true,
   csrfToken: "fixture-csrf-token",
-  /* The fields the engine always sends, at the values the screens already read
-     a missing one as (#2145): the default look, no admin, no household chosen. */
+  /* The fields the engine always sends, at the schema's defaults (preferences.ts,
+     the users table), which are also what the screens read a missing one as (#2145). */
   user: {
     id: "u-fixture", displayName: "Ned Harlow", email: "ned@harlow.example", firstWarningDays: 14,
-    emailVerified: true, avatarUrl: null, isInstanceAdmin: false, themeId: "afterdark", textSize: "standard",
-    emailNotifications: true, pushNotifications: false, labelDays: 30, skyDriver: "due", planetSize: "cost",
+    emailVerified: false, avatarUrl: null, isInstanceAdmin: false, themeId: "afterdark", textSize: "comfortable",
+    emailNotifications: true, pushNotifications: true, labelDays: 30, skyDriver: "due", planetSize: "cost",
     importanceOfferDismissed: false, recoveryBundleWarningDismissedAt: null,
   },
   activeHouseholdId: null,

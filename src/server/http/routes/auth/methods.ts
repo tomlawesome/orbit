@@ -15,10 +15,5 @@ import { read } from "@/server/http/wrap";
  */
 export const GET = read(async (event, session) => {
   const methods = await listMethods(session.user.id);
-  /* The dates as JSON sends them: ISO text. */
-  const answer: SignInMethodsAnswer = {
-    local: { set: methods.local.set, changedAt: methods.local.changedAt?.toISOString() ?? null },
-    oidc: methods.oidc.map((one) => ({ ...one, linkedAt: one.linkedAt.toISOString(), lastLoginAt: one.lastLoginAt.toISOString() })),
-  };
-  return json(answer, { headers: { "cache-control": "no-store" } });
+  return json(methods satisfies SignInMethodsAnswer, { headers: { "cache-control": "no-store" } });
 });

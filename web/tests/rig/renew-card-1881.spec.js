@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 
 import { APP, door, onPhone, signedIn } from "./a11y-support.js";
 import { installClock, playWhile, waitFor } from "./clock-support.js";
-import { AVAILABILITY_FIXTURES } from "../../src/lib/data/fixtures/sign-in.js";
+import { AVAILABILITY_FIXTURES, HEALTH_FIXTURES, SIGNED_OUT_FIXTURE } from "../../src/lib/data/fixtures/sign-in.js";
 
 /** Each test signs in on a clocked page and then reaches the renew card, longer than the rig's RIG_TEST_MS on a loaded runner. */
 const RENEW_TEST_MS = 90_000;
@@ -197,11 +197,11 @@ test("a lapsed hold turns the card into its lapsed state, with the way back to s
  * @param {Page} page
  */
 async function signedOutDoor(page) {
-  await page.route("**/api/health", (route) => route.fulfill({ json: { status: "ready" } }));
+  await page.route("**/api/health", (route) => route.fulfill({ json: HEALTH_FIXTURES.ready }));
   await page.route("**/api/auth/availability", (route) => route.fulfill({
     json: AVAILABILITY_FIXTURES.local,
   }));
-  await page.route("**/api/auth/session", (route) => route.fulfill({ status: 401, json: { error: "unauthenticated" } }));
+  await page.route("**/api/auth/session", (route) => route.fulfill({ status: 401, json: SIGNED_OUT_FIXTURE }));
 }
 
 /* THE RACE ANSWERS (#1881 fix review). A password saved through a setup link,
