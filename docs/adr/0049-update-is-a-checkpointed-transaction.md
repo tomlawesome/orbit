@@ -100,7 +100,10 @@ once Compose had started.
    that can, the update checks that the database's volume is there, starts
    the database and nothing else, and carries on. If the run then stops
    before the apply run, it stops the database again. It never creates a
-   volume.)*
+   volume. A database that is running but does not answer is only waited
+   for: the update never starts or stops one it found running. Only the
+   database's own container is created, and its image is pulled first if it
+   is missing. An unfinished restore comes before all of this.)*
    *(Amended 2026-12-24, #2028: once the backup is verified, the record
    also keeps its SHA-256, so that a later run can tell a backup that has
    changed since.)*
@@ -308,9 +311,11 @@ once Compose had started.
     update verified is treated as one that is gone. That is said only on
     proof, when its bytes differ from the hash in the record. With no hash,
     or a file that cannot be read, nothing is known and the backup is
-    handled as a good one. The way forward is refused while the database
+    handled as a good one. A run reads the backup for its hash at most once.
+    The way forward is refused while the database
     volume the record names is missing or cannot be checked, since Orbit
-    would start on an empty database, and while a restore is unfinished in
+    would start on an empty database (where the record that led there names
+    none, an older record's volume counts only if it exists), and while a restore is unfinished in
     any record's backup folder.)*
 
 2026-12-01 (#2034, ruling U): a rollback undoes only its own change; going

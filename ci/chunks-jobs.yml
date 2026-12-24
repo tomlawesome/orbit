@@ -833,6 +833,7 @@ chunks:kit:
       scripts/install.update-forward-journal-2028.test.mjs
       scripts/install.update-forward-recheck-1990.test.mjs
       scripts/install.update-forward-review-2028.test.mjs
+      scripts/install.update-forward-volume-2028.test.mjs
       EOF
     - *chunk_node_run
   artifacts:
@@ -854,8 +855,10 @@ chunks:kit:
       scripts/install.update-added-sign-2028.test.mjs
       scripts/install.update-backup-changed-2028.test.mjs
       scripts/install.update-backup-gone-2028.test.mjs
+      scripts/install.update-backup-read-2028.test.mjs
       scripts/install.update-case6-2028.test.mjs
       scripts/install.update-database-down-2021.test.mjs
+      scripts/install.update-database-running-2028.test.mjs
       scripts/install.update-lows-1990b.test.mjs
       scripts/install.update-lows-1990c.test.mjs
       scripts/install.update-refused-marker-2021.test.mjs

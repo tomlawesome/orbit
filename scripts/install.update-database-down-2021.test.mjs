@@ -6,9 +6,10 @@
 // Fixtures: the #1988 interrupted update (`stoppedFolder`: v1.1.0 to v1.2.0, killed while the new build was
 // starting), its record made to say `committed` or left at `started`, and naming the database volume.
 //
-// The shared fake docker's database does not follow start and stop, so this file puts a wrapper in front of it
+// The shared fake docker's database does not follow start and stop, so a wrapper goes in front of it
 // (`downDocker`): orbit-db answers its probe only after a `start` or `up` that starts it, and a `stop` that covers it
-// takes it down. An `up` while the volume is missing notes that Docker would have made an empty one.
+// takes it down. An `up` while the volume is missing notes that Docker would have made an empty one. The wrapper is in
+// update-database-down-2028-fixture.mjs, shared with install.update-database-running-2028.test.mjs.
 //
 // Choices made here, where the specification gives no exact form:
 // - "Today's refusal, word for word" is the same run on the same folder with the database up: its "Orbit installer:"
@@ -24,12 +25,12 @@
 // Not repeated here: 1.8 (no unfinished update) is pinned by install.update-backup-1985.test.mjs, --update and the
 // menu; 1.9's forward run by install.update-forward-2028-refuse.test.mjs ("the database down").
 
-import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { readFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
-import { makeFakeBin, readOptional, recognisedVolume, runInstallOnTerminal, runInstallSignalled, scratchDir, terminalFailure } from "./install-test-support.mjs";
+import { runInstallOnTerminal, runInstallSignalled, scratchDir, terminalFailure } from "./install-test-support.mjs";
 import { TO, isNoStartUp, updateEnv } from "./install-update-1987-fixture.mjs";
 import {
   NEW_IMAGE,
@@ -39,7 +40,6 @@ import {
   buildInterruptedTemplate,
   callLines,
   changesMade,
-  composeRest,
   expectRefusedFolder,
   filesOnly,
   isApplyRun,
@@ -50,107 +50,46 @@ import {
   refusalLine,
   refusalMarkers,
   setLiveImage,
-  stoppedFolder,
   updateDetached,
   updateRecords,
-  writeRecord,
 } from "./install-update-1988-fixture.mjs";
 import { envImage, isAppStart } from "./update-forward-2028-fixture.mjs";
+import {
+  D1,
+  DB_CONTAINER_STEP,
+  NOT_STARTED,
+  START_ORBIT,
+  STOPPING,
+  VOLUME,
+  compose,
+  downDocker,
+  expectOneStop,
+  isAnyUp,
+  isDbProbe,
+  isDbStart,
+  isDbStop,
+  output,
+  unfinished,
+} from "./update-database-down-2028-fixture.mjs";
 import { makeFixture, runRepair } from "./repair-test-harness.mjs";
 import { transplant } from "./update-case6-2028-shapes.mjs";
 
 vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS * 3, hookTimeout: PROCESS_TEST_TIMEOUT_MS * 6 });
 
-const VOLUME = recognisedVolume("orbit", OLD_IMAGE).volume;
 const STOPPED = { db: "stopped", app: "stopped" };
 const STRANGER = `${OLD_IMAGE.slice(0, OLD_IMAGE.indexOf("@"))}@sha256:${"9".repeat(64)}`;
 
 // --- the lines ---------------------------------------------------------------------------------
 
-const D1 = "Orbit installer: Orbit's database is not running. Starting the database, and nothing else, to carry on the update that did not finish.";
-const START_ORBIT = "Start Orbit from this folder";
 const DATABASE_DOWN = `Orbit's database is not running, so the update cannot take its backup. ${START_ORBIT} (or run Repair), then run the update again.`;
 const VOLUME_MISSING = (backup) =>
   `Orbit's database volume, ${VOLUME}, is missing or could not be checked, so the database was not started and an empty one was not created. The update to ${TO} that did not finish could not be carried on. Check that Docker is running, then run the update again. If the volume has been deleted, the backup ${backup} holds your data as it was before the update: keep it.`;
-const NOT_STARTED = `Orbit's database could not be started, so the update to ${TO} that did not finish could not be carried on. Orbit is stopped and no data was changed. Check that Docker is running and that this machine has free disk space, then run the update again.`;
 
-// --- a docker whose database follows start and stop --------------------------------------------
+// --- the calls ---------------------------------------------------------------------------------
 
-const WRAPPER = `#!/usr/bin/env bash
-# DB_STATE_DIR holds db-running while the database answers. DB_START_FAILS=1: its start fails. DB_NEVER_READY=1: it
-# starts and never answers.
-args=("$@")
-if [[ "\${1:-}" == compose ]]; then
-  i=1
-  while ((i < $#)); do
-    case "\${args[i]}" in
-      --project-name | --env-file | --profile | --file | -f | -p) i=$((i + 2)) ;;
-      -*) i=$((i + 1)) ;;
-      *) break ;;
-    esac
-  done
-  sub="\${args[i]:-}"
-  rest=" \${args[*]:i+1} "
-  covers_db=0
-  if [[ "$rest" == *" orbit-db "* || "$rest" != *" orbit-"* ]]; then covers_db=1; fi
-  no() { printf 'docker %s\\n' "\${args[*]}" >>"$FAKE_CALL_LOG"; exit 1; }
-  case "$sub" in
-    exec)
-      if [[ "$rest" == *" orbit-db "* ]] && [[ ! -e "$DB_STATE_DIR/db-running" || "\${DB_NEVER_READY:-}" == 1 ]]; then no; fi
-      ;;
-    start)
-      if ((covers_db)); then
-        [[ "\${DB_START_FAILS:-}" != 1 ]] || no
-        : >"$DB_STATE_DIR/db-running"
-      fi
-      ;;
-    up)
-      [[ "\${FAKE_VOLUME_GONE:-}" != 1 ]] || : >"$DB_STATE_DIR/empty-volume-created"
-      if ((covers_db)) && [[ "$rest" != *" --no-start "* ]]; then : >"$DB_STATE_DIR/db-running"; fi
-      ;;
-    stop | down | kill)
-      if ((covers_db)); then rm -f "$DB_STATE_DIR/db-running"; fi
-      ;;
-  esac
-fi
-exec "\${0%/*}/docker-fake" "$@"
-`;
-
-/** The environment of a run whose database is stopped, and `running()`: whether it is up now. */
-function downDocker(extra = {}) {
-  const binDir = makeFakeBin();
-  renameSync(join(binDir, "docker"), join(binDir, "docker-fake"));
-  writeFileSync(join(binDir, "docker"), WRAPPER);
-  chmodSync(join(binDir, "docker"), 0o755);
-  const stateDir = scratchDir("db-state-2021");
-  const timeoutLog = join(stateDir, "timeout.log");
-  return {
-    env: { PATH: `${binDir}:${process.env.PATH}`, DB_STATE_DIR: stateDir, FAKE_TIMEOUT_LOG: timeoutLog, ...extra },
-    running: () => existsSync(join(stateDir, "db-running")),
-    emptyVolume: () => existsSync(join(stateDir, "empty-volume-created")),
-    timeouts: () => readOptional(timeoutLog).split("\n").filter(Boolean),
-  };
-}
-
-// --- the folders and the calls -----------------------------------------------------------------
-
-/** An update that stopped after the engine's commit, its record in `state`. */
-function unfinished(state = "committed", changes = {}) {
-  const folder = stoppedFolder();
-  writeRecord(folder, { state, "database-volume": VOLUME, ...changes });
-  folder.backupBytes = readFileSync(folder.backup);
-  return folder;
-}
-
-const compose = (line) => (line.startsWith("docker compose ") ? composeRest(line) : "");
-const isDbStart = (line) => /^start orbit-db$/u.test(compose(line));
-const isDbStop = (line) => /^stop\b.* orbit-db$/u.test(compose(line)) && !line.includes("orbit-app");
-const isAnyUp = (line) => /^up\b/u.test(compose(line));
-const isDbProbe = (line) => /^exec\b.*\borbit-db\b/u.test(compose(line));
 const isOneOff = (flag) => (line) => /^run\b/u.test(compose(line)) && line.includes(flag);
 const VOLUME_LOOKUP = `docker volume ls --filter name=^${VOLUME}$ --format {{.Name}}`;
 const volumesCreated = (result) => callLines(result).filter((line) => line.startsWith("docker volume create"));
-const output = (result) => (result.stdout + result.stderr).replaceAll("\r", "");
 
 /** The step's position, after `from`; the assertion names it when it is not there. */
 function after(calls, from, predicate, label) {
@@ -204,9 +143,9 @@ function expectRefusedDown(result, folder, before, message) {
   expect(backupRuns(result)).toEqual([]);
 }
 
-/** What a refusal says, for comparing two copies of one folder: the installer's lines (without D1), status, last event. */
+/** What a refusal says, for comparing two copies of one folder: the installer's lines (without D1 and the line of the stop), status, last event. The two folders are made one after the other, so the minute their update stopped may differ. */
 const refusalOf = (result, dir) => ({
-  lines: orbitLines(result.stderr).filter((line) => line !== D1).map((line) => line.replaceAll(dir, "<folder>")),
+  lines: orbitLines(result.stderr).filter((line) => line !== D1 && line !== STOPPING).map((line) => line.replaceAll(dir, "<folder>").replace(/ that stopped on \d+ \w+ \d{4}, \d\d:\d\d;/u, " that stopped on <time>;")),
   status: result.status,
   event: terminalFailure(result.stdout)?.replace(/ elapsed=\d+s/u, "").replaceAll(dir, "<folder>"),
   commands: recoveryCommands(result.stdout),
@@ -227,14 +166,14 @@ describe("install.sh --update, the database down, an unfinished update that can 
     const calls = callLines(result);
     const lookup = after(calls, -1, (line) => line === VOLUME_LOOKUP, "the volume lookup");
     const create = after(calls, lookup, isAnyUp, "the first up");
-    expect(compose(calls[create])).toBe("up -d --no-build --no-start --remove-orphans");
+    expect(compose(calls[create])).toBe(DB_CONTAINER_STEP);
     const start = after(calls, create, isDbStart, "start orbit-db");
     expect(calls.slice(0, start).filter((line) => /^(start|restart|create)\b/u.test(compose(line))), "nothing else started first").toEqual([]);
     expectChecksAfter(calls, start);
   });
 
   it("creates the containers and starts the database with the time limits of the rollback's own containers step", () => {
-    const bounded = (db) => db.timeouts().filter((line) => / up -d --no-build --no-start --remove-orphans$| start orbit-db$/u.test(line)).map((line) => line.replace(/^(.*?) docker compose .*? (up|start) /u, "$1 $2 "));
+    const bounded = (db) => db.timeouts().filter((line) => / up -d --no-build --no-start (--remove-orphans|orbit-db)$| start orbit-db$/u.test(line)).map((line) => line.replace(/^(.*?) docker compose .*? (up|start) .*$/u, "$1 $2"));
     const rollingBack = unfinished("rolling-back", { step: "containers", reached: "started" });
     makeGuard(rollingBack.dir);
     const rollback = downDocker();
@@ -324,11 +263,7 @@ describe("install.sh --update, the database down and not to be started (#2021)",
     const db = downDocker(fault);
     const result = updateDetached(folder.dir, db.env);
     expectRefusedDown(result, folder, before, NOT_STARTED);
-    const calls = callLines(result);
-    expect(calls.filter(isDbStop), "one stop of orbit-db").toHaveLength(1);
-    expect(calls.findIndex(isDbStop), "after its start").toBeGreaterThan(calls.findIndex(isDbStart));
-    expect(db.timeouts().filter((line) => / stop\b.* orbit-db$/u.test(line)), "the stop is bounded").toHaveLength(1);
-    expect(db.running()).toBe(false);
+    expectOneStop(result, db, { came: fault.DB_START_FAILS !== "1" });
   });
 });
 
@@ -338,12 +273,8 @@ describe("install.sh --update, the database down and not to be started (#2021)",
 function expectStoppedAgain(result, folder, db) {
   expect(output(result)).toContain(D1);
   const calls = callLines(result);
-  const start = calls.findIndex(isDbStart);
-  expect(start, "orbit-db was started").toBeGreaterThanOrEqual(0);
-  expect(calls.filter(isDbStop), "one stop of orbit-db").toHaveLength(1);
-  expect(calls.findIndex(isDbStop)).toBeGreaterThan(start);
-  expect(db.timeouts().filter((line) => / stop\b.* orbit-db$/u.test(line)), "the stop is bounded").toHaveLength(1);
-  expect(db.running(), "the database is left as it was found").toBe(false);
+  expect(calls.findIndex(isDbStart), "orbit-db was started").toBeGreaterThanOrEqual(0);
+  expectOneStop(result, db);
   expect(calls.filter(isAppStart), "the application is not started").toEqual([]);
   expect(calls.filter(isApplyRun)).toEqual([]);
   expect(readFileSync(folder.backup).equals(folder.backupBytes), "the backup, byte for byte").toBe(true);

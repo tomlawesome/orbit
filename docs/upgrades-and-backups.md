@@ -221,10 +221,16 @@ and starts from a fresh backup.
 **If it stops part-way** (a power cut, a reboot), run the update again: it
 reads the record the stopped update left and either starts afresh or carries
 that update on, with its backup as the way back (restored only after a
-yes, as above). If the database is not running, that run starts it, and
-nothing else, to carry the update on. If the run then stops before it
-carries on, it stops the database again. If the database's volume is
-missing, it starts nothing and says so: keep the backup it names. An update
+yes, as above). If the database is stopped, that run starts it, and
+nothing else, to carry the update on; if the database's image is no longer
+on the machine, it is pulled first. If the run then stops before it
+carries on, it stops the database again. A database that is running but does
+not answer yet, as after a power cut, is only waited for, never started or
+stopped. If the database's volume is
+missing, the run starts nothing and says so: keep the backup it names. If a
+restore of your data did not finish, it starts nothing and names the restore
+command to run first. Reading a large backup to check it can take a few
+minutes; the run says so. An update
 stopped while it
 was putting the old version back is finished the same way: the next run
 finishes putting the old version back, and does not update. After an
@@ -272,7 +278,8 @@ Orbit is locked because its household key is missing, restore the key and let
 Orbit run first. If the database is not running, the installer cannot ask,
 and the update stops before anything changes, with the line about the backup
 above: start Orbit, then run the update again. An update that carries on an
-earlier one starts the database itself and then asks it.
+earlier one starts a stopped database itself, or waits for a running one,
+and then asks it.
 
 ## Go back after a failed update
 

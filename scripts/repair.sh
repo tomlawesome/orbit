@@ -4657,7 +4657,7 @@ update_unfinished_today() {
         command="bash scripts/restore.sh --recover"
         printf -v quoted_dir '%q' "$journal_backups"
         [[ "$journal_backups" == "$PWD/backups" ]] || command="ORBIT_BACKUP_DIR=${quoted_dir} ${command}"
-        update_unfinished_text="The last update's rollback was interrupted. Keep Orbit stopped and run ${command} (or bash scripts/restore.sh --finish if Orbit is running the restored data), then run the update again."
+        update_unfinished_text="The last update's rollback was interrupted. Keep Orbit stopped and run ${command} (or ${command%--recover}--finish if Orbit is running the restored data), then run the update again."
         update_unfinished_journal=1
       else
         update_unfinished_text="The last update failed and putting the previous version back was interrupted. Keep Orbit stopped and run the update again from this folder: it finishes putting the previous version back before it does anything else."

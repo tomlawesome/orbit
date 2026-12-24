@@ -2674,9 +2674,11 @@ chunks:
         - "scripts/install.update-backup-1985.test.mjs"
         - "scripts/install.update-backup-changed-2028.test.mjs"
         - "scripts/install.update-backup-gone-2028.test.mjs"
+        - "scripts/install.update-backup-read-2028.test.mjs"
         - "scripts/install.update-backups-mount-2007.test.mjs"
         - "scripts/install.update-case6-2028.test.mjs"
         - "scripts/install.update-database-down-2021.test.mjs"
+        - "scripts/install.update-database-running-2028.test.mjs"
         - "scripts/install.update-finish-rollback-1988.test.mjs"
         - "scripts/install.update-forward-2028-checks.test.mjs"
         - "scripts/install.update-forward-2028-consent.test.mjs"
@@ -2687,6 +2689,7 @@ chunks:
         - "scripts/install.update-forward-journal-2028.test.mjs"
         - "scripts/install.update-forward-recheck-1990.test.mjs"
         - "scripts/install.update-forward-review-2028.test.mjs"
+        - "scripts/install.update-forward-volume-2028.test.mjs"
         - "scripts/install.update-gate-1987.test.mjs"
         - "scripts/install.update-interrupts.test.mjs"
         - "scripts/install.update-leftovers-1988.test.mjs"
@@ -2921,6 +2924,7 @@ chunks:
         - "scripts/update-and-start.sh"
         - "scripts/update-and-start.test.mjs"
         - "scripts/update-case6-2028-shapes.mjs"
+        - "scripts/update-database-down-2028-fixture.mjs"
         - "scripts/update-forward-2028-fixture.mjs"
         - "scripts/update-rolled-back-leftovers-1990-shapes.mjs"
         - "scripts/update.sh"
@@ -3063,7 +3067,7 @@ chunks:
     tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils]
     release: true
     always: false
-  # 9 files, wall not measured in CI yet
+  # 10 files, wall not measured in CI yet
   "test:node:install-update-forward":
     tests:
       paths:
@@ -3076,6 +3080,7 @@ chunks:
         - "scripts/install.update-forward-journal-2028.test.mjs"
         - "scripts/install.update-forward-recheck-1990.test.mjs"
         - "scripts/install.update-forward-review-2028.test.mjs"
+        - "scripts/install.update-forward-volume-2028.test.mjs"
     inputs:
       paths:
         - ".env-orbit.example"
@@ -3117,6 +3122,7 @@ chunks:
         - "scripts/install.update-forward-journal-2028.test.mjs"
         - "scripts/install.update-forward-recheck-1990.test.mjs"
         - "scripts/install.update-forward-review-2028.test.mjs"
+        - "scripts/install.update-forward-volume-2028.test.mjs"
         - "scripts/installer-simulation.sh"
         - "scripts/installer-ui.sh"
         - "scripts/lockfile-no-pnpm-exe.test.mjs"
@@ -3139,6 +3145,7 @@ chunks:
         - "scripts/test-wait.sh"
         - "scripts/test-workers.mjs"
         - "scripts/update-case6-2028-shapes.mjs"
+        - "scripts/update-database-down-2028-fixture.mjs"
         - "scripts/update-forward-2028-fixture.mjs"
         - "scripts/update.sh"
         - "scripts/vitest-cli-bundle-setup.mjs"
@@ -3261,15 +3268,17 @@ chunks:
     tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils]
     release: true
     always: false
-  # 11 files, wall not measured in CI yet
+  # 13 files, wall not measured in CI yet
   "test:node:install-update-dead-ends":
     tests:
       paths:
         - "scripts/install.update-added-sign-2028.test.mjs"
         - "scripts/install.update-backup-changed-2028.test.mjs"
         - "scripts/install.update-backup-gone-2028.test.mjs"
+        - "scripts/install.update-backup-read-2028.test.mjs"
         - "scripts/install.update-case6-2028.test.mjs"
         - "scripts/install.update-database-down-2021.test.mjs"
+        - "scripts/install.update-database-running-2028.test.mjs"
         - "scripts/install.update-lows-1990b.test.mjs"
         - "scripts/install.update-lows-1990c.test.mjs"
         - "scripts/install.update-refused-marker-2021.test.mjs"
@@ -3312,8 +3321,10 @@ chunks:
         - "scripts/install.update-added-sign-2028.test.mjs"
         - "scripts/install.update-backup-changed-2028.test.mjs"
         - "scripts/install.update-backup-gone-2028.test.mjs"
+        - "scripts/install.update-backup-read-2028.test.mjs"
         - "scripts/install.update-case6-2028.test.mjs"
         - "scripts/install.update-database-down-2021.test.mjs"
+        - "scripts/install.update-database-running-2028.test.mjs"
         - "scripts/install.update-lows-1990b.test.mjs"
         - "scripts/install.update-lows-1990c.test.mjs"
         - "scripts/install.update-refused-marker-2021.test.mjs"
@@ -3342,6 +3353,7 @@ chunks:
         - "scripts/test-wait.sh"
         - "scripts/test-workers.mjs"
         - "scripts/update-case6-2028-shapes.mjs"
+        - "scripts/update-database-down-2028-fixture.mjs"
         - "scripts/update-forward-2028-fixture.mjs"
         - "scripts/update-rolled-back-leftovers-1990-shapes.mjs"
         - "scripts/update.sh"

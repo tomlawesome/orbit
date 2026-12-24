@@ -394,8 +394,10 @@ chooses), with
 not running, so the update cannot take its backup. Start Orbit from this
 folder (or run Repair), then run the update again.` The earlier records are
 read first (#2021): an update that carries on a stopped one starts `orbit-db`
-alone instead, and refuses with the same reason and action when the volume
-its record names is missing or the database does not start
+alone instead, or only waits for it when its container is running (#2028).
+If `orbit-db`'s image has to be pulled for that, the pull's events come before
+the plan run. It refuses with the same reason and action when the volume its
+record names is missing or the database does not start or answer
 ([guarantee 73](installer-guarantees.md)). A folder with no
 `scripts/backup.sh` (an older deployment) first gets this release's copy from
 the image, said on one stderr line.

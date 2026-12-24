@@ -399,6 +399,10 @@ update_record_from_image=""
 update_backup_path=""
 # The SHA-256 of update_backup_path once verified (#2028); empty: not known.
 update_backup_sha256=""
+# What this run's one read of a backup gave, by path: the file's identity at
+# that time and its SHA-256, empty where it is not known (update_backup_sum).
+declare -A update_sum_ids=() update_sum_values=()
+update_sum="" update_sum_said=0 update_sum_no_more=0 update_hash_pid=""
 update_backup_work_dir=""
 update_files_dir=""
 update_apply_started=0
@@ -504,7 +508,7 @@ update_forward_state="" update_forward_carry_record="" update_forward_pending=0 
 update_forward_not_needed_due=0 update_forward_carried_from="" update_forward_prewritten=0
 update_forward_gone_path="" update_putting_back=0 update_forward_volume=""
 declare -a update_forward_fields=()
-update_classifying=0 update_classify_fd="" update_forward_phrase_text="" update_forward_version=""
+update_classifying=0 update_classify_fd="" update_classify_hash="" update_others_restore="" update_forward_phrase_text="" update_forward_version=""
 update_forward_active=0 update_forward_step="" update_forward_aside="" update_forward_guard_due=0
 update_forward_secrets_copy="" update_forward_clean=0 update_forward_reading_text="" update_forward_shown="" update_forward_said_not_needed=0 update_backup_keep_stopped=0
 
@@ -776,9 +780,16 @@ read_environment_value_into() {
   environment_value="$value"
 }
 
+# signal_exit <status>: the exit of a signal's trap. Not once the clean-up has
+# begun with a database to stop: that exit would skip the stop (#2021).
+signal_exit() {
+  [[ "${update_started_database:-0}" != 1 || " ${FUNCNAME[*]} " != *" cleanup "* ]] || return 0
+  exit "$1"
+}
+
 cleanup() {
   local exit_status=$? exit_status_name=""
-
+  [[ "${update_started_database:-0}" != 1 ]] || trap '' INT TERM HUP # #2021: a second signal must not skip its stop below
   # A signal's trap runs inside whatever command it interrupted, with that
   # command's redirections still applied -- a health probe's >/dev/null, say
   # -- so report on the streams the script started with.
@@ -881,9 +892,9 @@ trap cleanup EXIT
 # restores these around its prompts. A launcher that went away closes our
 # pipes: writing to them must fail as a write, not kill the script before
 # the rollback.
-trap 'exit 130' INT
-trap 'exit 143' TERM
-trap 'exit 129' HUP
+trap 'signal_exit 130' INT
+trap 'signal_exit 143' TERM
+trap 'signal_exit 129' HUP
 trap '' PIPE
 
 # manifest_list <manifest-path> <literal-key>
@@ -2395,9 +2406,9 @@ rollback_fresh_install() {
   [[ "$rollback_keep_originals" == 1 ]] || release_rollback_copies || true
   ((rollback_interrupted == 0)) ||
     printf 'Orbit installer: An interrupt arrived during the rollback; the rollback was finished first.\n' >&2 || true
-  trap 'exit 130' INT
-  trap 'exit 143' TERM
-  trap 'exit 129' HUP
+  trap 'signal_exit 130' INT
+  trap 'signal_exit 143' TERM
+  trap 'signal_exit 129' HUP
   return "$status"
 }
 
@@ -2711,7 +2722,7 @@ prune_old_undo_copies() {
   done
 }
 
-prepare_service_images() {
+prepare_database_image() {
   installer_ui_phase=preparation
   installer_ui_component=database
   installer_ui_event preparation database starting service-preparation pull
@@ -2719,6 +2730,10 @@ prepare_service_images() {
   docker_reporting compose pull orbit-db ||
     fail_with image-registry retry "Could not prepare the Orbit database image."
   installer_ui_event preparation database completed service-preparation pull
+}
+
+prepare_service_images() {
+  prepare_database_image
 
   installer_ui_component=application
   # No actual pull call: the application image was already resolved and
@@ -3337,51 +3352,119 @@ refuse_update_database_down() {
   fail_with backup-failure retry "Orbit's database is not running, so the update cannot take its backup. Start Orbit from this folder (or run Repair), then run the update again."
 }
 
-# update_resume_start_database (#2021): the database is down and the record
-# just read can be carried on: recovery before new work. The database, and
-# nothing else, is started as the rollback's step 3 starts it. The volume the
-# record names is looked up first, so none is made; a record that names none
-# only has its container started, which makes nothing. Returns with the
-# database checked for this release (check_update_readiness), or refuses:
-# as before #2021 where a restore of Orbit's data is unfinished, whose own
-# recovery comes first (Repair names it).
+# update_database_state: orbit-db's container, into database_state: running
+# (restarting and paused too), stopped (or no container), or unknown (its
+# state could not be read, or is one a start does not follow from).
+update_database_state() {
+  local id
+  database_state=unknown
+  held_capture_line 30 docker compose --project-name "$compose_project_name" --env-file "$environment_file" \
+    ps --all -q orbit-db 2>/dev/null || return 0
+  id="$held_out"
+  if [[ -z "$id" ]]; then
+    database_state=stopped
+    return 0
+  fi
+  [[ "$id" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$ ]] || return 0
+  held_capture_line 30 docker inspect --format '{{.State.Status}}' "$id" 2>/dev/null || return 0
+  case "$held_out" in
+    running | restarting | paused) database_state=running ;;
+    created | exited | dead) database_state=stopped ;;
+  esac
+}
+
+# update_database_image_missing: the image Compose names for orbit-db is not
+# on this machine. False also when that name cannot be read.
+update_database_image_missing() {
+  local line image="" in_service=0
+  held_capture 60 docker compose --project-name "$compose_project_name" --env-file "$environment_file" \
+    config 2>/dev/null || return 1
+  # The service's own block of the rendered file (Compose v2.0/v2.1 have no
+  # `config --images`): two spaces before its name, more before its keys.
+  while IFS= read -r line; do
+    if [[ "$line" =~ ^\ {0,2}[^[:space:]] ]]; then
+      in_service=0
+      [[ "$line" != "  orbit-db:" ]] || in_service=1
+    elif ((in_service == 1)) && [[ "$line" =~ ^\ {4}image:[[:space:]]*(.*)$ ]]; then
+      image="${BASH_REMATCH[1]%"${BASH_REMATCH[1]##*[![:space:]]}"}"
+      break
+    fi
+  done <<<"$held_out"
+  [[ "$image" =~ ^\"(.*)\"$ || "$image" =~ ^\'(.*)\'$ ]] && image="${BASH_REMATCH[1]}"
+  [[ "$image" =~ ^[A-Za-z0-9][A-Za-z0-9._/:@-]*$ ]] || return 1
+  ! held_run 60 docker image inspect --format '{{.Id}}' "$image" >/dev/null 2>&1
+}
+
+# update_resume_start_database (#2021): the database does not answer and the
+# record just read can be carried on: recovery before new work. A restore of
+# Orbit's data that is unfinished comes first, with its own command. Then
+# orbit-db's container is read: one that is running is only waited for, and
+# never started or stopped here (#2028). A stopped one, and nothing else, is
+# started as the rollback's step 3 starts it. The volume the record names is
+# looked up first, so none is made; a record that names none only has its
+# container started, which makes nothing. Returns with the database checked
+# for this release (check_update_readiness), or refuses.
 update_resume_start_database() {
   local compose_project_name volume="$update_resume_volume" version quoted_backup started=0
   local -x ORBIT_IMAGE="$resolved_reference"
-  local not_started dir
-  [[ ! -e .orbit-restore-pending && ! -L .orbit-restore-pending ]] || refuse_update_database_down
-  for dir in "$update_backup_dir" "${update_resume_backup%/*}"; do
-    [[ -e "${dir}/.orbit-restore/restore.journal" || -L "${dir}/.orbit-restore/restore.journal" ]] || continue
-    update_journal_is_another_installs "${dir}/.orbit-restore/restore.journal" || refuse_update_database_down
-  done
+  local refusal running_refusal database_state="" saved_phase saved_component
+  update_refuse_unfinished_restore "$update_resume_backup"
   version="$(manifest_field "$release_manifest_path" version)" || version=""
   version="${version//[[:cntrl:]]/}"
-  not_started="Orbit's database could not be started, so the update to ${version} that did not finish could not be carried on. Orbit is stopped and no data was changed. Check that Docker is running and that this machine has free disk space, then run the update again."
-  printf "Orbit installer: Orbit's database is not running. Starting the database, and nothing else, to carry on the update that did not finish.\n" >&2 || true
-  if [[ -n "$volume" ]] && ! update_volume_stands "$volume"; then
-    printf -v quoted_backup '%q' "$update_resume_backup"
-    update_refuse_not_carried_on "Orbit's database volume, ${volume}, is missing or could not be checked, so the database was not started and an empty one was not created. The update to ${version} that did not finish could not be carried on. Check that Docker is running, then run the update again. If the volume has been deleted, the backup ${quoted_backup} holds your data as it was before the update: keep it."
-  fi
+  refusal="Orbit's database could not be started, so the update to ${version} that did not finish could not be carried on. Orbit is stopped and no data was changed. Check that Docker is running and that this machine has free disk space, then run the update again."
   # Only the project the folder itself names: under a guessed one, `up`
   # would make a new, empty volume.
   compose_project_name="$(read_environment_value COMPOSE_PROJECT_NAME 2>/dev/null)" || compose_project_name=""
-  [[ "$compose_project_name" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || update_refuse_not_carried_on "$not_started"
-  # Held, so a signal cannot leave a start running behind the stop.
-  hold_begin
-  update_started_database=1
-  if [[ -z "$volume" ]] || rollback_compose "$compose_up_timeout_seconds" up -d --no-build --no-start --remove-orphans; then
-    if rollback_compose "$compose_up_timeout_seconds" start orbit-db; then started=1; fi
-  fi
-  hold_end
-  if [[ -n "$held_signal_status" ]]; then
-    flush_pending_ui_events 2>/dev/null || true
-    exit "$held_signal_status"
-  fi
-  ((started == 1)) && quiet_wait_database || update_refuse_not_carried_on "$not_started"
+  [[ "$compose_project_name" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || update_refuse_not_carried_on "$refusal"
+  running_refusal="Orbit's database is running but did not answer, so the update to ${version} that did not finish could not be carried on. Nothing was changed. Look at the log of its container, orbit-db, for the reason, then run the update again."
+  update_database_state
+  case "$database_state" in
+    running)
+      refusal="$running_refusal"
+      printf "Orbit installer: Orbit's database is running but does not answer yet. Waiting for it.\n" >&2 || true
+      started=1
+      ;;
+    stopped)
+      printf "Orbit installer: Orbit's database is not running. Starting the database, and nothing else, to carry on the update that did not finish.\n" >&2 || true
+      if [[ -n "$volume" ]]; then
+        if ! update_volume_stands "$volume"; then
+          printf -v quoted_backup '%q' "$update_resume_backup"
+          update_refuse_not_carried_on "Orbit's database volume, ${volume}, is missing or could not be checked, so the database was not started and an empty one was not created. The update to ${version} that did not finish could not be carried on. Check that Docker is running, then run the update again. If the volume has been deleted, the backup ${quoted_backup} holds your data as it was before the update: keep it."
+        fi
+        # Before the hold: a pull has no limit of its own, and says so.
+        if update_database_image_missing; then
+          saved_phase="$installer_ui_phase" saved_component="$installer_ui_component"
+          prepare_database_image
+          installer_ui_phase="$saved_phase" installer_ui_component="$saved_component"
+          # A pull can take long: somebody may have started it meanwhile.
+          update_database_state
+        fi
+      fi
+      # Held, so a signal cannot leave a start running behind the stop.
+      hold_begin
+      if [[ "$database_state" == running ]]; then
+        refusal="$running_refusal"
+        printf "Orbit installer: Orbit's database is running but does not answer yet. Waiting for it.\n" >&2 || true
+        started=1
+      elif [[ "$database_state" != stopped ]]; then
+        started=0
+      elif [[ -z "$volume" ]] || rollback_compose "$compose_up_timeout_seconds" up -d --no-build --no-start orbit-db; then
+        update_started_database=1
+        if rollback_compose "$compose_up_timeout_seconds" start orbit-db; then started=1; fi
+      fi
+      hold_end
+      if [[ -n "$held_signal_status" ]]; then
+        flush_pending_ui_events 2>/dev/null || true
+        exit "$held_signal_status"
+      fi
+      ;;
+    *) update_refuse_not_carried_on "$refusal" ;;
+  esac
+  ((started == 1)) && quiet_wait_database || update_refuse_not_carried_on "$refusal"
   update_database_down=0
   check_update_readiness
   # It stopped answering in between.
-  [[ "$update_database_down" != 1 ]] || update_refuse_not_carried_on "$not_started"
+  [[ "$update_database_down" != 1 ]] || update_refuse_not_carried_on "$refusal"
 }
 
 update_refuse_not_carried_on() {
@@ -3401,14 +3484,15 @@ update_stop_started_database() {
     if update_parse_record "$path" && [[ "${ur[pid]:-}" != "$$" ]] && update_record_is_live; then return 0; fi
   done
   compose_project_name="$(read_environment_value COMPOSE_PROJECT_NAME 2>/dev/null)" || return 0
-  rollback_compose "$compose_up_timeout_seconds" stop orbit-db || true
+  printf 'Orbit installer: stopping the database this update started.\n' >&2 || true
+  rollback_compose 60 stop orbit-db || true
 }
 
-# update_volume_stands <volume>: it is there, by its exact name. False also
-# when that cannot be read.
+# update_volume_stands <volume>: it is there, by its exact name; 1 when it is
+# not, 2 when that cannot be read.
 update_volume_stands() {
-  held_capture 30 docker volume ls --filter "name=^${1}\$" --format '{{.Name}}' 2>/dev/null &&
-    [[ "${held_out%$'\n'}" == "$1" ]]
+  held_capture 30 docker volume ls --filter "name=^${1}\$" --format '{{.Name}}' 2>/dev/null || return 2
+  [[ "${held_out%$'\n'}" == "$1" ]]
 }
 
 # update_start_app_again: decision 7, after a failed backup or check that
@@ -4549,6 +4633,37 @@ update_staging_stands() {
     { update_guard_exact || update_guard_emptied || update_guard_half_made; }; }
 }
 
+# update_refuse_unfinished_restore <backup>: a restore of this install's data
+# is under way (the pending marker, or a journal): the run refuses with the
+# restore's own command. The journal is looked for in the folder of the
+# record's backup, where the update's own ORBIT_BACKUP_DIR put it, and in
+# this run's; the command names the folder that holds it (the record's, for
+# the marker alone). #2014: a journal shown to be another install's is not a
+# restore under way here; one in this run's backup folder, where a restore
+# would run, is noted in update_others_restore.
+update_refuse_unfinished_restore() {
+  local backup_folder="$update_backup_dir" journal_folder="" dir quoted_dir command
+  update_others_restore=""
+  if [[ "$1" == /?*/* && "$1" != *[[:cntrl:]]* ]]; then backup_folder="${1%/*}"; fi
+  for dir in "$backup_folder" "$update_backup_dir"; do
+    if [[ -e "${dir}/.orbit-restore/restore.journal" || -L "${dir}/.orbit-restore/restore.journal" ]]; then
+      if update_journal_is_another_installs "${dir}/.orbit-restore/restore.journal"; then
+        [[ "$dir" != "$update_backup_dir" ]] || update_others_restore="$dir"
+        continue
+      fi
+      journal_folder="$dir"
+      break
+    fi
+  done
+  [[ -n "$journal_folder" || -e .orbit-restore-pending || -L .orbit-restore-pending ]] || return 0
+  [[ -n "$journal_folder" ]] || journal_folder="$backup_folder"
+  command="bash scripts/restore.sh --recover"
+  printf -v quoted_dir '%q' "$journal_folder"
+  [[ "$journal_folder" == "${target_dir}/backups" ]] || command="ORBIT_BACKUP_DIR=${quoted_dir} ${command}"
+  rollback_recovery_command="$command"
+  update_refuse_earlier repair "The last update's rollback was interrupted. Keep Orbit stopped and run ${command} (or ${command%--recover}--finish if Orbit is running the restored data), then run the update again."
+}
+
 # update_finish_rollback <dir>: ruling S, for the one dead rolling-back
 # record (in ur), in <dir>. Its checks (reads only; a refusal touches
 # nothing), whether the backup is restored again, consent when it is, then
@@ -4563,8 +4678,8 @@ update_finish_rollback() {
   local dir="$1" put_back="${2:-}" step="${ur[step]:-}" reached="${ur[reached]:-}" from_image="${ur[from-image]:-}" to_image="${ur[to-image]:-}"
   local backup="${ur[backup]:-}" volume="${ur[database-volume]:-}" to_version="${ur[to-version]:-}" live_image="" restore=0
   local from_version=none taken="an unknown time" mtime command quoted_dir quoted_backup="" answer="" yes=0
-  local terminal_fd="" saved_terminal="" data_sentence="" backup_folder="$update_backup_dir" journal_folder="" record_text="" claimed=0
-  local others_folder="" volume_known=0 backup_sha256="${ur[backup-sha256]:-}"
+  local terminal_fd="" saved_terminal="" data_sentence="" backup_folder="$update_backup_dir" record_text="" claimed=0
+  local volume_known=0 backup_sha256="${ur[backup-sha256]:-}"
   to_version="${to_version//[[:cntrl:]]/}"
   [[ -z "${ur[database-volume]+set}" ]] || volume_known=1
   if [[ "$put_back" == put-back ]]; then
@@ -4602,35 +4717,13 @@ update_finish_rollback() {
   if [[ "$put_back" != put-back ]] && update_staging_stands; then
     update_no_way_back rollback-stopped staging-folder "${dir}/update-record"
   fi
-  # No restore under way: the installer never touches one. Its journal is
-  # looked for in the folder of the record's backup, where the update's own
-  # ORBIT_BACKUP_DIR put it, and in this run's; the command names the
-  # folder that holds it (the record's, for the marker alone). #2014: a
-  # journal shown to be another install's is not a restore under way here;
-  # one in this run's backup folder, where the restore would run, is noted.
+  # No restore under way: the installer never touches one. This run's restore
+  # uses the folder of the record's backup.
   if [[ "$backup" == /?*/* && "$backup" != *[[:cntrl:]]* ]]; then backup_folder="${backup%/*}"; fi
-  journal_folder=""
-  for quoted_dir in "$backup_folder" "$update_backup_dir"; do
-    if [[ -e "${quoted_dir}/.orbit-restore/restore.journal" || -L "${quoted_dir}/.orbit-restore/restore.journal" ]]; then
-      if update_journal_is_another_installs "${quoted_dir}/.orbit-restore/restore.journal"; then
-        [[ "$quoted_dir" != "$update_backup_dir" ]] || others_folder="$quoted_dir"
-        continue
-      fi
-      journal_folder="$quoted_dir"
-      break
-    fi
-  done
-  if [[ -n "$journal_folder" || -e .orbit-restore-pending || -L .orbit-restore-pending ]]; then
-    [[ -n "$journal_folder" ]] || journal_folder="$backup_folder"
-    command="bash scripts/restore.sh --recover"
-    printf -v quoted_dir '%q' "$journal_folder"
-    [[ "$journal_folder" == "${target_dir}/backups" ]] || command="ORBIT_BACKUP_DIR=${quoted_dir} ${command}"
-    rollback_recovery_command="$command"
-    update_refuse_earlier repair "The last update's rollback was interrupted. Keep Orbit stopped and run ${command} (or bash scripts/restore.sh --finish if Orbit is running the restored data), then run the update again."
-  fi
+  update_refuse_unfinished_restore "$backup"
   # #2014: the backup has to be restored again where another install's restore is unfinished.
-  if ((restore == 1)) && [[ -n "$others_folder" ]]; then
-    printf -v quoted_dir '%q' "$others_folder"
+  if ((restore == 1)) && [[ -n "$update_others_restore" ]]; then
+    printf -v quoted_dir '%q' "$update_others_restore"
     update_refuse_earlier repair "The last update's rollback was interrupted, and the backup folder ${quoted_dir} holds an unfinished restore that belongs to another Orbit install. Finish that restore from its own install's folder, then run the update again. Each install needs its own backup folder."
   fi
   if ((restore == 1)); then
@@ -5156,34 +5249,97 @@ update_backup_gone() {
 # update_backup_changed <path> <hash>: the backup is proved not to be the
 # file the update verified: <hash>, its record's, is well formed, and the
 # regular file, read to its end, has another. Anything short of that is not
-# known: false, and the backup is handled as a good one. Reads only. A run
-# asks several times, once under the deploy lock, so the hash read is kept
-# in the run's own temporary folder and used again while the file's
-# device, inode, size and times are the same.
+# known: false, and the backup is handled as a good one. Reads only.
 update_backup_changed() {
-  local id sum="" known="" cached="${release_manifest_work_dir}/backup-sha256"
   [[ "$2" =~ ^[0123456789abcdef]{64}$ ]] && is_regular_non_symlink_file "$1" || return 1
-  id="$(stat -c '%d:%i:%s:%y:%z' -- "$1" 2>/dev/null)" && [[ -n "$id" ]] || return 1
-  if [[ -n "$release_manifest_work_dir" && -f "$cached" ]]; then
-    { IFS= read -r known && IFS= read -r sum; } <"$cached" || true
-  fi
-  if [[ "$known" != "$id" || ! "$sum" =~ ^[0123456789abcdef]{64}$ ]]; then
-    update_hash_backup "$1" || return 1
-    sum="$held_out"
-    # Written to while it was read: not known.
-    [[ "$(stat -c '%d:%i:%s:%y:%z' -- "$1" 2>/dev/null)" == "$id" ]] || return 1
-    [[ -z "$release_manifest_work_dir" ]] || printf '%s\n%s\n' "$id" "$sum" 2>/dev/null >"$cached" || true
-  fi
-  [[ "$sum" != "$2" ]]
+  update_backup_sum "$1" && [[ "$update_sum" != "$2" ]]
 }
 
-# update_hash_backup <path>: its SHA-256 into held_out; false when it could
-# not be read to its end within 600 seconds.
+# update_backup_sum <path>: the backup's SHA-256 into update_sum; false when
+# it is not known (it could not be read to its end, or was written to
+# meanwhile). A run asks several times, once under the deploy lock, and a
+# large backup takes minutes to read, so each answer, "not known" too, is
+# kept in this shell's memory and given again while the file's device, inode,
+# size and times are the same. While update_classify reads, in a subshell
+# that cannot keep it, the read is asked of the run itself.
+update_backup_sum() {
+  local id
+  update_sum=""
+  update_backup_identity "$1" || return 1
+  id="$held_out"
+  if [[ "${update_sum_ids[$1]:-}" != "$id" ]]; then
+    [[ "$update_sum_no_more" != 1 ]] || return 1
+    if [[ "$update_classifying" == 1 ]]; then
+      printf 'hash\x1f%s' "$1" >&"$update_classify_fd"
+      exit 0
+    fi
+    update_hash_backup "$1" || update_sum=""
+    # Cut short by a held signal: no answer, and none kept.
+    [[ -z "$held_signal_status" ]] || return 1
+    update_backup_identity "$1" || held_out=""
+    if [[ "$held_out" != "$id" ]]; then
+      update_sum=""
+      id="$held_out"
+    fi
+    update_sum_ids[$1]="$id"
+    update_sum_values[$1]="$update_sum"
+  fi
+  update_sum="${update_sum_values[$1]:-}"
+  [[ -n "$update_sum" ]]
+}
+
+# update_backup_identity <path>: what says the file is still the same one,
+# into held_out.
+update_backup_identity() {
+  held_capture_line 0 stat -c '%d:%i:%s:%y:%z' -- "$1" 2>/dev/null && [[ -n "$held_out" ]]
+}
+
+# update_hash_backup <path>: its SHA-256 into update_sum; false when it could
+# not be read to its end within 600 seconds. Said once per run, before the
+# first. It runs beside this shell, which waits for it with `wait`, and as a
+# held step, so no signal finds a hash running that this shell does not know
+# of. An INT, TERM or HUP ends it at once (held_signal), and the run then ends
+# with that signal's status: here, or at the hold's own end when the caller
+# holds one.
 update_hash_backup() {
+  local fd status=0 tries=0 held="$update_holding"
+  update_sum=""
+  if [[ "$update_sum_said" != 1 ]]; then
+    update_sum_said=1
+    printf "Orbit installer: checking the update's backup. A large one can take a few minutes.\n" >&2 || true
+  fi
+  [[ "$held" == 1 ]] || hold_begin
+  # A pipe open at both ends, as docker_reporting's.
+  exec {fd}<> <(:)
   # shellcheck disable=SC2016 # the inner bash expands its own "$1"
-  held_capture_line 600 bash -c 'exec sha256sum <"$1"' hash "$1" 2>/dev/null || return 1
-  held_out="${held_out%% *}"
-  [[ "$held_out" =~ ^[0123456789abcdef]{64}$ ]]
+  ( trap - INT TERM HUP; exec timeout --signal=TERM --kill-after=1s 600s bash -c 'exec sha256sum <"$1"' hash "$1" ) </dev/null 1>&"$fd" 2>/dev/null &
+  update_hash_pid=$!
+  while kill -0 "$update_hash_pid" 2>/dev/null; do
+    if [[ -z "$held_signal_status" ]]; then
+      wait "$update_hash_pid" || true
+      continue
+    fi
+    # Sent until it has gone: one that reached the child before its own traps
+    # were reset is lost. After 3 s it is left; it only reads.
+    kill -TERM "$update_hash_pid" 2>/dev/null || true
+    ((++tries <= 30)) || break
+    sleep 0.1 || true
+  done
+  ((tries > 30)) || wait "$update_hash_pid" || status=$?
+  update_hash_pid=""
+  # One line, well inside a pipe's buffer. The empty one after it is for a
+  # hash that wrote none: the read never waits.
+  if ((status == 0)) && [[ -z "$held_signal_status" ]] && printf '\n' >&"$fd"; then IFS= read -r update_sum <&"$fd" || update_sum=""; fi
+  exec {fd}<&-
+  if [[ "$held" != 1 ]]; then
+    hold_end
+    if [[ -n "$held_signal_status" ]]; then
+      flush_pending_ui_events 2>/dev/null || true
+      exit "$held_signal_status"
+    fi
+  fi
+  update_sum="${update_sum%% *}"
+  [[ "$update_sum" =~ ^[0123456789abcdef]{64}$ ]]
 }
 
 # update_keep_backup_sha256 <hash>: a taken-over record's hash, for every
@@ -5514,7 +5670,7 @@ take_update_backup() {
   update_backup_run
   # #2028: what was verified, so a later run can tell a file that has changed
   # since. A hash that cannot be taken refuses nothing.
-  if [[ -z "$held_signal_status" ]] && update_hash_backup "$update_backup_path"; then update_backup_sha256="$held_out"; fi
+  if [[ -z "$held_signal_status" ]] && update_backup_sum "$update_backup_path"; then update_backup_sha256="$update_sum"; fi
 
   printf -v quoted '%q' "$update_record_dir"
   update_write_record backed-up ||
@@ -5708,8 +5864,23 @@ update_forward_record_usable() {
 # update_forward_state: nwb (update_forward_fields: code, marker reason,
 # phrase, records), carry (update_forward_carry_record), none (with
 # update_forward_clean=1 when no unfinished update stands at all), or refused
-# (the reading refuses for another reason).
+# (the reading refuses for another reason). A reading that needs a backup's
+# SHA-256 ends with its path instead: this shell reads the backup, keeps the
+# answer (update_backup_sum), and the folder is read again. After three, for
+# a file that keeps changing, one still wanted is not known.
 update_classify() {
+  local tries
+  for ((tries = 0; tries < 3; tries++)); do
+    update_classify_once
+    [[ "$update_forward_state" == hash ]] || return 0
+    update_backup_sum "$update_classify_hash" || true
+  done
+  update_sum_no_more=1
+  update_classify_once
+  update_sum_no_more=0
+}
+
+update_classify_once() {
   local out="" status=0
   local -a parts=()
   update_forward_state=none update_forward_carry_record="" update_forward_fields=() update_forward_clean=0
@@ -5744,6 +5915,10 @@ update_classify() {
     carry)
       update_forward_state=carry
       update_forward_carry_record="${parts[1]:-}"
+      ;;
+    hash)
+      update_forward_state="hash"
+      update_classify_hash="${parts[1]:-}"
       ;;
     none) [[ "${parts[1]:-}" != clean ]] || update_forward_clean=1 ;;
   esac
@@ -5819,7 +5994,7 @@ update_forward_refuse_secrets() {
 # refusal changes nothing.
 update_forward_checks() {
   local root="${target_dir}/orbit-install-backups" secrets="${target_dir}/.orbit-secrets" path dir saved_options
-  local copy quoted quoted_copy version oldest="" live="" command="" journal_folder="" quoted_dir
+  local copy quoted quoted_copy version oldest="" live="" command="" journal_folder="" quoted_dir in_hand other_volume="" status=0
   local -a records=() entries=() copies=() versions=() backup_folders=()
   saved_options="$(shopt -p nullglob)" || true
   shopt -s nullglob
@@ -5828,14 +6003,25 @@ update_forward_checks() {
   eval "$saved_options"
   update_forward_no_live_record
   # The folders of the records' backups, the newest first, and the database
-  # volume the newest record that names one does.
+  # volume: the one named by the record that led here (the newest that names
+  # one, of several), else by the newest other record that names one. A state
+  # read from a rollback's signs, or from records it cannot use, names none:
+  # every record of an unfinished update then counts as one that led here.
   update_forward_volume=""
+  in_hand=$'\x1f'"${update_forward_carry_record}"$'\x1f'
+  for path in ${update_forward_fields[@]+"${update_forward_fields[@]:3}"}; do in_hand+="${path}"$'\x1f'; done
   for path in ${records[@]+"${records[@]}"}; do
     update_parse_record "$path" || continue
     if [[ "${ur[backup]:-}" == /?*/* && "${ur[backup]}" != *[[:cntrl:]]* ]]; then
       backup_folders=("${ur[backup]%/*}" ${backup_folders[@]+"${backup_folders[@]}"})
     fi
-    [[ ! "${ur[database-volume]:-}" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || update_forward_volume="${ur[database-volume]}"
+    [[ "${ur[database-volume]:-}" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || continue
+    if [[ "$in_hand" == *$'\x1f'"${path}"$'\x1f'* ]] ||
+      [[ "$in_hand" == $'\x1f\x1f' && "${ur[state]:-}" =~ ^(forward|backed-up|committed|started|rolling-back)$ ]]; then
+      update_forward_volume="${ur[database-volume]}"
+    else
+      other_volume="${ur[database-volume]}"
+    fi
   done
   # No restore unfinished: the restore's own command, as ruling S gives it.
   # Its journal is looked for in this run's backup folder, then in the
@@ -5857,8 +6043,14 @@ update_forward_checks() {
       command="ORBIT_BACKUP_DIR=${quoted_dir} ${command}"
     fi
     rollback_recovery_command="$command"
-    update_refuse_earlier repair "an earlier update in this folder did not finish, and a restore of Orbit's data here did not finish either, so nothing was touched. Keep Orbit stopped and run the command below from this folder (or bash scripts/restore.sh --finish if Orbit is running the restored data), then run the update again.
+    update_refuse_earlier repair "an earlier update in this folder did not finish, and a restore of Orbit's data here did not finish either, so nothing was touched. Keep Orbit stopped and run the command below from this folder (or ${command%--recover}--finish if Orbit is running the restored data), then run the update again.
 Orbit installer:   ${command}"
+  fi
+  # Another record's counts only while it exists: one long gone does not
+  # refuse the run. One that cannot be looked up is refused below.
+  if [[ -z "$update_forward_volume" && -n "$other_volume" ]]; then
+    update_volume_stands "$other_volume" || status=$?
+    ((status == 1)) || update_forward_volume="$other_volume"
   fi
   # #2028: Compose would make a missing volume, and Orbit start empty.
   if [[ -n "$update_forward_volume" ]] && ! update_volume_stands "$update_forward_volume"; then
@@ -6574,6 +6766,8 @@ held_capture_done() {
 # their exit status; the first one stored is the run's.
 held_signal() {
   [[ -n "$held_signal_status" ]] || held_signal_status="$1"
+  # The backup's hash is not cut short part way through a change: it ends now.
+  [[ -z "${update_hash_pid:-}" ]] || kill -TERM "$update_hash_pid" 2>/dev/null || true
 }
 hold_begin() {
   update_holding=1
@@ -6581,7 +6775,7 @@ hold_begin() {
 }
 hold_end() {
   update_holding=0
-  trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP
+  trap 'signal_exit 130' INT; trap 'signal_exit 143' TERM; trap 'signal_exit 129' HUP
 }
 
 # percent_encode <text>: as the plan line's values, every byte outside
