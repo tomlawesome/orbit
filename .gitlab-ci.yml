@@ -3415,7 +3415,7 @@ pocket_measure_filing:
       artifacts: true
   script:
     - *reach_helpers
-    - orbit_lane_admits pocket_measure || { echo "pocket_measure_filing: the chunks did not run, so there is nothing to file"; exit 0; }
+    - orbit_lane_admits pocket_measure || { echo "the chunks did not run, so there is nothing to file"; exit 0; }
     - |
       node scripts/ci/nightly-browsers.mjs pocket-filing .
       echo "pocket_measure_filing: screens under the pocket floors, filed as a Low if any (#1616; non-blocking)"
