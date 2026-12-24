@@ -1356,3 +1356,7 @@ timeout on this one case rather than a global raise.
 ## web/tests/fidelity/door-station.spec.js:179 "the ring stands at the card's station at once" (390x664, motion reduce)
 
 - 2026-12-23 · the #1357 change on 4c41fcdef · local fidelity run on a busy host · `clock.pauseAt: Cannot fast-forward to the past`; the whole file passed on a rerun, 60 of 60. First sighting.
+
+## scripts/clamav-first-update.test.mjs "ClamAV first signature update before clamd starts (#1295) > still downloads the main database with no time limit, after the bounded update, when only a daily file is present"
+
+- 2026-12-24 · !1655 feat/v0314 f479133e3 · pipeline 8359 / test:node:scripts (job 100298, retried as job 100538) · for `daily.cld`, the second stand-in download logged its start and never its end, so clamd's stand-in never started. The log shows about 7 s around this test where its neighbours took under 1 s, which fits the helper's own 6 s limit ending the script on a loaded runner; not proven, since the test does not print how the script ended. The change touches neither the file nor the entrypoint. First sighting.
