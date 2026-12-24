@@ -1095,6 +1095,7 @@ chunks:kit:
       src/server/archive-retention.test.ts
       src/server/archive-slot.test.ts
       src/server/boot-claim-order.test.ts
+      src/server/boot-load-failure-2151.test.ts
       src/server/boot.test.ts
       src/server/document-content-boundary.test.ts
       src/server/document-health-model.test.ts
