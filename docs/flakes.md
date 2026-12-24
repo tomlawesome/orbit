@@ -1363,3 +1363,15 @@ timeout on this one case rather than a global raise.
 ## tests/e2e/v19-document-preview.spec.ts:131 "the reader turns a multi-page document to its last page and back, by arrows and by keys" — mobile-chromium
 
 - 2026-12-24 · dev 7c83e2a6f · nightly pipeline 8382 / smoke (job 100603) · flaky: the picture was still named "Page 2 of pages-proving.pdf" 20 s after the turn to page 3, though the foot already read page 3; passed on the in-job retry. First sighting. The foot turns at once and the picture follows when the server has drawn it; the server was cutting off previews at about 6 s in the same minute.
+
+## scripts/install.update-rollback-1987.test.mjs "install.sh --update: a complete rollback (#1987) > runs the steps in order, each recorded first: stop, files, up --no-start, start orbit-db, restore.sh, start, the gate"
+
+- 2026-12-24 · !1656 0601c5d6b · pipeline 8384 / test:node:install-update-rollback (job 100626, retried as job 100949) · the last record, `rolled-back`, was missing after the `health` step, in a 1156 s run on a loaded runner; the change is release text. The readiness wait before that record runs on the real clock, so a stalled machine is the likely cause; not proven. First sighting.
+
+## scripts/repair-owner-limits-1858.test.mjs, 16 tests after one hit the hang guard
+
+- 2026-12-24 · !1656 0601c5d6b · pipeline 8384 / test:node:repair-owner (job 100628, retried as job 100947) · the lock step with a hung grandchild: `the shim ended no call on the grandchild's marker`; the other 15 are the file refusing to start after the hang guard fired. Loaded runner. First sighting.
+
+## test:node:install-update-resume and test:node:install-update-resume-consent (the whole part, no test failed)
+
+- 2026-12-24 · !1656 0601c5d6b · pipeline 8384 (jobs 100624 and 100625, retried as 100898 and 100948) · each stopped at the job's 30-minute limit on a loaded runner. First sighting.
