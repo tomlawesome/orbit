@@ -261,6 +261,11 @@ are for people working on Orbit, not for running it.
 | `POST` | `/api/auth/local/login/resend` | Sends the approval link again, inside the send limits. Same cookie, same rule. |
 | `POST` | `/api/auth/local/login/new-password` | Saves a new password for an account a refused sign-in marked, then signs the browser in. Authorised by the change-password hold cookie alone (#1881). |
 | `POST` | `/api/auth/approve` | Records **Approve** or **This wasn't me** for a pending sign-in. Signed out, and signs nobody in. |
+| `POST` | `/api/auth/approve/view` | What a pending sign-in's approval link asks about, or null. Signed out; the token travels in the body, and nothing is written. |
+| `POST` | `/api/invitations/begin` | Signed out: what an invitation link is worth and who sent it, never which household. Remembers an open one in a one-hour cookie. |
+| `POST` | `/api/invitations/redeem` | Takes up an invitation for the signed-in user. Every outcome is a 200 with its state. |
+| `GET` | `/api/instance/state` | Public: whether the encryption key is usable, whether maintenance is on, and whether documents are read. |
+| `GET` | `/api/maintenance` | Public: what the maintenance screen shows, for an unusable key or an open window. |
 | `GET` | `/api/auth/sign-in-notice` | When a refused sign-in marked the caller's password, or null. A pure read; only a saved password clears the mark. |
 | `GET` | `/api/auth/login?returnTo=/path` | Starts OIDC sign-in and redirects to the provider (`auth_not_configured` when OIDC is off). |
 | `GET` | `/api/auth/callback` | Validates the provider response and completes sign-in, bootstrap, linking, or step-up, depending on what started the transaction. |
