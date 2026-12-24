@@ -1071,6 +1071,14 @@ if [ -n "\${FAKE_MV_FAIL_RECORD_STEP:-}" ]; then
     update-record | */update-record) if grep -qx "step=\${FAKE_MV_FAIL_RECORD_STEP}" "$prev" 2>/dev/null; then exit 1; fi ;;
   esac
 fi
+# #2050: FAKE_MV_FAIL_RECORD_STATE=<state> fails the move that would write a record holding state=<state>.
+if [ -n "\${FAKE_MV_FAIL_RECORD_STATE:-}" ]; then
+  last=""; prev=""
+  for a in "$@"; do prev="$last"; last="$a"; done
+  case "$last" in
+    update-record | */update-record) if grep -qx "state=\${FAKE_MV_FAIL_RECORD_STATE}" "$prev" 2>/dev/null; then exit 1; fi ;;
+  esac
+fi
 # #1987 (decision C): FAKE_MV_FAIL_ADDED=1 fails a move into the backup's update-added folder (a path the update added, moved aside).
 if [ "\${FAKE_MV_FAIL_ADDED:-}" = 1 ]; then
   for a in "$@"; do

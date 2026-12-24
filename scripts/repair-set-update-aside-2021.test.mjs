@@ -517,7 +517,7 @@ describe("repair.sh: restore-transaction and a committed-marked folder that hold
     plant(targetDir, { state: "committed" }, { files: true });
     committedStaging({ original: true, signed })(targetDir);
     const before = treeSnapshot(targetDir);
-    const result = runOwner(targetDir, { shims: privShims(targetDir, { root: false }), state: RUNNING, args: ["--execute", "--safe-only"], input: "y\n", capSeconds: 60 });
+    const result = runOwner(targetDir, { shims: privShims(targetDir, { root: false }), state: RUNNING, args: ["--execute", "--safe-only"], input: "y\n" });
     expect(result.stdout + result.stderr).not.toMatch(/execute action=restore-transaction \S+ result=done/u);
     expect(treeSnapshot(targetDir)).toBe(before);
   });
@@ -531,7 +531,7 @@ describe("repair.sh: offered once the staging entry is out of the way (#2021 D)"
     const { folder } = plant(targetDir, { state: "committed" });
     copyStaging()(targetDir);
     mark(folder);
-    const first = runOwner(targetDir, { shims: privShims(targetDir, { root: false }), state: RUNNING, args: ["--execute", "--safe-only"], input: "y\n", capSeconds: 60 });
+    const first = runOwner(targetDir, { shims: privShims(targetDir, { root: false }), state: RUNNING, args: ["--execute", "--safe-only"], input: "y\n" });
     expect(first.stdout + first.stderr).toContain("execute action=restore-transaction");
     expect(existsSync(join(targetDir, STAGING))).toBe(false);
     expectOffered({ targetDir });
