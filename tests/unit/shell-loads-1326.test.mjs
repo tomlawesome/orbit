@@ -3,6 +3,9 @@ import { readFileSync, readdirSync } from "node:fs";
 import ts from "typescript";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CSRF, FAILURES, asked, isRedirect, linesAsked, withEngine } from "../support/shell-fetch.mjs";
+import { SESSION_FIXTURE } from "../../web/src/lib/data/fixtures/workspace.js";
+import { answerWith } from "../../web/src/lib/data/answer-with.js";
+import { SIGNED_OUT_FIXTURE } from "../../web/src/lib/data/fixtures/sign-in.js";
 
 /*
  * #1326 slice 6b, part 2: each page load asks the engine over its API. Every
@@ -10,7 +13,7 @@ import { CSRF, FAILURES, asked, isRedirect, linesAsked, withEngine } from "../su
  */
 const ROUTES = new URL("../../web/src/routes/", import.meta.url);
 const TOKEN = "fake-link-token-1326";
-const ME = { authenticated: true, user: { id: "user-1", displayName: "Ned Harlow", isInstanceAdmin: false }, activeHouseholdId: "household-1", hasHousehold: true, csrfToken: CSRF };
+const ME = answerWith(SESSION_FIXTURE, { user: { id: "user-1", displayName: "Ned Harlow", isInstanceAdmin: false }, activeHouseholdId: "household-1", csrfToken: CSRF });
 const SESSION = "/api/auth/session";
 const REDEEM = "/api/invitations/redeem";
 const BEGIN = "/api/invitations/begin";
@@ -18,7 +21,7 @@ const VIEW = "/api/auth/approve/view";
 const SENDERS = "/api/settings/mail-relay/senders";
 const NOTICE = "/api/maintenance";
 const says = (body, status = 200) => () => Response.json(body, { status });
-const signedOut = says({ authenticated: false }, 401);
+const signedOut = says(SIGNED_OUT_FIXTURE, 401);
 
 function eventFor(path, answers = {}, locals = {}) {
   const url = new URL(path, "http://orbit.invalid");

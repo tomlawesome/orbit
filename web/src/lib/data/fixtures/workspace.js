@@ -17,10 +17,20 @@
  * drawn against.
  */
 
+/** @type {import("orbit/lib/contract").SessionAnswer} */
 export const SESSION_FIXTURE = {
   authenticated: true,
   csrfToken: "fixture-csrf-token",
-  user: { id: "u-fixture", displayName: "Ned Harlow", email: "ned@harlow.example", firstWarningDays: 14 },
+  /* The fields the engine always sends, at the schema's defaults (preferences.ts,
+     the users table), which are also what the screens read a missing one as (#2145). */
+  user: {
+    id: "u-fixture", displayName: "Ned Harlow", email: "ned@harlow.example", firstWarningDays: 14,
+    emailVerified: false, avatarUrl: null, isInstanceAdmin: false, themeId: "afterdark", textSize: "comfortable",
+    emailNotifications: true, pushNotifications: true, labelDays: 30, skyDriver: "due", planetSize: "cost",
+    importanceOfferDismissed: false, recoveryBundleWarningDismissedAt: null,
+  },
+  activeHouseholdId: null,
+  expiresAt: "2026-09-12T12:00:00.000Z",
   hasHousehold: true,
   /* The engine's own numbers as the session payload carries them (#1336), at
      their default values: the archive file ceiling is the household quota

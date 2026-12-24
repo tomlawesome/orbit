@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { dryRunner } from "../../web/src/lib/data/dry-run.js";
 import { periodChoices } from "../../web/src/lib/editing/item-draft.js";
+import { SESSION_FIXTURE } from "../../web/src/lib/data/fixtures/workspace.js";
+import { answerWith } from "../../web/src/lib/data/answer-with.js";
 
 /*
  * #1337, the browser's half of the completion preview (design: owner answer
@@ -26,7 +28,7 @@ beforeEach(() => {
   sent = [];
   vi.stubGlobal("fetch", vi.fn(async (/** @type {string} */ url, /** @type {RequestInit} */ init) => {
     if (url === "/api/auth/session") {
-      return new Response(JSON.stringify({ csrfToken: "token" }), { status: 200, headers: { "content-type": "application/json" } });
+      return new Response(JSON.stringify(answerWith(SESSION_FIXTURE, { csrfToken: "token" })), { status: 200, headers: { "content-type": "application/json" } });
     }
     const next = answers.shift();
     if (!next) throw new TypeError("network down");

@@ -2,6 +2,8 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SESSION_FIXTURE } from "../../web/src/lib/data/fixtures/workspace.js";
+import { answerWith } from "../../web/src/lib/data/answer-with.js";
 
 /*
  * #1316 W1-F1/F2: a create that half-landed (the item saved, its document did
@@ -52,7 +54,7 @@ beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(async (url, init) => {
     const href = String(url);
     if (href.includes("/api/auth/session")) {
-      return new Response(JSON.stringify({ user: { id: "u1" }, csrfToken: "t1" }), { status: 200 });
+      return new Response(JSON.stringify(answerWith(SESSION_FIXTURE, { csrfToken: "t1" })), { status: 200 });
     }
     if (href.includes("/api/workspace/commands") && init?.method === "POST") {
       return new Response(JSON.stringify(answer.body), { status: 200 });

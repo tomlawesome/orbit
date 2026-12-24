@@ -4,6 +4,10 @@
  */
 
 import type { AuthenticatedSession } from "@/lib/auth/session";
+import type { BootPhase } from "@/server/boot";
+import type { SignInMethods } from "@/server/local-credentials";
+import type { SetupSendError } from "@/server/local-credentials/setup-mail";
+import type { PublicReadiness } from "@/server/readiness";
 
 /* What the page gates and the pages of web/ read (#1326). */
 
@@ -21,6 +25,38 @@ export interface SessionAnswer {
   /** With `visibleHouseholds`, only on the first landing after an invitation. */
   justJoined?: true;
   visibleHouseholds?: { id: string; name: string; requested: boolean }[];
+}
+
+/** `GET /api/auth/session`, signed out: the 401 body. */
+export interface SignedOutAnswer {
+  authenticated: false;
+}
+
+/** `GET /api/auth/availability`: what the signed-out door reads to choose its face (#2145). */
+export interface AvailabilityAnswer {
+  configured: boolean;
+  claimed: boolean;
+  methods: { local: true; oidc: boolean; localAccounts: boolean; secondFactor: boolean };
+  phase: BootPhase;
+  encryptionKey: "usable" | "unusable";
+  contactAddress: string | null;
+}
+
+/** `GET /api/health`. `timestamp` is ISO text. */
+export interface HealthAnswer {
+  status: PublicReadiness["status"];
+  service: "orbit";
+  timestamp: string;
+}
+
+/** `GET /api/auth/methods`: the caller's own sign-in methods. The engine hands json() its dates; the contract's Wire<> turns them to ISO text. */
+export type SignInMethodsAnswer = SignInMethods;
+
+/** `POST /api/admin/users/{userId}/setup-link`: where the link went, never the link. */
+export interface SetupLinkAnswer {
+  sentTo: string;
+  expiresAt: string;
+  sendError: SetupSendError | null;
 }
 
 /** `GET /api/instance/state`. `maintenance` is null while the key is unusable. Times are ISO text. */
