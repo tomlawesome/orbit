@@ -4,8 +4,6 @@
  * Web-standard `Headers` and `Response` and takes the event's cookies as-is,
  * so a route handler needs no translation — only the error envelope every
  * route shares, and the CSRF check every write shares.
- *
- * The handlers still in web/ reach this through `web/src/lib/server/api.js`.
  */
 import { appErrorResponse, MalformedJsonError } from "@/lib/app-error";
 import { assertCsrf, requireSession, type AuthenticatedSession } from "@/lib/auth/session";
@@ -38,7 +36,7 @@ export type WrapOptions = {
 
 /**
  * A wrapped handler. The second argument is the fixture harness, bound to the
- * matched route by whoever calls: the router, or the shell's `api.js`.
+ * matched route by the router.
  */
 export type WrappedHandler = (event: ApiEvent, harness?: (event: ApiEvent) => ApiHarnessAnswer) => Promise<Response>;
 

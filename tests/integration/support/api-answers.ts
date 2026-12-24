@@ -596,8 +596,8 @@ const OTHER_ITEM_HERE: Ask = { what: "the other household's item in this one", i
 
 /**
  * One row for each method of the routes under
- * web/src/routes/api/{documents,portable-archives} and
- * web/src/routes/api/households/[householdId]/{documents,item-document-inspection,item-document-preview,items/[itemId]/documents,portable-archives}
+ * src/server/http/routes/{documents,portable-archives} and
+ * src/server/http/routes/households/[householdId]/{documents,item-document-inspection,item-document-preview,items/[itemId]/documents,portable-archives}
  * (13 files), so a reader can lay the table beside them. The fixture's
  * document and archive are rows in the database with no bytes on disk, so a
  * caller who is let in to one hears that it cannot be opened (503 for the

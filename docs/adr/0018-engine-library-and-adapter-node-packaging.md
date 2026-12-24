@@ -45,7 +45,7 @@ The root package **is the engine**, not a wrapper around it.
   src/cli/           the orbit CLI
   src/server/boot.ts renamed from src/instrumentation-node.ts
 web/                 package "orbit-web" — SvelteKit, JS+JSDoc, svelte-check ledger
-  src/routes/api/**  the real API routes
+  src/routes/api/**  the real API routes (now src/server/http/routes, ADR-0035)
   src/lib/server/    the thin SvelteKit adaptation layer
 ```
 
@@ -114,8 +114,8 @@ throws `MODULE_NOT_FOUND` only in the built image — the worst place to find
 out. The contract test in `scripts/engine-runtime-deps-contract.test.mjs`
 catches the omission at commit time instead.
 
-**The route set is enumerated, not inferred.** `web/src/routes/api/` answers
-48 route families today (`tests/unit/api-route-set-contract.test.mjs` lists
+**The route set is enumerated, not inferred.** `web/src/routes/api/`
+(now `src/server/http/routes/`, ADR-0035) answers 48 route families today (`tests/unit/api-route-set-contract.test.mjs` lists
 them literally), not the 24 first scoped when this packaging shape was
 proposed — the wider list is ADR-0012's own amendment: the cut ports what the
 new front end *needs*, not only what it currently calls. The test exists so a

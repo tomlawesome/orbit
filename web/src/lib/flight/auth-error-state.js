@@ -3,7 +3,7 @@
  * direction B — "the held dawn, refused" — owner-ratified 2026-09-19: "I
  * preferred B, the held dawn. But we don't give out admin emails."
  *
- * `web/src/routes/api/auth/callback/+server.js`'s `callbackFailure` sends
+ * `src/server/http/routes/auth/callback.ts`'s `callbackFailure` sends
  * every failed OIDC callback to `/auth/error?code=…`. Every code it can send
  * (`AuthErrorCode` in `src/lib/auth/errors.ts`, folded to `provider_error`
  * for anything `asAuthError` does not recognise) reads as one of two faces,

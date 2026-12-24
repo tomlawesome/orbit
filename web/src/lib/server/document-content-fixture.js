@@ -2,9 +2,9 @@
  * Placeholder page and file content for the fixture harness's document
  * preview and download routes (#1141).
  *
- * `ORBIT_FIXTURES=1` stands the app up with no engine behind it (api.js's
- * `fixturesRequested`, and the harness hooks.server.js hands to the engine), so these two routes cannot decrypt or render
- * anything real. Rather than reach the engine and 500, they invent obviously
+ * `ORBIT_FIXTURES=1` stands the app up with no engine behind it (the harness
+ * hooks.server.js hands to the engine), so these two routes cannot decrypt or
+ * render anything real. Rather than reach the engine and 500, they invent obviously
  * fake content — built from nothing but strings and `Buffer`, so no
  * dependency is added for data nobody is meant to read as real.
  */

@@ -81,9 +81,9 @@ answered and after a restart.
 6. **The archive slot moves into the engine.** The worker cannot import
    `$lib/server/archive-slot.js` (now `src/server/http/archive-slot.ts`). The slot core (holder, first-come queue,
    `claim`/`await`/`release`) moves to `src/server/archive-slot.ts`, exported
-   as `orbit/server/archive-slot`; the web module keeps the request-bound
-   parts and imports the core. This is a move, not a change of behaviour. The
-   job claims the slot the way a spooled upload does; a wait that runs out
+   as `orbit/server/archive-slot`; the web module (now
+   `src/server/http/archive-slot.ts`) keeps the request-bound parts and
+   imports the core. This is a move, not a change of behaviour. The job claims the slot the way a spooled upload does; a wait that runs out
    puts the job back to `retry` in 60 seconds without counting an attempt. The
    route no longer claims the slot.
 7. **Where it runs.** A new seam

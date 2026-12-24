@@ -3,7 +3,7 @@
  * The engine ships no fixture data. Under the test harness hooks.server.js
  * passes `harness` to the engine's mount, which asks it after matching the
  * route and before the key gate, and runs the real handler when it has no
- * answer. A route still in web/ keeps its own `fixture` option (api.js).
+ * answer.
  */
 import { json } from "@sveltejs/kit";
 
@@ -20,7 +20,7 @@ import { INBOX_FIXTURE } from "$lib/data/fixtures/inbox.js";
 import { RELAY_FIXTURE } from "$lib/data/fixtures/relay.js";
 import { REMINDERS_FIXTURE, SENT_LATELY_FIXTURE } from "$lib/data/fixtures/settings.js";
 import { SYSTEM_STATUS_FIXTURE } from "$lib/data/fixtures/system-status.js";
-import { WORKSPACE_FIXTURE, WORKSPACE_FIXTURE_TODAY } from "$lib/data/fixtures/workspace.js";
+import { SESSION_FIXTURE, WORKSPACE_FIXTURE, WORKSPACE_FIXTURE_TODAY } from "$lib/data/fixtures/workspace.js";
 
 /** @typedef {import("orbit/lib/contract").ApiEvent} ApiEvent */
 
@@ -100,9 +100,32 @@ async function uploadLimit() {
   );
 }
 
-/* The household-data and document fixtures below load what reaches the engine when they are
-   asked for, for the same reason: fixture-scenes.js, preview-response.js and
+/* The session, household-data and document fixtures below load what reaches
+   the engine when they are asked for, for the same reason: fixture-scenes.js, preview-response.js and
    document-content-fixture.js import engine modules themselves. */
+
+/** @param {ApiEvent} event */
+async function session({ cookies }) {
+  const { importanceOfferDismissedOf, labelDaysOf, planetSizeOf, recoveryBundleWarningDismissedAtOf, skyDriverOf } =
+    await import("$lib/server/fixture-scenes.js");
+  /* #1461, #1462, #1463: the planet-name days, sky driver, planet size and importance-offer dismissal a keep-saves browser last saved. */
+  const labelDays = labelDaysOf(cookies);
+  const skyDriver = skyDriverOf(cookies);
+  const planetSize = planetSizeOf(cookies);
+  const importanceOfferDismissed = importanceOfferDismissedOf(cookies);
+  const recoveryBundleWarningDismissedAt = recoveryBundleWarningDismissedAtOf(cookies);
+  const kept = {
+    ...(labelDays == null ? {} : { labelDays }),
+    ...(skyDriver == null ? {} : { skyDriver }),
+    ...(planetSize == null ? {} : { planetSize }),
+    ...(importanceOfferDismissed == null ? {} : { importanceOfferDismissed }),
+    ...(recoveryBundleWarningDismissedAt == null ? {} : { recoveryBundleWarningDismissedAt }),
+  };
+  const answer = Object.keys(kept).length === 0
+    ? SESSION_FIXTURE
+    : { ...SESSION_FIXTURE, user: { ...SESSION_FIXTURE.user, ...kept } };
+  return json(answer, NO_STORE);
+}
 
 /* One pending request, in the real route's shape. Caught 2 days before the
    fixture's noon, so a screen reading it says "2d ago" and holds still. */
@@ -363,6 +386,20 @@ export const fixtureRoutes = {
   "/api/admin/sending": { GET: () => json({ sending: null }, NO_STORE) },
   "/api/admin/upload-limit": { GET: uploadLimit },
   "/api/admin/users": { GET: () => json(ADMIN_USERS_FIXTURE, NO_STORE) },
+  "/api/auth/session": { GET: session },
+  /* Two rows, one of them current: enough for the fidelity gate and a
+     fixture-mode dev server to render a real list rather than an empty one. */
+  "/api/auth/sessions": {
+    GET: () => json({
+      sessions: [
+        { id: "s-fixture-current", current: true, createdAt: "2026-08-01T09:00:00.000Z", lastSeenAt: "2026-08-13T08:45:00.000Z", device: "Chrome · Linux", viaProvider: true },
+        { id: "s-fixture-phone", current: false, createdAt: "2026-07-20T18:00:00.000Z", lastSeenAt: "2026-08-10T21:12:00.000Z", device: "Safari · iPhone", viaProvider: false },
+      ],
+    }, NO_STORE),
+  },
+  /* `null`: a refusal is a real event on a real account, and the fidelity gate
+     must never photograph one. */
+  "/api/auth/sign-in-notice": { GET: () => json({ notice: null }, NO_STORE) },
   "/api/documents/[documentId]/download": { GET: documentDownload },
   "/api/documents/[documentId]/preview": { GET: documentPreview },
   "/api/households/[householdId]/documents": { POST: stageDocument },

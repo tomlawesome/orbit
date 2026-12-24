@@ -810,7 +810,7 @@ async function applyPasswordChange(
  * Sets a signed-in user's own password: the first one (an OIDC-only account
  * adding local sign-in) or a replacement (ADR-0023 §6). The caller is
  * responsible for the recent-authentication challenge before calling this —
- * see the `currentPassword` check in `web/src/routes/api/auth/local/password/+server.js`
+ * see the `currentPassword` check in `src/server/http/routes/auth/local/password.ts`
  * — and, when `replaced` comes back true, for re-issuing its own session.
  */
 export async function setPassword(userId: string, passwordHash: string, actorUserId: string): Promise<PasswordChangeOutcome> {

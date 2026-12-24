@@ -11,8 +11,9 @@ completes); issue #1326
 
 ADR-0034 moved every rule into the engine, but the engine's front door is
 still in the front end's package: the API's 78 handlers live under
-`web/src/routes/api/**`, written against SvelteKit's request event, with their
-middleware (`web/src/lib/server/`) beside them. And the web shell learns who is
+`web/src/routes/api/**` (now `src/server/http/routes/**`), written against
+SvelteKit's request event, with their middleware (`web/src/lib/server/`)
+beside them. And the web shell learns who is
 signed in by calling engine code directly — `hooks.server.js` resolves the
 session cookie into `locals.session`, and the approve and invite pages import
 the engine — rather than asking the API as any other client would.

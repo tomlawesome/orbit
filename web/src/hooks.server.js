@@ -391,10 +391,10 @@ export async function handle({ event, resolve }) {
 
   if (event.request.body === null) return gated(event, resolve);
 
-  /* Per-route request body limits (#1285), ahead of every other step and for
-     every route the engine did not answer, and afterwards a drain of what the
-     route left unread (#1316): both are the engine's, in
-     src/server/http/router.ts. */
+  /* The request body limit (#1285), ahead of every other step, for a page or
+     an address nobody serves, and afterwards a drain of what was left unread
+     (#1316). No API route needs either here: the engine does both for its own.
+     Both are the engine's, in src/server/http/router.ts. */
   const { holdBody, drainUnread } = await import("orbit/server/http/mount");
   try {
     const held = await holdBody(event.request, event.route.id, context);

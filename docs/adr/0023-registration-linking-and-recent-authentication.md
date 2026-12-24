@@ -247,5 +247,6 @@ payloads carry ids, booleans and counts only. New `operationalReasons`:
 - The three-valued `registration_policy` and `local_sign_in_enabled` columns
   in the 2026-08-16 plan note are dropped (no column, no toggle).
 - The plan note's route table was written for the Next `src/app/api` tree,
-  which #735 replaced with SvelteKit routes under `web/src/routes/api`; the
+  which #735 replaced with SvelteKit routes under `web/src/routes/api` (now
+  `src/server/http/routes`, ADR-0035); the
   slice plan carries the current paths.
