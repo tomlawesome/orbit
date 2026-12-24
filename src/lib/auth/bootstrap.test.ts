@@ -19,6 +19,7 @@ import { sealProof } from "./crypto";
 import { VERIFICATION_MAX_CONCURRENT, VERIFICATION_MAX_QUEUED, verificationGate } from "./verification-gate";
 import { log } from "../logger";
 import { lockoutMs } from "../../server/local-credentials";
+import { nextTurn } from "../../../scripts/test-wait.mjs";
 
 const config: AuthConfig = {
   appUrl: new URL("https://orbit.example.org"),
@@ -245,7 +246,7 @@ describe("verifying a code while the verification gate is full", () => {
   /** The verdict if it is already there, else a marker, so a blocked call cannot hold the test for the queue wait. */
   async function promptly<T>(call: Promise<T>): Promise<T | "still waiting"> {
     call.catch(() => undefined);
-    return Promise.race([call, new Promise<"still waiting">((resolve) => setImmediate(() => resolve("still waiting")))]);
+    return Promise.race([call, nextTurn().then(() => "still waiting" as const)]);
   }
 
   let gate: ReturnType<typeof fillGate> | undefined;

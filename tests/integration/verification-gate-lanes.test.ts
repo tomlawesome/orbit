@@ -9,6 +9,7 @@ import { getAuthConfig } from "@/lib/env";
 import { createLocalUser, verifyCredential, verifyCredentialForUser } from "@/server/local-credentials";
 import { createLocalUserAndSendSetupLink } from "@/server/local-credentials/setup-mail";
 import type { SmtpNotification } from "@/server/notification-worker";
+import { until } from "../../scripts/test-wait.mjs";
 import { ORIGIN } from "./support/auth";
 import { cleanupIntegrationEnvironment, createIntegrationFixture } from "./support/fixtures";
 import { callRoute, loadRoute } from "./support/request-event";
@@ -56,7 +57,7 @@ function saturateGate(): HeldGate {
 
 /** Resolves once a new caller has reached the gate (the call is recorded as it is made). */
 async function untilCallerReachesGate(run: { mock: { calls: unknown[] } }): Promise<void> {
-  await vi.waitFor(() => expect(run.mock.calls.length).toBeGreaterThan(0));
+  await until("the caller to reach the gate", () => run.mock.calls.length > 0);
 }
 
 function post(handler: typeof signIn, path: string, body: unknown, cookie?: string): Promise<Response> {

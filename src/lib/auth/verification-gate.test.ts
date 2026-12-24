@@ -6,6 +6,7 @@ import {
   VerificationGate,
   type VerificationLane,
 } from "./verification-gate";
+import { nextTurn } from "../../../scripts/test-wait.mjs";
 
 /** A promise this test resolves by hand, standing in for a derivation. */
 function deferred<T>() {
@@ -99,9 +100,6 @@ describe("the verification gate lanes", () => {
     return { label, state, run, release: () => task.resolve(label) };
   }
 
-  /** Lets every pending promise step settle; real timers only. */
-  const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
-
   /** Always releases and awaits what a test started, so no slot stays held. */
   async function drain(runs: ReturnType<typeof hold>[]) {
     for (const entry of runs) entry.release();
@@ -117,7 +115,7 @@ describe("the verification gate lanes", () => {
       expect(gate.waiting).toBe(16);
 
       runs.push(hold(gate, "proven", "proven", started));
-      await flush();
+      await nextTurn();
 
       expect(runs[17].state.outcome).toBe("refused:queue_full");
       expect(runs[16].state.outcome).toBeUndefined();
@@ -136,7 +134,7 @@ describe("the verification gate lanes", () => {
       runs.push(hold(gate, "proven", "proven", started));
       runs[0].release();
       await runs[0].run;
-      await flush();
+      await nextTurn();
 
       expect(started).toEqual(["open-0", "open-1", "proven"]);
       expect(gate.running).toBe(2);
@@ -151,7 +149,7 @@ describe("the verification gate lanes", () => {
     const runs = Array.from({ length: 18 }, (_, index) => hold(gate, "proven", `proven-${index}`, started));
     try {
       runs.push(hold(gate, "proven", "proven-extra", started), hold(gate, "open", "open-extra", started));
-      await flush();
+      await nextTurn();
 
       expect(runs[18].state.outcome).toBe("refused:queue_full");
       expect(runs[19].state.outcome).toBe("refused:queue_full");
@@ -170,7 +168,7 @@ describe("the verification gate lanes", () => {
       for (let index = 0; index < 40; index += 1) {
         runs.push(hold(gate, index % 3 === 0 ? "proven" : "open", `caller-${index}`, started));
         if (index % 7 === 6) runs[index - 5].release();
-        await flush();
+        await nextTurn();
         expect(gate.running).toBeLessThanOrEqual(2);
         expect(gate.waiting).toBeLessThanOrEqual(16);
       }
