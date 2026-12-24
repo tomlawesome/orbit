@@ -1287,6 +1287,7 @@ timeout on this one case rather than a global raise.
 
 - 2026-12-12 · !1591 batch-a 3863688298 · pipeline 7300 / sidecar_images (job 86536) · the image cache refused the connection part-way through the scan; the change touches none of it. Retried as job 86623, passed. First sighting.
 - 2026-12-20 · preview push fd4143534 · pipeline 7857 / sidecar_images (job 93898) · Trivy could not fetch a node layer: the runner's local image cache refused the connection. Infrastructure, not the scan. Second sighting.
+- 2026-12-24 · preview push 0197a2f00 · pipeline 8529 / sidecar_images (job 102317) · one scan was refused its first connection to the runner's image cache; the retry did not recognise the message (#2171). Third sighting.
 
 ## tests/support/temp-root.ts afterAll (removing the per-file temp root) "Hook timed out in 10000ms", seen on scripts/publish-channel.test.mjs
 
