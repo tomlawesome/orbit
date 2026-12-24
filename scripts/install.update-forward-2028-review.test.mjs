@@ -36,7 +36,7 @@
 // - The second run is the setting with no terminal; the first is held just
 //   after it recorded step=stop, its forward record naming its live pid.
 
-import { existsSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
@@ -46,8 +46,10 @@ import { RUNNING_LINE, stagingFolder, stoppedFolder } from "./install-update-198
 import {
   F4,
   GUARD,
+  NEW_IMAGE,
   NOT_NEEDED,
   REPRESENTATIVE,
+  STAGING,
   applyRuns,
   buildTemplates,
   changesMade,
@@ -139,10 +141,13 @@ describe("ORBIT_UPDATE_FORWARD=yes on a folder with another way out (#2028 revie
     });
   });
 
-  it("restore-transaction (a usable record beside an unmarked, signed staging copy of the previous files): today's refusal, no ordinary-update line", () => {
+  it("restore-transaction (a usable record beside an unmarked, signed staging copy that names the record's to-image): today's refusal, no ordinary-update line", () => {
     sameAsWithout(() => {
       const folder = stoppedFolder();
       stagingFolder(folder, { marker: false, original: true });
+      // Repair accepts only a copy that names the record's to-image (#2170); the previous files name the old one.
+      const copied = join(folder.dir, STAGING, "rollback", "original", ".env-orbit");
+      writeFileSync(copied, readFileSync(copied, "utf8").replace(/^ORBIT_IMAGE=.*$/mu, `ORBIT_IMAGE=${NEW_IMAGE}`), { mode: 0o600 });
       return folder;
     });
   });

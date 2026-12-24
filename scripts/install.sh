@@ -4497,10 +4497,11 @@ update_staging_holds_original() {
 # with no committed and no rollback; a real folder with a regular committed
 # file and no rollback/original in any form, the record's files/ a real
 # folder) or R5 (committed, holding rollback/original in any form), or the
-# old-layout copy (#2010); also a signed copy with no committed marker
-# (stopped while writing: the engine sends it to Repair's
-# restore-transaction, another way out). Anything else is staging-unknown
-# (#2028 case 3).
+# old-layout copy (#2010); also, with no record, a signed copy with no
+# committed marker (Repair's restore-transaction puts it back). Under a
+# record such a copy is only ever one restore-transaction does not accept
+# (repair.sh's update_aside_copy_accepted, R2), so it is staging-unknown, as
+# anything else is (#2028 case 3).
 # Reads only. repair.sh reads the same shapes, in the same order, in its
 # update_aside_judge and update_aside_offered_shape, and with no record in
 # update_forward_staging_known.
@@ -4516,7 +4517,10 @@ update_staging_known_shape() {
   fi
   [[ ! -e "$entry/committed" && ! -L "$entry/committed" ]] || return 1
   ! update_staging_unfinished "$entry" || return 0
-  ! update_staging_signed "$entry" || return 0
+  # A signed copy is Repair's restore-transaction only with no record; under
+  # one, the copies Repair accepts left earlier (update_refuse_repair), so
+  # what reaches here is one it does not accept: staging-unknown (#2028 row 3).
+  [[ -n "$dir" ]] || ! update_staging_signed "$entry" || return 0
   [[ ! -e "$entry/rollback" && ! -L "$entry/rollback" ]]
 }
 

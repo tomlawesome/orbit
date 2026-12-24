@@ -460,7 +460,7 @@ touched.` Refusals, each changing nothing: a staging folder with no marker
 and a whole `rollback/original` (`action=repair`, "stopped while it was
 writing its files", or, under a `committed` or `started` record, "stopped
 again" when that copy's `.env-orbit` is a regular file naming the record's
-`to-image`, else "does not match"); a folder near Q's shape but not it
+`to-image`); a folder near Q's shape but not it
 (`original.partial` beside `rollback/original` or with a `committed`
 marker, anything else inside the staging folder or `rollback`, a link or
 non-folder there, more than one staging folder) or that otherwise does not
@@ -486,6 +486,11 @@ each prints:
 | `files-copy` | `its copy of the previous files is missing or is not the previous version's` |
 | `live-image` | `the image this folder runs is not the one its record names` |
 | `staging-folder` | `a staging folder stands in a shape no update leaves` |
+
+A `staging-folder` marker may instead come with the line that names
+`ORBIT_UPDATE_FORWARD=yes ./update.sh` (`action=retry`), where the folder has
+no other way out: a whole copy Repair's `restore-transaction` does not accept
+is one such folder.
 
 A real run ends `action=repair`, with `bash scripts/repair.sh --check` as the
 `recovery-command:` line:

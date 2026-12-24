@@ -279,7 +279,10 @@ once Compose had started.
     Some unfinished updates can be neither carried on nor undone: a stopped
     rollback whose record no longer matches the folder, a record that cannot
     be used beside a rollback sign, a guard alone, a staging folder in a
-    shape no update leaves, a committed staging folder holding
+    shape no update leaves (under a record, a signed copy that Repair's
+    restore-transaction does not accept is one: it does not name the
+    record's `to-image`, or the record says `backed-up` with `files/`
+    beside it), a committed staging folder holding
     `rollback/original` with no record while a sign of an unfinished
     update or rollback stands (a staged `.orbit-rollback.<digits>` copy,
     or an update's leavings in a dated folder with no record; with none,
@@ -304,7 +307,8 @@ once Compose had started.
     guard; the same build's next run carries it on with no question. The
     previous version cannot be put back afterwards. Forward is used only in
     these states: where another way out stands (set aside, Repair's
-    restore-transaction, R5's hand move) the setting changes nothing, and
+    restore-transaction where it accepts the copy, R5's hand move) the
+    setting changes nothing, and
     elsewhere it is an ordinary update. If the release installed this way
     does not come up, the way on is a newer release, run the same way.
     *(Amended 2026-12-24, #2028: a backup that is no longer the file the
