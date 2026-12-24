@@ -53,7 +53,7 @@ import { AuthError } from "@/lib/auth/errors";
 import type { VerifiedIdentity } from "@/lib/auth/oidc";
 import { hashPassword, verifyAgainstDecoy, verifyPassword } from "@/lib/auth/password";
 import type { RecentAuthentication } from "@/lib/auth/recent-auth";
-import { VerificationGateRefusedError } from "@/lib/auth/verification-gate";
+import { VerificationGateRefusedError, type VerificationLane } from "@/lib/auth/verification-gate";
 import { getAuthConfig } from "@/lib/env";
 import { AppError } from "@/lib/errors";
 import { log } from "@/lib/logger";
@@ -310,6 +310,13 @@ export async function verifyCredentialForUser(userId: string, password: string):
 /** Who is asking: anybody at the sign-in form, or a signed-in user confirming an action. */
 type VerificationPurpose = "sign_in" | "confirmation";
 
+/**
+ * A signed-in user has shown proof and goes ahead at the verification gate. A
+ * sign-in never does, whatever the address: the lane must not depend on the
+ * account, or a busy gate would answer known and unknown ones differently.
+ */
+const VERIFICATION_LANES = { sign_in: "open", confirmation: "proven" } as const satisfies Record<VerificationPurpose, VerificationLane>;
+
 async function verifyWithLookup(
   lookup: () => Promise<CredentialAccount | undefined>,
   password: string,
@@ -386,13 +393,14 @@ async function attemptVerification(
   purpose: VerificationPurpose,
 ): Promise<CredentialVerdict> {
   const db = getDb();
+  const lane = VERIFICATION_LANES[purpose];
 
   /* No such address, a disabled account, or an account that has no password
      yet: all three spend the decoy derivation and answer identically, so the
      three are indistinguishable from a wrong password by body, status or
      clock (ADR-0021 §5). */
   if (!account || account.disabledAt || !account.passwordHash) {
-    await verifyAgainstDecoy(password);
+    await verifyAgainstDecoy(password, lane);
     rejected();
     return { outcome: "rejected" };
   }
@@ -404,12 +412,12 @@ async function attemptVerification(
        would give it away: it gets the answer and the cost of any other failure,
        with the decoy, so that the right password cannot pass either. */
     if (purpose === "confirmation") return { outcome: "throttled" };
-    await verifyAgainstDecoy(password);
+    await verifyAgainstDecoy(password, lane);
     rejected();
     return { outcome: "rejected" };
   }
 
-  const { verified, needsRehash } = await verifyPassword(account.passwordHash, password);
+  const { verified, needsRehash } = await verifyPassword(account.passwordHash, password, lane);
   if (!verified) {
     await recordFailure(account.userId);
     rejected();
@@ -891,7 +899,7 @@ export async function assertNotRefusedPassword(userId: string, password: string)
   if (!row?.requiredAt) return;
   let verified: boolean;
   try {
-    ({ verified } = await verifyPassword(row.passwordHash, password));
+    ({ verified } = await verifyPassword(row.passwordHash, password, "proven"));
   } catch (error) {
     if (error instanceof VerificationGateRefusedError) {
       throw new AuthError("too_many_attempts", "Too many attempts at once; try again shortly", 429);
@@ -903,20 +911,27 @@ export async function assertNotRefusedPassword(userId: string, password: string)
   }
 }
 
+/** The one answer for a setup or recovery token that is unknown, spent or expired. */
+function setupTokenInvalid(): AuthError {
+  return new AuthError("setup_token_invalid", "This setup link is no longer valid", 400);
+}
+
 /**
- * Whose account an open setup or recovery token names, or null for a token
- * that is unknown, spent or expired. A pure read, so the setup route can hold
- * a new password to the refused-password rule before it spends anything;
- * `consumeSetupToken` still decides the token under its own row lock.
+ * Whose account an open setup or recovery token names. One that is unknown,
+ * spent or expired is refused here, before the setup route hashes anything,
+ * so only somebody holding a live link reaches the gate's proven lane. A pure
+ * read, so the route can also hold a new password to the refused-password rule
+ * before it spends anything; `consumeSetupToken` still decides the token under
+ * its own row lock.
  */
-export async function setupTokenOwner(token: string): Promise<string | null> {
-  if (token.length === 0) return null;
+export async function setupTokenOwner(token: string): Promise<string> {
+  if (token.length === 0) throw setupTokenInvalid();
   const [row] = await getDb()
     .select({ userId: credentialSetupTokens.userId, expiresAt: credentialSetupTokens.expiresAt, consumedAt: credentialSetupTokens.consumedAt })
     .from(credentialSetupTokens)
     .where(eq(credentialSetupTokens.tokenHash, setupTokenDigest(token)))
     .limit(1);
-  if (!row || row.consumedAt || row.expiresAt.getTime() <= Date.now()) return null;
+  if (!row || row.consumedAt || row.expiresAt.getTime() <= Date.now()) throw setupTokenInvalid();
   return row.userId;
 }
 
@@ -1000,7 +1015,7 @@ export async function consumeSetupToken(token: string, passwordHash: string): Pr
       .limit(1);
 
     if (!row || row.consumedAt || row.expiresAt.getTime() <= Date.now()) {
-      throw new AuthError("setup_token_invalid", "This setup link is no longer valid", 400);
+      throw setupTokenInvalid();
     }
 
     await transaction

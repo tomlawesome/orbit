@@ -201,7 +201,8 @@ freshness window: a session left open at an unlocked screen is never itself
 enough to take one of these actions.
 
 - A user with a local password re-enters it inline, next to the action. It is
-  checked under the same backoff and pacing as ordinary sign-in.
+  checked under the same backoff as ordinary sign-in, but a locked password
+  is answered here with a plain request to wait.
 - A user with only an OIDC identity is sent back to the provider to sign in
   again. Orbit asks the provider for a fresh sign-in (it sends `max_age=0`)
   and accepts the result only if the provider says the sign-in happened

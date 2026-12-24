@@ -5037,7 +5037,7 @@ chunks:
     tools: [image, node, pkg:fonts-liberation, pkg:poppler-utils]
     release: true
     always: false
-  # 24 files, ~9.6 min wall
+  # 26 files, ~9.6 min wall
   "test:integration:auth":
     tests:
       paths:
@@ -5066,6 +5066,7 @@ chunks:
         - "tests/integration/sign-in-hold-1901.test.ts"
         - "tests/integration/sign-in-methods.test.ts"
         - "tests/integration/sign-in-second-factor.test.ts"
+        - "tests/integration/verification-gate-lanes.test.ts"
     inputs:
       paths:
         - "config/"

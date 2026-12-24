@@ -260,7 +260,7 @@ describe("verifying a sign-in", () => {
   it("verifies, clears the failure counter and records the time, answering with the user", async () => {
     const { ops } = use([[account]]);
     expect(await repository.verifyCredential(" ada@example.test ", "pw")).toEqual({ outcome: "verified", userId: USER });
-    expect(verifyPassword).toHaveBeenCalledWith("$argon2id$stored", "pw");
+    expect(verifyPassword).toHaveBeenCalledWith("$argon2id$stored", "pw", "open");
     expect(sets(ops, localCredentials)[0]).toMatchObject({ failedAttemptCount: 0, lockedUntil: null, lastVerifiedAt: NOW });
     expect(sets(ops, localCredentials)[0]).not.toHaveProperty("passwordHash");
   });
@@ -296,7 +296,7 @@ describe("verifying a sign-in", () => {
   ])("answers %s exactly as a wrong password, spending the decoy derivation and counting nothing", async (_name, steps) => {
     const { ops } = use(steps as Step[]);
     expect(await repository.verifyCredentialForUser(USER, "pw")).toEqual({ outcome: "rejected" });
-    expect(verifyAgainstDecoy).toHaveBeenCalledWith("pw");
+    expect(verifyAgainstDecoy).toHaveBeenCalledWith("pw", "proven");
     expect(verifyPassword).not.toHaveBeenCalled();
     expect(rows(ops, "update", localCredentials)).toHaveLength(0);
   });

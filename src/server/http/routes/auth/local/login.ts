@@ -23,11 +23,11 @@ import { api } from "@/server/http/wrap";
  * there is no session yet for a CSRF token to be derived from.
  *
  * There are exactly two failures. `credentials_invalid` answers an unknown
- * address, a wrong password, a disabled account and an account with no
+ * address, a wrong password, a locked or disabled account and one with no
  * password — one status, one body, one derivation's worth of time, so nobody
  * can ask this route whether an address has an Orbit account.
- * `too_many_attempts` answers the persisted per-credential backoff and a
- * saturated verification gate. Neither carries a field name, a count or a
+ * `too_many_attempts` answers only a saturated verification gate, whatever
+ * the address. Neither carries a field name, a count or a
  * remaining-time hint, because each of those would be the same question asked
  * more politely.
  *

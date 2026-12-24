@@ -58,10 +58,8 @@ export const POST = api(
 
     /* A recovery link is one of the ways out of a refused sign-in's mark
        (#1881), and the new password it sets must not be the refused one. An
-       unknown or spent token has no owner here and is refused below by
-       `consumeSetupToken`, exactly as before. */
-    const owner = await setupTokenOwner(token);
-    if (owner) await assertNotRefusedPassword(owner, password);
+       unknown or spent token is refused here, before anything is hashed. */
+    await assertNotRefusedPassword(await setupTokenOwner(token), password);
 
     let passwordHash;
     try {
