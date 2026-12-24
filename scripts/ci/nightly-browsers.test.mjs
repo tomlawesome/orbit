@@ -942,7 +942,15 @@ describe("pocket_measure_filing over two chunks' files (#2168 points 8 to 11)", 
       else if (line.startsWith("      ") && items.length > 0) items.at(-1).push(line.slice(6));
     }
     // A `- |` item is its lines without the marker.
-    return items.map((item) => (item[0] === "|" ? item.slice(1) : item).join("\n")).join("\n");
+    // An alias item (`*reach_helpers`) is the text of the hidden key that holds it.
+    const expand = (text) => {
+      const alias = /^\*([A-Za-z_][A-Za-z0-9_]*)$/u.exec(text.trim());
+      if (!alias) return text;
+      const hidden = [...jobBlocks(readFileSync(join(repo, ".gitlab-ci.yml"), "utf8"))].find(([name, body]) => name.startsWith(".") && body.split("\n")[0].includes(`&${alias[1]}`));
+      expect(hidden, `anchor &${alias[1]}`).toBeDefined();
+      return hidden[1].split("\n").slice(1).map((line) => line.replace(/^ {2}/u, "")).join("\n");
+    };
+    return items.map((item) => expand((item[0] === "|" ? item.slice(1) : item).join("\n"))).join("\n");
   };
 
   const A = "pocket measurement at 390 › /inbox · empty meets the pocket floors";
@@ -984,7 +992,7 @@ describe("pocket_measure_filing over two chunks' files (#2168 points 8 to 11)", 
   });
 
   // `files` maps an artifact's name to its text; the job runs beside them.
-  async function file(files, { open = [] } = {}) {
+  async function file(files, { open = [], lane = "full" } = {}) {
     const api = await start({ milestones: [{ id: 2, title: "v0.5.1 — Now" }], issues: open });
     const dir = mkdtempSync(join(tmpdir(), "orbit-pocket-filing-"));
     dirs.push(dir);
@@ -1002,6 +1010,7 @@ describe("pocket_measure_filing over two chunks' files (#2168 points 8 to 11)", 
         CI_COMMIT_SHA: SHA,
         CI_JOB_URL: FILER_URL,
         SIDECAR_ISSUE_TOKEN: TOKEN,
+        ORBIT_LANE: lane,
       },
     });
     let stdout = "";
@@ -1084,6 +1093,33 @@ describe("pocket_measure_filing over two chunks' files (#2168 points 8 to 11)", 
     expect(created()).toHaveLength(1);
     expect(created()[0].description).toContain("/inbox · empty");
     expect(created()[0].description).not.toContain("/quarantined");
+  });
+
+  describe("asks the chunks' admission question first (point 8, idle night)", () => {
+    it.each(["nightly_idle", "nightly_yield"])("on the %s lane with no logs: says so, makes no GitLab call and passes", async (lane) => {
+      const result = await file({}, { lane });
+      expect(result.code, result.stderr).toBe(0);
+      expect(seen.requests, "no call to GitLab").toEqual([]);
+      expect((result.stdout + result.stderr).trim(), "it says why").not.toBe("");
+    });
+
+    it("on a full lane with no logs at all: fails (the chunks ran, nothing arrived)", async () => {
+      const result = await file({}, { lane: "full" });
+      expect(result.code).not.toBe(0);
+      expect(seen.requests).toEqual([]);
+    });
+
+    it("on a full lane the admission question changes nothing for a complete set with a miss", async () => {
+      const result = await file({ [log(1, 2)]: chunkLog([A]), [log(2, 2)]: chunkLog([]), [marker(1, 2)]: `${URL1}\n` }, { lane: "full" });
+      expect(result.code, result.stderr).toBe(0);
+      expect(created()).toHaveLength(1);
+    });
+
+    it("receives ORBIT_LANE: the job needs classify, with its artifacts, as the chunks do", () => {
+      const block = job("pocket_measure_filing");
+      expect(block).toMatch(/needs:\n(?: {4}.*\n| {6}.*\n)*? {4}- job: classify\n {6}artifacts: true/u);
+      expect(block).toMatch(/- job: pocket_measure\n {6}artifacts: true/u);
+    });
   });
 
   describe("fails rather than read a missing chunk as no miss (point 8)", () => {

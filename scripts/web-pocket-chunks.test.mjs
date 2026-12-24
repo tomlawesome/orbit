@@ -12,7 +12,7 @@ import { describe, expect, it } from "vitest";
  * Real data, as web-screens-chunks.test.mjs: `playwright test --list` with the
  * variables GitLab sets for a chunk (CI_NODE_INDEX, CI_NODE_TOTAL) lists the
  * tests that chunk would run, with no browser and no web server. Every listing is
- * made once, all at the same time, while the file is collected.
+ * made once, one after another, while the file is collected.
  *
  * The main run and the quarantine run list through the same flags the package
  * scripts use (`--grep-invert @quarantine`, `--grep @quarantine`).
@@ -48,15 +48,18 @@ async function list(grep, env = {}) {
 const MAIN = ["--grep-invert", "@quarantine"];
 const QUARANTINE = ["--grep", "@quarantine"];
 const chunkEnv = (index) => ({ CI: "true", CI_NODE_TOTAL: "2", CI_NODE_INDEX: String(index) });
-const [mainWhole, main1, main2, quarantineWhole, quarantine1, quarantine2, everything] = await Promise.all([
-  list(MAIN),
-  list(MAIN, chunkEnv(1)),
-  list(MAIN, chunkEnv(2)),
-  list(QUARANTINE),
-  list(QUARANTINE, chunkEnv(1)),
-  list(QUARANTINE, chunkEnv(2)),
-  list([]),
-]);
+// One after another, not at once: Playwright keeps its compiled-spec cache in one shared
+// folder (PWTEST_CACHE_DIR, else the temp directory), and listings started together on a cold
+// cache read each other's half-written entries and sometimes return a wrong list (seen as a
+// union that differed from the whole, #2168). Real chunks are separate jobs, each with its own
+// temp directory, so CI does not meet this.
+const mainWhole = await list(MAIN);
+const main1 = await list(MAIN, chunkEnv(1));
+const main2 = await list(MAIN, chunkEnv(2));
+const quarantineWhole = await list(QUARANTINE);
+const quarantine1 = await list(QUARANTINE, chunkEnv(1));
+const quarantine2 = await list(QUARANTINE, chunkEnv(2));
+const everything = await list([]);
 
 const ok = (listing, name) => {
   expect(listing.error, `${name}: playwright --list failed`).toBeUndefined();
