@@ -28,7 +28,7 @@ const CLEAN = Object.fromEntries(
 
 async function list(env = {}) {
   try {
-    const { stdout } = await run(playwright, ["test", "--project=fidelity", "--list"], {
+    const { stdout } = await run(playwright, ["test", "--project=fidelity", "--list", "--reporter=list"], {
       cwd: web,
       env: { ...CLEAN, ...env },
       maxBuffer: 64 * 1024 * 1024,
