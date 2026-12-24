@@ -392,13 +392,18 @@ it. An update whose database is not running is refused before its plan run
 chooses), with
 `reason=backup-failure action=retry` and `Orbit installer: Orbit's database is
 not running, so the update cannot take its backup. Start Orbit from this
-folder (or run Repair), then run the update again.` A folder with no
+folder (or run Repair), then run the update again.` The earlier records are
+read first (#2021): an update that carries on a stopped one starts `orbit-db`
+alone instead, and refuses with the same reason and action when the volume
+its record names is missing or the database does not start
+([guarantee 73](installer-guarantees.md)). A folder with no
 `scripts/backup.sh` (an older deployment) first gets this release's copy from
 the image, said on one stderr line.
 
 The update record, `orbit-install-backups/<stamp>/update-record` (0600, each
 write a temporary file renamed over it), holds `from-image`, `to-image`,
-`backup` once the check passed, and `state`: `backing-up`, `backed-up`,
+`backup` and `backup-sha256` (#2028; left out when it could not be taken)
+once the check passed, and `state`: `backing-up`, `backed-up`,
 `committed` (the apply run committed), `started` (just before `compose up`).
 The apply run is told `ORBIT_INSTALL_UPDATE_FILES_DIR=orbit-install-backups/<stamp>/files`
 and keeps the previous managed files there; a `--planned` run without it

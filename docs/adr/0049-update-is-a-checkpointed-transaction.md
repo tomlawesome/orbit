@@ -93,6 +93,17 @@ once Compose had started.
    switch that updates without a verified backup, and an update whose
    database is not running stops before anything changes, since the backup
    cannot be taken.
+   *(Amended 2026-12-24, #2021: recovery comes before new work. An update
+   that carries on one that stopped takes no backup, so the need for a
+   running database does not apply to it. The earlier records are read
+   first. A record that cannot be carried on gets its own refusal. For one
+   that can, the update checks that the database's volume is there, starts
+   the database and nothing else, and carries on. If the run then stops
+   before the apply run, it stops the database again. It never creates a
+   volume.)*
+   *(Amended 2026-12-24, #2028: once the backup is verified, the record
+   also keeps its SHA-256, so that a later run can tell a backup that has
+   changed since.)*
 6. **What healthy means.** After `compose up`: `orbit-db` answers
    `pg_isready`; the `orbit-app` container is running and its image ID is the
    target's; `/api/health` answers 200 with `status` `ready` or
@@ -156,7 +167,9 @@ once Compose had started.
 9. **The update record.** `orbit-install-backups/<date>/update-record` holds
    `key=value` lines (`from-image`, `to-image`, `to-version`, `backup`,
    `state`, and on a rollback `step` and `reached`, then `pid` and
-   `pid-start`, and from the engine's commit on `database-volume`), each
+   `pid-start`, and from the engine's commit on `database-volume`; from
+   2026-12-24, #2028, also `backup-sha256`, which older installers and
+   Repairs ignore), each
    write a temporary file and a rename, made before the step it names. Before
    a rollback switches any file it saves the list of paths the update added
    as `update-added.list` beside the record, so its files step can be run
@@ -198,6 +211,12 @@ once Compose had started.
     changes nothing and names `restore.sh --recover`; a restore run by hand
     otherwise would only be run a second time by the update, so the lines of
     a rollback that could not finish never ask for one.
+    *(Amended 2026-12-24, #2028: when the restore itself failed, those lines
+    name one step by hand. If the restore stops for the same reason every
+    time and the backup cannot be used, the person moves the backup out of
+    its folder and runs the update again, which then offers decision 14's
+    way forward. The update never moves the backup itself, and putting the
+    file back undoes the step.)*
 12. **An update that cannot be carried on is set aside by the operator**
     (#2021). The standard pattern is the one for abandoning an interrupted
     change whose record can no longer be trusted, as with a half-finished
@@ -248,6 +267,10 @@ once Compose had started.
     alone, so only a hand change does, and the folder may be part old and
     part new. The update refuses with nothing changed but the command of
     the forward run (decision 14); Repair holds every action.
+    *(Amended 2026-12-24, #2028: in a dated folder with no record,
+    `update-added/` is a sign only with `update-added.list` beside it. The
+    write-ahead list is the sign, not what it leaves behind: a finished
+    rollback removes the list and always leaves the folder.)*
 14. **An update with no way back is closed by going forward** (#2028). The
     standard pattern is roll-forward recovery from a write-ahead step record.
     Some unfinished updates can be neither carried on nor undone: a stopped
@@ -281,6 +304,14 @@ once Compose had started.
     restore-transaction, R5's hand move) the setting changes nothing, and
     elsewhere it is an ordinary update. If the release installed this way
     does not come up, the way on is a newer release, run the same way.
+    *(Amended 2026-12-24, #2028: a backup that is no longer the file the
+    update verified is treated as one that is gone. That is said only on
+    proof, when its bytes differ from the hash in the record. With no hash,
+    or a file that cannot be read, nothing is known and the backup is
+    handled as a good one. The way forward is refused while the database
+    volume the record names is missing or cannot be checked, since Orbit
+    would start on an empty database, and while a restore is unfinished in
+    any record's backup folder.)*
 
 2026-12-01 (#2034, ruling U): a rollback undoes only its own change; going
 back to an older backup is a point-in-time restore, done only on a

@@ -138,6 +138,8 @@ backup or its check fails, the update stops there and is not applied, and
 Orbit is started again. If Orbit's database is not running, the update
 cannot take the backup and stops before anything changes:
 `Orbit installer: Orbit's database is not running, so the update cannot take its backup. Start Orbit from this folder (or run Repair), then run the update again.`
+An update that carries on an earlier one is different: it starts the
+database itself (below).
 When the update has finished it names the backup:
 `The backup taken before this update is /srv/orbit/backups/orbit-20261127-101500.tar. Keep it until you are sure the new version is right; it is an ordinary Orbit backup.`
 The backup holds the data; your settings and secrets are kept separately,
@@ -219,7 +221,11 @@ and starts from a fresh backup.
 **If it stops part-way** (a power cut, a reboot), run the update again: it
 reads the record the stopped update left and either starts afresh or carries
 that update on, with its backup as the way back (restored only after a
-yes, as above). An update stopped while it
+yes, as above). If the database is not running, that run starts it, and
+nothing else, to carry the update on. If the run then stops before it
+carries on, it stops the database again. If the database's volume is
+missing, it starts nothing and says so: keep the backup it names. An update
+stopped while it
 was putting the old version back is finished the same way: the next run
 finishes putting the old version back, and does not update. After an
 install or update of v0.3.10 or earlier was stopped, run the update again
@@ -265,7 +271,8 @@ work, so the count only ever falls. Run the update again later. If
 Orbit is locked because its household key is missing, restore the key and let
 Orbit run first. If the database is not running, the installer cannot ask,
 and the update stops before anything changes, with the line about the backup
-above: start Orbit, then run the update again.
+above: start Orbit, then run the update again. An update that carries on an
+earlier one starts the database itself and then asks it.
 
 ## Go back after a failed update
 
@@ -299,6 +306,14 @@ for help. The command is one of these:
   never ran included. Repair says what stands. You do not restore the backup
   yourself: the update restores it when you run it again.
 
+If the restore itself failed, one more line says what to do when it stops for
+the same reason every time and the backup cannot be used. The old version can
+then not be put back. Move the backup out of its folder, keep it, and run the
+update again: it offers to install the new version over this folder instead,
+and asks before it does. Until you agree to that, putting the backup back
+undoes the step. See
+[An update that can be neither carried on nor undone](#an-update-that-can-be-neither-carried-on-nor-undone).
+
 **Then run the update again.** That run finishes putting the old version
 back, and does nothing else: it does not update. If it has to restore the
 backup again, it first names the backup and when it was taken, because
@@ -325,6 +340,13 @@ and the old version is running. Run the update again later for the new
 version: that is a fresh update, with its own backup. If it could not
 finish this time either, it says so with the same kind of lines as above;
 follow them again.
+
+The update also records a checksum of its backup when it checks it. If the
+file has changed since, for example because the disk is failing, the update
+does not restore it. It says the backup `is no longer the file the update
+checked when it took it` and gives the way out in the section linked above.
+If you have a good copy of that backup, put it back under the same name and
+run the update again.
 
 **Do not start Orbit by hand** until the update has finished putting the
 old version back: the database may still hold what the new version wrote.
@@ -409,13 +431,14 @@ Some unfinished updates have no way back: a rollback stopped part way whose
 record no longer matches the folder, a record that cannot be read beside
 what a rollback leaves, a `.orbit-install-staging.rollback` guard with no
 record, a staging folder in a shape no update leaves, or an update whose
-backup is gone after the new version may have started. The update then changes
+backup is gone, or has changed since the update checked it, after the new
+version may have started. The update then changes
 nothing and ends with the command to run. When it is the backup that is
 gone, it also says: "If that backup was only moved, or its disk is not
 attached, put it back and run the update again instead."
 
-If the backup is gone but the new version was never started, there is no
-dead end: the update clears away any unfinished working copy the stopped
+If the backup is gone or changed but the new version was never started,
+there is no dead end: the update clears away any unfinished working copy the stopped
 update left, puts the previous version back itself, asks nothing,
 restores no data, and, once the previous version is running again, tells
 you to run the update again.
@@ -439,6 +462,14 @@ previous version cannot be put back afterwards. If it stops part way, Orbit
 stays stopped: run the update again and it carries on from the step that
 failed, without asking. If that release itself does not come up, the way on
 is a newer release, run the same way.
+
+It does not go forward while Orbit's database volume is missing or cannot be
+checked, because Orbit would start with an empty database. It says so and
+changes nothing. Check that Docker is running, then run the update again. If
+the volume has been deleted, do not go forward: a backup taken before the
+update holds your data, so keep it and see [Restore](#restore). It does not go
+forward while a restore is unfinished either: it gives the command that
+settles the restore first.
 
 On a folder that does not need it, `ORBIT_UPDATE_FORWARD=yes` changes
 nothing: the update says so in one line and runs as an ordinary update.

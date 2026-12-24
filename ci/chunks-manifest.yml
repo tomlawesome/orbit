@@ -2670,10 +2670,13 @@ chunks:
         - "scripts/install.renamed-folder.test.mjs"
         - "scripts/install.rollback.test.mjs"
         - "scripts/install.sh"
+        - "scripts/install.update-added-sign-2028.test.mjs"
         - "scripts/install.update-backup-1985.test.mjs"
+        - "scripts/install.update-backup-changed-2028.test.mjs"
         - "scripts/install.update-backup-gone-2028.test.mjs"
         - "scripts/install.update-backups-mount-2007.test.mjs"
         - "scripts/install.update-case6-2028.test.mjs"
+        - "scripts/install.update-database-down-2021.test.mjs"
         - "scripts/install.update-finish-rollback-1988.test.mjs"
         - "scripts/install.update-forward-2028-checks.test.mjs"
         - "scripts/install.update-forward-2028-consent.test.mjs"
@@ -2681,6 +2684,7 @@ chunks:
         - "scripts/install.update-forward-2028-review.test.mjs"
         - "scripts/install.update-forward-2028-row4.test.mjs"
         - "scripts/install.update-forward-2028-steps.test.mjs"
+        - "scripts/install.update-forward-journal-2028.test.mjs"
         - "scripts/install.update-forward-recheck-1990.test.mjs"
         - "scripts/install.update-forward-review-2028.test.mjs"
         - "scripts/install.update-gate-1987.test.mjs"
@@ -3059,7 +3063,7 @@ chunks:
     tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils]
     release: true
     always: false
-  # 7 files, wall not measured in CI yet
+  # 9 files, wall not measured in CI yet
   "test:node:install-update-forward":
     tests:
       paths:
@@ -3069,6 +3073,7 @@ chunks:
         - "scripts/install.update-forward-2028-review.test.mjs"
         - "scripts/install.update-forward-2028-row4.test.mjs"
         - "scripts/install.update-forward-2028-steps.test.mjs"
+        - "scripts/install.update-forward-journal-2028.test.mjs"
         - "scripts/install.update-forward-recheck-1990.test.mjs"
         - "scripts/install.update-forward-review-2028.test.mjs"
     inputs:
@@ -3109,6 +3114,7 @@ chunks:
         - "scripts/install.update-forward-2028-review.test.mjs"
         - "scripts/install.update-forward-2028-row4.test.mjs"
         - "scripts/install.update-forward-2028-steps.test.mjs"
+        - "scripts/install.update-forward-journal-2028.test.mjs"
         - "scripts/install.update-forward-recheck-1990.test.mjs"
         - "scripts/install.update-forward-review-2028.test.mjs"
         - "scripts/installer-simulation.sh"
@@ -3255,12 +3261,15 @@ chunks:
     tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils]
     release: true
     always: false
-  # 8 files, wall not measured in CI yet
+  # 11 files, wall not measured in CI yet
   "test:node:install-update-dead-ends":
     tests:
       paths:
+        - "scripts/install.update-added-sign-2028.test.mjs"
+        - "scripts/install.update-backup-changed-2028.test.mjs"
         - "scripts/install.update-backup-gone-2028.test.mjs"
         - "scripts/install.update-case6-2028.test.mjs"
+        - "scripts/install.update-database-down-2021.test.mjs"
         - "scripts/install.update-lows-1990b.test.mjs"
         - "scripts/install.update-lows-1990c.test.mjs"
         - "scripts/install.update-refused-marker-2021.test.mjs"
@@ -3279,6 +3288,7 @@ chunks:
         - "docker-compose.yml"
         - "docs/administrator-operations.md"
         - "docs/testing.md"
+        - "docs/upgrades-and-backups.md"
         - "drizzle/meta/_journal.json"
         - "package.json"
         - "pnpm-lock.yaml"
@@ -3299,8 +3309,11 @@ chunks:
         - "scripts/install-update-1987-fixture.mjs"
         - "scripts/install-update-1988-fixture.mjs"
         - "scripts/install.sh"
+        - "scripts/install.update-added-sign-2028.test.mjs"
+        - "scripts/install.update-backup-changed-2028.test.mjs"
         - "scripts/install.update-backup-gone-2028.test.mjs"
         - "scripts/install.update-case6-2028.test.mjs"
+        - "scripts/install.update-database-down-2021.test.mjs"
         - "scripts/install.update-lows-1990b.test.mjs"
         - "scripts/install.update-lows-1990c.test.mjs"
         - "scripts/install.update-refused-marker-2021.test.mjs"

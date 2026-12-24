@@ -4409,8 +4409,9 @@ update_forward_staging_known() {
 # two share no code):
 # 1. a staged copy, <entry>.orbit-rollback.<digits>, of the update path
 #    list (update_staged_copies; #1990 D1);
-# 2. in any dated folder with no update-record: files/, update-added/,
-#    update-added.list, resume-files or update-refused, in any form.
+# 2. in any dated folder with no update-record: files/, update-added.list,
+#    resume-files or update-refused, in any form. Not update-added/ alone: a
+#    completed rollback always leaves it, and one that stopped has its list.
 update_no_record_signs() {
   local found="" dir name
   # Fail closed: a listed folder that cannot be read in full may hide one.
@@ -4420,7 +4421,7 @@ update_no_record_signs() {
     dir="${dir%/}"
     [[ -d "$dir" && ! -L "$dir" ]] || continue
     [[ ! -e "$dir/update-record" && ! -L "$dir/update-record" ]] || continue
-    for name in files update-added update-added.list resume-files update-refused; do
+    for name in files update-added.list resume-files update-refused; do
       [[ ! -e "$dir/$name" && ! -L "$dir/$name" ]] || return 0
     done
   done
