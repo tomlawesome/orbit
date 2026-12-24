@@ -420,7 +420,7 @@ chunks:kit:
       scripts/sidecar-pins.test.mjs
       scripts/sign-evidence-image.test.mjs
       scripts/smoke-chunks-job.test.mjs
-      scripts/smoke-webkit-one-job.test.mjs
+      scripts/smoke-webkit-chunks-job.test.mjs
       scripts/stable-promotion-policy.test.mjs
       scripts/supply-chain-policy-stale-package.test.mjs
       scripts/test-backend-shard-1933.test.mjs

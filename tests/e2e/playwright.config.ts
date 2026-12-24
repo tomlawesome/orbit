@@ -86,8 +86,8 @@ const firefoxLaunchOptions = process.env.ORBIT_ACCEPTANCE_OIDC === "true"
 // local run is the whole suite; CI splits it across jobs because Firefox
 // inside `smoke` took that job to 29.9 of its 30 minutes (pipeline 1926):
 // `smoke` sets chromium, `smoke_firefox` sets firefox (.gitlab-ci.yml). #1192
-// adds webkit the same way, in `smoke_webkit`, which runs desktop and phone on
-// one stack (#2165).
+// adds webkit the same way, in `smoke_webkit`, two chunks of one device each,
+// the desktop device in chunk 1 and the phone in chunk 2 (#2165).
 // "unclaimed" and "setup" are not per engine and are always present.
 const ENGINES = ["chromium", "firefox", "webkit"] as const;
 const selectedEngines = (process.env.ORBIT_E2E_ENGINES || ENGINES.join(","))
@@ -100,7 +100,8 @@ for (const engine of selectedEngines) {
 const runs = (engine: (typeof ENGINES)[number]) => selectedEngines.includes(engine);
 
 // #1192: within the webkit engine, which device class(es) this run has. Both
-// by default, in CI too (#2165); set by hand to run one device alone. No
+// by default; `smoke_webkit` sets one per chunk (#2165), and by hand it runs
+// one device alone. No
 // equivalent exists for chromium/firefox because neither needed one yet.
 const WEBKIT_DEVICES = ["desktop", "mobile"] as const;
 const selectedWebkitDevices = (process.env.ORBIT_E2E_WEBKIT_DEVICES || WEBKIT_DEVICES.join(","))
