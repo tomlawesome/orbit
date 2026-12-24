@@ -16,8 +16,9 @@ const DIGEST = /@sha256:[0-9a-f]{64}$/u;
 // with a digest-pinned image. The template file is not in this repo, so the
 // test cannot read it to discover them: keep this list by hand, one entry
 // per job a template defines with an image (backmerge-skip/v3: backmerge-check;
-// private-details/v3's job is `private-details`, already defined here).
-const INCLUDED_JOBS = ["backmerge-check", "private-details"];
+// private-details/v3's job is `private-details`, already defined here; release-record's job that runs
+// here is `release-record`, #2160, its other job being off by an input).
+const INCLUDED_JOBS = ["backmerge-check", "private-details", "release-record"];
 
 // Images this pipeline builds itself (a tag is all they have). None is used as
 // a job image today; the registry-digest pins in supply-chain-policy.test.mjs

@@ -250,7 +250,6 @@ function makeRepo(options = {}) {
   return dir;
 }
 
-const GUIDE_STEPS = ["acceptance", "roadmap", "notes-review", "owner-approval", "promote-stable", "countersign"];
 
 /** Every lookup but the sidecar one is a passing stub; the sidecar one is the real lookup. */
 function readinessWith(dir, target) {
@@ -274,9 +273,7 @@ function readinessWith(dir, target) {
       const jobs = ["screens_chromium", "smoke", ...FAST_GATES].map((job) => ({ job, status: "success" }));
       return { browser: { pipeline, match: "exact", unreachable: [], jobs }, fast: { pipeline, jobs }, rejected: null, unread: null };
     },
-    releaseRecord: async () => ({ exists: true, signed: true, guideCommit: "abc123", steps: [...GUIDE_STEPS] }),
-    guideCommit: async () => "abc123",
-    guideSteps: async () => [...GUIDE_STEPS],
+    releaseRecord: async () => ({ ok: true, message: "v0.3.9 is complete" }),
     mainTreeEqualsPreview: async () => true,
     ghcrImage: async () => ({ shaTag: true, previewTag: true, handoff: true }),
     evidenceAgeDays: async () => 2,

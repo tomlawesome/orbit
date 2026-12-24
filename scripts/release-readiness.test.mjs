@@ -40,7 +40,6 @@ const MAIN_IDS = [
   "evidence-window",
   "upgrade-proof",
 ];
-const GUIDE_STEPS = ["acceptance", "roadmap", "notes-review", "owner-approval", "promote-stable", "countersign"];
 const GOOD_CHANGELOG = [
   "# Changelog",
   "",
@@ -109,9 +108,8 @@ function goodLookups(overrides = {}) {
     variableSet: async () => true,
     // #1953: one object, browser and fast gates settled separately.
     slowGates: async () => exactGates(),
-    releaseRecord: async () => ({ exists: true, signed: true, guideCommit: "abc123", steps: [...GUIDE_STEPS] }),
-    guideCommit: async () => "abc123",
-    guideSteps: async () => [...GUIDE_STEPS],
+    // #2160: the verdict of agent-infra's shared check.
+    releaseRecord: async () => ({ ok: true, message: "v0.3.9 is complete" }),
     mainTreeEqualsPreview: async () => true,
     ghcrImage: async () => ({ shaTag: true, previewTag: true, handoff: true }),
     evidenceAgeDays: async () => 2,
@@ -907,42 +905,42 @@ describe("check: slow-gates-green", () => {
   });
 });
 
+// #2160: the rules are agent-infra's shared check; this check passes its verdict on.
 describe("check: release-record", () => {
-  it("fails when the record is missing", async () => {
-    await expectFails("release-record", "preview", {
-      releaseRecord: async () => ({ exists: false, signed: false, guideCommit: null, steps: [] }),
+  it("T23: passes with the lookup's message, asked about this version", async () => {
+    const asked = [];
+    const report = await run("preview", {
+      releaseRecord: async (version) => {
+        asked.push(version);
+        return { ok: true, message: "v0.3.9 is complete" };
+      },
     });
+    expect(byId(report, "release-record")).toEqual({ id: "release-record", ok: true, message: "v0.3.9 is complete" });
+    expect(asked).toEqual(["v0.3.9"]);
   });
-  it("fails when the record is unsigned", async () => {
-    await expectFails("release-record", "preview", {
-      releaseRecord: async () => ({ exists: true, signed: false, guideCommit: "abc123", steps: [...GUIDE_STEPS] }),
-    });
+  it.each(["preview", "main"])("T24: fails with the lookup's message for %s", async (target) => {
+    const report = await expectFails("release-record", target, { releaseRecord: async () => ({ ok: false, message: "step 2: missing" }) });
+    expect(byId(report, "release-record").message).toBe("step 2: missing");
   });
-  it("fails when the record names an older docs/releasing.md commit", async () => {
-    await expectFails("release-record", "preview", {
-      releaseRecord: async () => ({ exists: true, signed: true, guideCommit: "old000", steps: [...GUIDE_STEPS] }),
-    });
+  it.each([
+    ["nothing", undefined],
+    ["an empty object", {}],
+    ["an ok that is not true", { ok: "yes", message: "x" }],
+    ["a pass with no message", { ok: true }],
+  ])("T25: fails when the lookup returns %s, and says something readable", async (_name, value) => {
+    const report = await expectFails("release-record", "preview", { releaseRecord: async () => value });
+    // Not a stringified undefined, nor a crash on the missing answer.
+    expect(byId(report, "release-record").message).not.toMatch(/undefined|is not a function/u);
   });
-  it("fails when the record leaves out a step the guide lists", async () => {
+  it("T26: a lookup that throws is 'could not check', and every other check still reports", async () => {
     const report = await expectFails("release-record", "preview", {
-      releaseRecord: async () => ({ exists: true, signed: true, guideCommit: "abc123", steps: GUIDE_STEPS.slice(1) }),
+      releaseRecord: async () => {
+        throw new Error("no network");
+      },
     });
-    expect(byId(report, "release-record").message).toContain(GUIDE_STEPS[0]);
-  });
-  it("fails when the record has a step the guide does not list", async () => {
-    await expectFails("release-record", "preview", {
-      releaseRecord: async () => ({ exists: true, signed: true, guideCommit: "abc123", steps: [...GUIDE_STEPS, "extra"] }),
-    });
-  });
-  it("fails when the record repeats a step", async () => {
-    await expectFails("release-record", "preview", {
-      releaseRecord: async () => ({ exists: true, signed: true, guideCommit: "abc123", steps: [...GUIDE_STEPS, GUIDE_STEPS[0]] }),
-    });
-  });
-  it("is checked for main too", async () => {
-    await expectFails("release-record", "main", {
-      releaseRecord: async () => ({ exists: true, signed: false, guideCommit: "abc123", steps: [...GUIDE_STEPS] }),
-    });
+    expect(byId(report, "release-record").message).toBe("could not check: no network");
+    expect(report.results.map((r) => r.id)).toEqual(PREVIEW_IDS);
+    expect(report.results.filter((r) => !r.ok).map((r) => r.id)).toEqual(["release-record"]);
   });
 });
 

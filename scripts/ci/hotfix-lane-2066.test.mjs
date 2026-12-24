@@ -129,7 +129,7 @@ describe("a dev -> preview merge request is unchanged (#2066)", () => {
     const base = pipeline(OTHER_EVENTS.mrIntoDev).jobs;
     const promotion = pipeline(OTHER_EVENTS.mrIntoPreview).jobs;
     const extra = Object.keys(promotion).filter((name) => !(name in base)).sort();
-    expect(extra).toEqual(["release_readiness", "upgrade_cell_launcher"]);
+    expect(extra).toEqual(["release-record", "release_readiness", "upgrade_cell_launcher"]);
     for (const name of Object.keys(base)) expect(promotion[name], name).toBe(base[name]);
     expect(promotion.hotfix_tag_free).toBeUndefined();
     expect(promotion.hotfix_promotion_gate).toBeUndefined();

@@ -18,7 +18,7 @@ const templates = [
   readFileSync(new URL("../test-support/fixtures/backmerge-skip-v3-ci-template.yml", import.meta.url), "utf8"),
   readFileSync(new URL("../test-support/fixtures/dev-landing-v1-ci-template.yml", import.meta.url), "utf8"),
 ];
-const ALLOWED_ALONGSIDE = ["gitleaks", "private-details", "flake_check"];
+const ALLOWED_ALONGSIDE = ["gitleaks", "private-details", "flake_check", "release-record"];
 const PROMOTIONS = { mrIntoPreview: OTHER_EVENTS.mrIntoPreview, mrIntoMain: OTHER_EVENTS.mrIntoMain };
 
 /** A top-level key's own `  key: value` line, or undefined. */

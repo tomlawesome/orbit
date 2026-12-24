@@ -1075,11 +1075,14 @@ describe("browser jobs by event (#1412)", () => {
        merge request alone, overriding #1546 for these two jobs only. Their own
        rules are checked under "upgrade matrix wiring (#1665)". And
        release_readiness, which #1860 runs on promotion merge requests only;
-       scripts/ci/release-readiness-ci.test.mjs checks its rules. */
+       scripts/ci/release-readiness-ci.test.mjs checks its rules. And
+       release-record, which has the same rules (#2160;
+       scripts/ci/release-record-ci-2160.test.mjs): its stage is the
+       template's, so this filter may not see it, but it is left out by name. */
     const everyJob = jobs
       .filter(([, block]) => /^ {2}stage: /mu.test(block))
       .map(([name]) => name)
-      .filter((name) => name !== "upgrade_cell" && name !== "upgrade_cell_launcher" && name !== "release_readiness");
+      .filter((name) => name !== "upgrade_cell" && name !== "upgrade_cell_launcher" && name !== "release_readiness" && name !== "release-record");
     for (const name of everyJob) {
       expect(jobVerdict(name, events.promotionMergeRequest), name).toBe(jobVerdict(name, events.devMergeRequest));
     }
