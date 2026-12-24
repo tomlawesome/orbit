@@ -239,7 +239,6 @@ describe("pipeline lanes", () => {
       "smoke",
       "smoke_local_only",
       "smoke_webkit",
-      "smoke_webkit_mobile",
       "supply_chain_image",
       "supply_chain_source",
       // #1665: the upgrade matrix (the merge request into preview and hotfix pushes, 59a).
@@ -459,7 +458,7 @@ describe("pipeline lanes", () => {
   // #1181: the browser suite has its own axis, and every job that runs it
   // reads that axis rather than the front-end one the rig jobs read.
   it("gates every browser-suite job on ORBIT_E2E", () => {
-    for (const name of ["smoke", "smoke_webkit", "smoke_webkit_mobile"]) {
+    for (const name of ["smoke", "smoke_webkit"]) {
       const block = allBlocks.get(name);
       const suite = block.indexOf("bash scripts/test-frontend.sh");
       const gate = block.lastIndexOf('if [ "${ORBIT_E2E:-true}" != "true" ]; then', suite);
@@ -510,7 +509,7 @@ describe("pipeline lanes", () => {
    * whether the shell gets as far as `*reuse_evidence`.
    */
   it("leaves no reuse evidence when a smoke job skips its browser suite (#1187)", () => {
-    for (const name of ["smoke", "smoke_webkit", "smoke_webkit_mobile"]) {
+    for (const name of ["smoke", "smoke_webkit"]) {
       const block = allBlocks.get(name);
       const scriptStart = block.indexOf("\n  script:\n");
       const scriptEnd = block.indexOf("\n  after_script:\n");
@@ -538,7 +537,7 @@ describe("pipeline lanes", () => {
   });
 
   it("shows a failed quarantined test as a warning, after the gate and its evidence (#1447, owner 13a)", () => {
-    for (const name of ["rig_chromium", "rig_firefox", "rig_webkit", "rig_webkit_phone", "film_webkit", "screens_chromium", "smoke", "smoke_webkit", "smoke_webkit_mobile"]) {
+    for (const name of ["rig_chromium", "rig_firefox", "rig_webkit", "rig_webkit_phone", "film_webkit", "screens_chromium", "smoke", "smoke_webkit"]) {
       const block = allBlocks.get(name);
       expect(block, `${name}: only exit 3 is allowed to fail`).toMatch(/\n  allow_failure:\n    exit_codes:\n      - 3\n/u);
       // Commented-out lines do not run (T-Q37): look for the quarantine run in the
@@ -559,7 +558,7 @@ describe("pipeline lanes", () => {
    * names by anchor (`- *not_scheduled`) are read from their hidden key too.
    */
   it("lets no rule of a smoke job override its allow_failure exit code list (#1536 G3-R2)", () => {
-    for (const name of ["smoke", "smoke_webkit", "smoke_webkit_mobile"]) {
+    for (const name of ["smoke", "smoke_webkit"]) {
       const block = allBlocks.get(name);
       expect(block, name).toBeDefined();
       const rules = rulesText(name);
@@ -778,7 +777,6 @@ describe("sidecar_images: the system-lane gate moved into rules: changes: (#944)
 const BROWSER_JOBS = [
   "smoke",
   "smoke_webkit",
-  "smoke_webkit_mobile",
   "smoke_local_only",
   // #1615 (ADR-0039 section 4): the rig, on the light runners.
   "rig_chromium",
@@ -2337,7 +2335,7 @@ exit 0
   it("gates publication on the promotion job list of ADR-0039 section 4", () => {
     const needs = needsOf(allBlocks.get("record_image"));
     // #1763: the four rig and film jobs left the list; screens_chromium stays.
-    for (const name of ["screens_chromium", "smoke", "smoke_webkit", "smoke_webkit_mobile"]) {
+    for (const name of ["screens_chromium", "smoke", "smoke_webkit"]) {
       expect(needs, name).toMatch(new RegExp(`- job: ${name}\\n\\s+optional: true\\n`, "u"));
     }
     expect(needs).toMatch(/- job: smoke_local_only\n/u);
@@ -2364,12 +2362,13 @@ exit 0
 
   // #1546 changed this from eight (#1692): screens_chromium is the ninth browser job.
   // #2089 changed it from nine: rig_webkit_phone is the tenth.
-  it("counts ten browser jobs in the nightly's and the hotfix gate's comments (#1546, #2089)", () => {
+  // #2165 changed it from ten: the second WebKit smoke job is folded into the first.
+  it("counts nine browser jobs in the nightly's and the hotfix gate's comments (#1546, #2089)", () => {
     for (const hidden of [".nightly_browsers", ".not_on_hotfix"]) {
       const start = gitlabCi.indexOf(`${hidden}: &`);
       const text = gitlabCi.slice(gitlabCi.lastIndexOf("\n\n", start), start);
-      expect(text, hidden).toMatch(/ten browser jobs/u);
-      expect(text, hidden).not.toMatch(/(seven|eight|nine) browser jobs/u);
+      expect(text, hidden).toMatch(/nine browser jobs/u);
+      expect(text, hidden).not.toMatch(/(seven|eight|ten) browser jobs/u);
     }
   });
 
@@ -2403,7 +2402,9 @@ exit 0
   const BROWSER_SHARDED = { rig_chromium: 3, rig_firefox: 2, rig_webkit: 4, rig_webkit_phone: 5, film_webkit: 2, screens_chromium: 3 };
   // #1933 (103a): `fast` was Vitest shards, its blobs going to fast_coverage, not browser_report.
   // #2128: the node chunks replace those shards and chunks use no `parallel:` (see the next test).
-  const SHARDED = { ...BROWSER_SHARDED };
+  // #2166: `smoke` is two chunks (`parallel: 2`), each with its own stack; its artefact is the Playwright report, not a blob.
+  // #2165: `smoke_webkit` is two chunks, one per device, each on its own stack.
+  const SHARDED = { ...BROWSER_SHARDED, smoke: 2, smoke_webkit: 2 };
   const inputsJson = () => JSON.parse(readFileSync(new URL("./ci/job-inputs.json", import.meta.url), "utf8"));
   const parallelOf = (name) => allBlocks.get(name).match(/^ {2}parallel: (\S+)\s*(?:#.*)?$/mu)?.[1];
 
@@ -3877,7 +3878,7 @@ describe("nightly browser slots and starved-run messages (#1921)", () => {
     screens_chromium: "rig-slot-chromium",
     pocket_measure: "rig-slot-chromium",
   };
-  const STACK_JOBS = ["smoke", "smoke_webkit", "smoke_webkit_mobile", "smoke_local_only"];
+  const STACK_JOBS = ["smoke", "smoke_webkit", "smoke_local_only"];
   const groupOf = (name) => allBlocks.get(name)?.match(/^ {2}resource_group: *(\S+)/mu)?.[1];
 
   it.each(Object.entries(SLOT_OF))("%s has resource_group %s", (name, slot) => {
@@ -3907,8 +3908,10 @@ describe("nightly browser slots and starved-run messages (#1921)", () => {
     }
   });
 
-  it.each(STACK_JOBS)("%s keeps resource_group heavy-%s", (name) => {
-    expect(groupOf(name)).toBe(`heavy-${name}`);
+  // #2166: each `smoke` chunk has its own group, so chunk 1 queues behind an earlier pipeline's chunk 1 only.
+  it.each(STACK_JOBS)("%s keeps its own resource_group", (name) => {
+    // #2166, #2165: the two chunked jobs have one group per chunk.
+    expect(groupOf(name)).toBe(name === "smoke" ? "heavy-smoke-$CI_NODE_INDEX" : name === "smoke_webkit" ? "heavy-smoke_webkit-$CI_NODE_INDEX" : `heavy-${name}`);
   });
 
   it.each(STACK_JOBS)("%s caps the suite under its own timeout and names #1921", (name) => {
@@ -3961,7 +3964,7 @@ describe("nightly browser slots and starved-run messages (#1921)", () => {
 // #1943 (owner decision 83a, note 68859): a smoke job's `timeout:` is its inner
 // suite cap plus the 8-minute quarantine run that follows the gate.
 describe("smoke job timeouts (#1943, owner decision 83a)", () => {
-  const smokeJobNames = ["smoke", "smoke_webkit", "smoke_webkit_mobile"];
+  const smokeJobNames = ["smoke", "smoke_webkit"];
   const timeoutText = (name) => allBlocks.get(name).match(/^ {2}timeout: (\S+)\s*$/mu)?.[1];
   // The suite's own cap: the `timeout -k 30s <N>m bash scripts/test-frontend.sh ||`
   // line. The quarantine run has `--quarantine` before its `||`, so it does not match.
@@ -3983,10 +3986,11 @@ describe("smoke job timeouts (#1943, owner decision 83a)", () => {
     }
   });
 
-  it("pins the smoke timeouts to 43m, 48m and 33m (#1943, owner decision 83a)", () => {
-    expect(timeoutText("smoke")).toBe("43m");
-    expect(timeoutText("smoke_webkit")).toBe("48m");
-    expect(timeoutText("smoke_webkit_mobile")).toBe("33m");
+  // #2165: smoke_webkit is two chunks, one per device; its suite cap is 12m, so its job limit 20m (the general rule, suite + 8, is kept).
+  // #2166: smoke is two chunks and its suite cap goes from 35m to 25m, so its job limit from 43m to 33m.
+  it("pins the smoke timeout to 33m and the smoke_webkit timeout to 20m (#1943, owner decision 83a; #2165, #2166)", () => {
+    expect(timeoutText("smoke")).toBe("33m");
+    expect(timeoutText("smoke_webkit")).toBe("20m");
   });
 
   it("does not describe the smoke timeout as 30m plus the quarantine run (#1943)", () => {
@@ -4018,7 +4022,7 @@ describe("the release landing runs the two browser jobs (#2122)", () => {
     ...extra,
   });
   const EVIDENCE_JOBS = ["build_image", "smoke", "screens_chromium"];
-  const NEVER_ON_LANDING = ["smoke_webkit", "smoke_webkit_mobile", "smoke_local_only", ...NIGHTLY_ONLY_JOBS];
+  const NEVER_ON_LANDING = ["smoke_webkit", "smoke_local_only", ...NIGHTLY_ONLY_JOBS];
   const setsEvidence = (rule) => /ORBIT_BROWSER_EVIDENCE:\s*"?true"?/u.test(rule.variables ?? "");
   // The first rule that matches decides, variables and all, as in GitLab.
   function decision(name, env) {
@@ -4128,7 +4132,7 @@ describe("the release landing runs the two browser jobs (#2122)", () => {
       for (const labels of ["ci: acceptance", "bug,ci: acceptance"]) {
         for (const description of [undefined, CUT_BODY]) {
           const env = landing(description, { CI_MERGE_REQUEST_LABELS: labels });
-          for (const name of ["smoke", "smoke_webkit", "smoke_webkit_mobile", "screens_chromium"]) {
+          for (const name of ["smoke", "smoke_webkit", "screens_chromium"]) {
             expect(decision(name, env).verdict, `${name} with ${labels}`).toBe("run");
           }
         }
@@ -4154,8 +4158,8 @@ describe("the release landing runs the two browser jobs (#2122)", () => {
       expect(own.indexOf(added[0])).toBeLessThan(skip);
     });
 
-    it("leaves the two WebKit smoke jobs on the shared list, without the rule", () => {
-      for (const name of ["smoke_webkit", "smoke_webkit_mobile"]) {
+    it("leaves the one WebKit smoke job (#2165) on the shared list, without the rule", () => {
+      for (const name of ["smoke_webkit"]) {
         expect(rulesOf(name).some(setsEvidence), name).toBe(false);
         expect(rulesOf(name), name).toEqual(suiteRules());
       }
@@ -4209,7 +4213,7 @@ describe("the release landing runs the two browser jobs (#2122)", () => {
 
     it("still refuses every other job in those lanes, even with the variable", () => {
       for (const lane of NARROW) {
-        for (const job of ["acceptance", "smoke_webkit", "smoke_webkit_mobile", "smoke_local_only", "integration", "repair_journeys", "rig_chromium", "build_launcher", "record_image"]) {
+        for (const job of ["acceptance", "smoke_webkit", "smoke_local_only", "integration", "repair_journeys", "rig_chromium", "build_launcher", "record_image"]) {
           const { admitted, output } = admits(job, { ...ON, ORBIT_LANE: lane });
           expect(admitted, `${job} in ${lane}`).toBe(false);
           expect(output, `${job} in ${lane}`).toMatch(/^skipped: /u);

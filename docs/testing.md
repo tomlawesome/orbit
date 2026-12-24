@@ -131,9 +131,10 @@ Merge requests into `dev` and pushes to `dev` run:
   journeys (`repair_journeys`) against that build.
 
 The nine browser jobs run elsewhere (#1412). They are the stack suite in
-three jobs side by side -- `smoke` in Chromium, desktop and phone, and
-`smoke_webkit` / `smoke_webkit_mobile` running the WebKit sign-in sliver,
-desktop and phone (#1192, ADR-0039 section 4) -- plus `smoke_local_only` and
+two jobs side by side -- `smoke` in Chromium, desktop and phone, in two chunks
+with a stack each (#2166), and
+`smoke_webkit` running the WebKit sign-in sliver, desktop and phone in two chunks
+with a stack each (#1192, #2165, ADR-0039 section 4) -- plus `smoke_local_only` and
 the rig on the no-Docker runners (#1615): `rig_chromium` (journeys on desktop
 and phone), `rig_firefox` (desktop), `rig_webkit` (desktop) and
 `rig_webkit_phone` (phone, one test at a time, #2089), each a set of
@@ -170,12 +171,12 @@ the run reported; do not use broad Docker prune or delete commands.
 
 ## What the accessibility checks cover
 
-The `smoke`, `smoke_webkit` and `smoke_webkit_mobile` jobs run the
+The `smoke` and `smoke_webkit` jobs run the
 Playwright suite in `tests/e2e/` against the production container just built,
 with the throwaway OIDC profile. In CI the suite runs on desktop Chromium and
 mobile Chromium (a Pixel 7 profile) in `smoke`, and desktop WebKit (Safari)
-and mobile WebKit (an iPhone 15 profile) in `smoke_webkit` and
-`smoke_webkit_mobile`, which run only the sign-in sliver
+and mobile WebKit (an iPhone 15 profile) in `smoke_webkit`,
+which runs only the sign-in sliver
 (`tests/e2e/webkit-sliver-specs.txt`); Firefox runs the rig instead
 (`rig_firefox`, ADR-0039 section 4, #1615). The two Chromium projects cover both of Orbit's
 layouts, and Firefox and WebKit repeat them on their own engines (#1183,
@@ -184,8 +185,8 @@ one project at a time, for the Chromium and Firefox projects only -- WebKit
 has no maintenance pass of its own yet. Locally, `scripts/test-e2e-local.sh`
 runs all five unless told otherwise; `ORBIT_E2E_ENGINES=chromium`, `=firefox`
 or `=webkit` picks one engine the way the jobs do, and
-`ORBIT_E2E_WEBKIT_DEVICES=desktop` or `=mobile` narrows WebKit further the
-way `smoke_webkit` and `smoke_webkit_mobile` do. On the development host the
+`ORBIT_E2E_WEBKIT_DEVICES=desktop` or `=mobile` narrows WebKit to
+one device. On the development host the
 WebKit projects run inside the CI Playwright image rather than on the host,
 which lacks WebKit's system packages (#1235). The automated checks are
 deliberately representative, not device certification:

@@ -257,7 +257,7 @@ describe("containsTarget", () => {
 
 describe("slowGates (GitLab API stubbed)", () => {
   // #2128: `fast` is the node chunks, so the fast gates are FAST_GATES (fast_coverage alone since step 3).
-  const GREEN = ["screens_chromium", "smoke", ...FAST_GATES].map((job) => ({ name: job, status: "success" }));
+  const GREEN = ["screens_chromium", "smoke 1/2", "smoke 2/2", ...FAST_GATES].map((job) => ({ name: job, status: "success" }));
   const FAST_ONLY = FAST_GATES.map((job) => ({ name: job, status: "success" }));
   const asJobs = (list) => list.map(({ name, status }) => ({ id: expect.any(Number), job: name, status }));
   const urlOf = (id) => `https://gitlab.example.test/p/${id}`;
@@ -406,7 +406,7 @@ describe("slowGates (GitLab API stubbed)", () => {
       stubGitlab({
         repos: [dir],
         pipelines: [
-          { id: 20, sha, ref: "dev", jobs: [{ name: "screens_chromium", status: "failed" }, { name: "smoke", status: "success" }, ...FAST_GATES.map((job) => ({ name: job, status: "success" }))] },
+          { id: 20, sha, ref: "dev", jobs: [{ name: "screens_chromium", status: "failed" }, { name: "smoke 1/2", status: "success" }, { name: "smoke 2/2", status: "success" }, ...FAST_GATES.map((job) => ({ name: job, status: "success" }))] },
         ],
       });
       const gates = await lookupsFor(dir).slowGates();
@@ -491,7 +491,7 @@ describe("slowGates (GitLab API stubbed)", () => {
       const c1 = commit(dir, "docs");
       write(dir, "docs/x.md", "# x\n");
       commit(dir, "more docs");
-      // GREEN jobs get ids pipeline*100 + index: screens_chromium 0, smoke 1.
+      // GREEN jobs get ids pipeline*100 + index: screens_chromium 0, smoke 1/2 1, smoke 2/2 2.
       const skipped = "skipped: dev has not moved since the last nightly browser run (#1412)\n";
       const requested = stubGitlab({
         repos: [dir],
@@ -534,7 +534,7 @@ describe("slowGates (GitLab API stubbed)", () => {
 
     it("lets the newest qualifying pipeline decide even when it is red", async () => {
       const { dir, c1 } = earlierRun({ "docs/x.md": "# x\n" });
-      const red = GREEN.map((j) => (j.name === "smoke" ? { ...j, status: "failed" } : j));
+      const red = GREEN.map((j) => (j.name === "smoke 1/2" ? { ...j, status: "failed" } : j));
       stubGitlab({
         repos: [dir],
         pipelines: [
@@ -544,7 +544,7 @@ describe("slowGates (GitLab API stubbed)", () => {
       });
       const gates = await lookupsFor(dir).slowGates();
       expect(gates.browser.pipeline.id).toBe(31);
-      expect(gates.browser.jobs.find((j) => j.job === "smoke").status).toBe("failed");
+      expect(gates.browser.jobs.find((j) => j.job === "smoke 1/2").status).toBe("failed");
     });
 
     // #2122 (spec test 18): a merge-request pipeline into dev counts for the
@@ -922,7 +922,7 @@ describe("slowGates (GitLab API stubbed)", () => {
     // Spec test 20.
     it("lets a red landing pipeline newer than a green nightly decide, red", async () => {
       const { dir, c1 } = landingRepo();
-      const red = GREEN.map((j) => (j.name === "smoke" ? { ...j, status: "failed" } : j));
+      const red = GREEN.map((j) => (j.name === "smoke 1/2" ? { ...j, status: "failed" } : j));
       stubGitlab({
         repos: [dir],
         pipelines: [{ id: 30, sha: c1, ref: "dev", jobs: GREEN }],
@@ -931,12 +931,12 @@ describe("slowGates (GitLab API stubbed)", () => {
       });
       const gates = await lookupsFor(dir).slowGates();
       expect(gates.browser?.pipeline.id).toBe(40);
-      expect(gates.browser?.jobs.find((j) => j.job === "smoke").status).toBe("failed");
+      expect(gates.browser?.jobs.find((j) => j.job === "smoke 1/2").status).toBe("failed");
     });
 
     it("lets a green landing pipeline newer than a red nightly decide, green", async () => {
       const { dir, c1 } = landingRepo();
-      const red = GREEN.map((j) => (j.name === "smoke" ? { ...j, status: "failed" } : j));
+      const red = GREEN.map((j) => (j.name === "smoke 1/2" ? { ...j, status: "failed" } : j));
       stubGitlab({
         repos: [dir],
         pipelines: [{ id: 30, sha: c1, ref: "dev", jobs: red }],
@@ -945,7 +945,7 @@ describe("slowGates (GitLab API stubbed)", () => {
       });
       const gates = await lookupsFor(dir).slowGates();
       expect(gates.browser?.pipeline.id).toBe(40);
-      expect(gates.browser?.jobs.find((j) => j.job === "smoke").status).toBe("success");
+      expect(gates.browser?.jobs.find((j) => j.job === "smoke 1/2").status).toBe("success");
     });
 
     // Spec test 21: a landing pipeline whose commit is absent from the checkout is
@@ -1025,7 +1025,7 @@ describe("slowGates (GitLab API stubbed)", () => {
     // Spec test 24, with #2124's log check.
     it("takes an ancestor landing pipeline whose gate logs say 'Standing on job', as it stands on a real earlier pass", async () => {
       const { dir, c1 } = landingRepo();
-      // Job ids are pipeline * 100 + index: screens_chromium 0, smoke 1.
+      // Job ids are pipeline * 100 + index: screens_chromium 0, smoke 1/2 1, smoke 2/2 2.
       const standing = "Running with the runner\nStanding on job 12 from pipeline 3: key abc unchanged\n";
       stubGitlab({
         repos: [dir],
@@ -1118,7 +1118,7 @@ describe("slowGates (GitLab API stubbed)", () => {
 
     it("fails naming a red landing pipeline that is newer than a green nightly", async () => {
       const { dir, c1, source } = history({ "docs/a.md": "# a\n" }, { "docs/a.md": "# a\n\nmore\n" });
-      const red = GREEN.map((j) => (j.name === "smoke" ? { ...j, status: "failed" } : j));
+      const red = GREEN.map((j) => (j.name === "smoke 1/2" ? { ...j, status: "failed" } : j));
       stubGitlab({
         repos: [dir],
         pipelines: [{ id: 41, sha: source, ref: "dev", jobs: FAST_ONLY }, { id: 30, sha: c1, ref: "dev", jobs: GREEN }],

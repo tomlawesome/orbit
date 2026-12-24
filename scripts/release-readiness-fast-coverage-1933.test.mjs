@@ -46,7 +46,7 @@ const lookups = (jobs) => ({
   evidenceAgeDays: async () => 2,
 });
 const ok = (job) => ({ job, status: "success" });
-const GREEN = [ok("screens_chromium"), ok("smoke"), ...FAST_GATES.map(ok)];
+const GREEN = [ok("screens_chromium"), ok("smoke 1/2"), ok("smoke 2/2"), ...FAST_GATES.map(ok)];
 // #1953: the lookup returns one object; a same-tree pipeline that ran these
 // jobs settles each kind whose gates it ran (fast_coverage missing leaves the
 // fast gates unsettled).
@@ -110,7 +110,7 @@ describe("release-readiness waits for fast_coverage alone, not for chunk jobs (#
   });
 
   it("passes on a pipeline that has fast_coverage and no chunk job at all", async () => {
-    const jobs = [ok("screens_chromium"), ok("smoke"), ok("fast_coverage")];
+    const jobs = [ok("screens_chromium"), ok("smoke 1/2"), ok("smoke 2/2"), ok("fast_coverage")];
     expect(jobs.some((j) => j.job.startsWith("test:"))).toBe(false);
     expect((await gate(jobs)).ok).toBe(true);
   });

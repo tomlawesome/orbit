@@ -350,6 +350,9 @@ chunks:kit:
       scripts/docs-install-id-links-2022.test.mjs
       scripts/docs-update-transaction-1989.test.mjs
       scripts/documents-root-contract.test.mjs
+      scripts/e2e-chunk-config.test.mjs
+      scripts/e2e-chunk-listing.test.mjs
+      scripts/e2e-chunk-partition.test.mjs
       scripts/e2e-database-guard.test.mjs
       scripts/e2e-playwright-config.test.mjs
       scripts/engine-events.test.mjs
@@ -416,6 +419,8 @@ chunks:kit:
       scripts/sidecar-pins-sync-guard.test.mjs
       scripts/sidecar-pins.test.mjs
       scripts/sign-evidence-image.test.mjs
+      scripts/smoke-chunks-job.test.mjs
+      scripts/smoke-webkit-chunks-job.test.mjs
       scripts/stable-promotion-policy.test.mjs
       scripts/supply-chain-policy-stale-package.test.mjs
       scripts/test-backend-shard-1933.test.mjs

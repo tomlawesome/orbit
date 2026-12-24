@@ -157,7 +157,9 @@ For a promotion into `preview` (`--target preview`):
   does not count as run, and the check looks at an older pipeline. A browser
   gate or `rig_*` job that failed with `allow_failure` true (the quarantine
   exit 3) counts as passed, and the result names it as passed with quarantined
-  failures; `fast_coverage` gets no such pass. The browser gates (`screens_chromium` and
+  failures; `fast_coverage` gets no such pass. `smoke` runs in two chunks (#2166):
+  `smoke 1/2` and `smoke 2/2` must both be there and green, and an undivided
+  `smoke` does not count. The browser gates (`screens_chromium` and
   `smoke`) may instead stand on an earlier `dev` pipeline from the last 7 days
   when every file changed since it is one the browsers cannot see
   ([ADR-0050](adr/0050-readiness-accepts-earlier-browser-run.md)); a merged
@@ -170,7 +172,7 @@ For a promotion into `preview` (`--target preview`):
 
   The release landing is the usual evidence (#2122; interim until the #2128
   chunk skipping is live): a merge request into `dev` whose description has a
-  line `Cut: release` runs `smoke` and `screens_chromium` for real on its own
+  line `Cut: release` runs `smoke` (both chunks) and `screens_chromium` for real on its own
   tree, whatever its diff holds, so the promotion that follows needs no
   separate browser run. Put the line in the description when you open the
   landing. The description is read when a pipeline is created, so a line added
@@ -282,7 +284,7 @@ record names each one's evidence:
   then merged back into `dev`. Its push, and the merge request into it, run a
   short gate (owner decision 48, #1636): the fast, policy, integration, image,
   image-scan, local-smoke and launcher jobs and, on the push, the publish
-  jobs; both skip `smoke`, `smoke_webkit`, `smoke_webkit_mobile`,
+  jobs; both skip `smoke`, `smoke_webkit`,
   `rig_chromium`, `rig_firefox`, `rig_webkit`, `rig_webkit_phone`, `film_webkit`, `screens_chromium`, `acceptance` and
   `repair_journeys`.
 - After every promotion, back-merge (`preview` into `dev`, `main` into
@@ -353,7 +355,7 @@ gate and it signs the evidence; the steps after it only avoid repeating that.
    `record_image` job. A hotfix branch is deleted when it merges, and the newest
    `preview` pipeline has no manifest after an empty back-merge.
 5. **Back-merge `preview` into `dev`.** If it changes any file it runs `smoke`,
-   `smoke_webkit`, `smoke_webkit_mobile`, `acceptance`, `repair_journeys` and
+   `smoke_webkit`, `acceptance`, `repair_journeys` and
    `screens_chromium`, the suites the hotfix skipped. A failure files the same
    issue, titled for the back-merge and naming its merge request and head commit (`nightly_report`, the existing token); it never touches the nightly issue. An
    empty back-merge still runs only `backmerge-check`.
@@ -1442,7 +1444,7 @@ so no other job receives them.
 
 Promotion to `preview` does not wait on the nightly browser run, and does not
 run the full browser set either (owner answer 125, #1763): the push to
-`preview` runs smoke, the kept journeys and `screens_chromium`, and that run is
+`preview` runs `smoke` in its two chunks, the kept journeys and `screens_chromium`, and that run is
 the promotion proof. `rig_chromium`, `rig_firefox`, `rig_webkit`,
 `rig_webkit_phone` and `film_webkit` run in the nightly browser pipeline only. The `dev -> preview`
 merge request runs the quick checks only. `ORBIT_REUSE_TOKEN`

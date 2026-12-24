@@ -340,13 +340,13 @@ Environment scope: `ci-read-tokens`.
 ### Browsers run at promotion and every night, not on merge requests (#1412)
 
 Owner ruling, 2026-10-22. A merge request into `dev`, and the push that lands
-it, start none of the ten browser jobs: `smoke`, `smoke_webkit`,
-`smoke_webkit_mobile`, `smoke_local_only`, `rig_chromium`, `rig_firefox`,
+it, start none of the nine browser jobs: `smoke`, `smoke_webkit`,
+`smoke_local_only`, `rig_chromium`, `rig_firefox`,
 `rig_webkit`, `rig_webkit_phone`, `film_webkit` and `screens_chromium` (#1615, #1692, #2089; `smoke_firefox`, `fidelity` and `fidelity_webkit`
 before it). They still get the fast checks, integration, the image
 build and the non-browser journeys. `rig_chromium`, `rig_firefox`, `rig_webkit`,
 `rig_webkit_phone` and `film_webkit` run nightly and nowhere else, and nothing that publishes waits
-on them (owner answer 125, #1763). The other five run in full:
+on them (owner answer 125, #1763). The other four run in full:
 
 - at promotion: the push to `preview` (and `hotfix/*`). The `dev -> preview`
   merge request runs the quick checks a merge request into `dev` runs, no
@@ -421,7 +421,7 @@ this table is what runs.
 | --- | --- |
 | Merge request into `dev` | every test chunk whose inputs changed, and the coverage floors over all of them (`fast_coverage`, #2128); lint and type check; `rig_chromium` (journeys, web changes; three shards) once it measures under 10 minutes on three runs (the rule is written and switched off until then) |
 | Push to `dev` | `gitleaks` and `private-details` only (#1737): the merge request already tested what lands |
-| Promotion (push to `preview`) | everything but the nightly browser suite and the tap-floor measurement: the full Vitest run and the Chromium pixel screens (`screens_chromium`, three chunks of one worker each, #2163), then `browser_report`, the stack on Chromium desktop and phone (`smoke`, `smoke_local_only`) plus the WebKit sign-in sliver (`smoke_webkit`, `smoke_webkit_mobile`) |
+| Promotion (push to `preview`) | everything but the nightly browser suite and the tap-floor measurement: the full Vitest run and the Chromium pixel screens (`screens_chromium`, three chunks of one worker each, #2163), then `browser_report`, the stack on Chromium desktop and phone (`smoke`, two chunks, #2166; `smoke_local_only`) plus the WebKit sign-in sliver (`smoke_webkit`, two chunks, desktop and phone, #2165) |
 | Nightly | the same, plus the full tap-floor measurement (`pocket_measure`), which never fails the pipeline for a miss: a miss ends it as a warning, and `pocket_measure_filing`, which installs nothing and alone holds the filing token, files the screens that missed as one issue labelled `priority: low`; a failure that names no screen fails the filing job and is the night's ordinary failure |
 
 The rig runs `fullyParallel` with workers sized to its runner, because it
@@ -442,8 +442,12 @@ they are their own job, split into three chunks (#2163): each chunk runs one tes
 at a time (`workers: 1`, `fullyParallel: false`), a test file is never divided
 between chunks, and a failed test repeats once by itself in CI. All 184 tests in
 one block took 11.5 to 12.3 minutes when they passed and ran out of 15 on a
-loaded runner. The stack jobs are not sharded: a shard would pay their stack start-up
-again. Each shard writes a blob report beside its `list` log, and
+loaded runner. Of the stack jobs only `smoke` is divided, into two chunks that each
+pay for a stack of their own and run at the same time (#2166). Playwright's
+`--shard` cannot divide that suite, whose projects depend on each other, so
+`tests/e2e/playwright.config.ts` divides its spec files by recorded time
+(`tests/e2e/chunk-weights.json`). The other stack jobs would pay the stack
+start-up again for little. Each shard writes a blob report beside its `list` log, and
 `browser_report` (always runs, may fail, nothing needs it) merges them into
 one HTML report and one JUnit file for GitLab's Tests tab. A red shard reads
 by its GitLab name, for example `rig_webkit 2/3`.
@@ -545,8 +549,8 @@ request. `fidelity` gates on `ORBIT_WEB` directly and never called
 only its `scripts/test-frontend.sh` call in a check of its own. Since #1181
 that check reads `ORBIT_E2E`, not `ORBIT_WEB`: the same front-end paths plus
 `tests/e2e/` and `scripts/test-frontend.sh`, so a merge request that only
-adds or changes a spec runs the suite before merge (`smoke_webkit` and
-`smoke_webkit_mobile` read the same axis). When that check says no, the job ends there, before it records
+adds or changes a spec runs the suite before merge (`smoke_webkit`
+reads the same axis). When that check says no, the job ends there, before it records
 reuse evidence (#1187): a run that never clicked through must not be one a
 later pipeline can stand on. The rig jobs stay on `ORBIT_WEB`, because a
 spec cannot move what they photograph. `smoke`'s
@@ -599,6 +603,8 @@ deliberate simplification rather than hashing the built `web/build` site.
 The shard is the unit (#1546): a sharded job (`shards` in
 `job-inputs.json`) is the GitLab jobs `rig_webkit 1/4` … `rig_webkit 4/4`,
 each looked up and recorded under its full name, with one key for all of them.
+`smoke 1/2` and `smoke 2/2` (#2166) are the same, though their key is finished
+in `build_image` from the one source key `classify` publishes for `smoke`.
 One shard's pass never stands for another's, and changing the count orphans
 the old evidence because the names no longer match. The evidence file is named
 by the job's slug (`ci-evidence/rig-webkit-2-3.json`), since the slash in the

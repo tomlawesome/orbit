@@ -278,7 +278,7 @@ describe("the pipeline and the declarations agree", () => {
     }
   });
 
-  it("puts the image-running jobs on the image artefact: ADR-0028's six and the two webkit jobs (#1192); smoke_firefox retired (#1615)", () => {
+  it("puts the image-running jobs on the image artefact: ADR-0028's six and the one webkit job (#1192, #2165); smoke_firefox retired (#1615)", () => {
     expect(jobsOnArtefact(config, "image")).toEqual([
       "acceptance",
       "launcher_install_compat",
@@ -286,7 +286,6 @@ describe("the pipeline and the declarations agree", () => {
       "smoke",
       "smoke_local_only",
       "smoke_webkit",
-      "smoke_webkit_mobile",
       "supply_chain_image",
     ]);
     for (const job of ["fast_checks", "rig_chromium", "rig_firefox", "rig_webkit", "rig_webkit_phone", "film_webkit"]) {
@@ -583,7 +582,9 @@ describe("the retired private-names job is named nowhere it would mislead (D-F10
 describe("sharded candidates (#1546)", () => {
   const raw = JSON.parse(readFileSync(new URL("./job-inputs.json", import.meta.url), "utf8"));
 
-  it("declares the shard counts of the design: rig_chromium 3, rig_firefox 2, rig_webkit 4, rig_webkit_phone 5, film_webkit 2, screens_chromium 3 (#2163)", () => {
+  it("declares the shard counts of the design: rig_chromium 3, rig_firefox 2, rig_webkit 4, rig_webkit_phone 5, film_webkit 2, screens_chromium 3 (#2163), smoke 2 (#2166), smoke_webkit 2 (#2165)", () => {
+    expect(raw.jobs.smoke.shards).toBe(2);
+    expect(raw.jobs.smoke_webkit.shards).toBe(2);
     expect(raw.jobs.rig_chromium.shards).toBe(3);
     expect(raw.jobs.screens_chromium.shards).toBe(3);
     expect(raw.jobs.rig_firefox.shards).toBe(2);
@@ -595,7 +596,7 @@ describe("sharded candidates (#1546)", () => {
   it("shards nothing else (#2163: screens_chromium is three chunks, as rig_chromium is three shards)", () => {
     const sharded = Object.entries(raw.jobs).filter(([, job]) => job.shards !== undefined).map(([name]) => name).sort();
     // #2128: `fast` (five Vitest shards, #1933) and `integration` (five) are chunk jobs, which forbid `parallel:`.
-    expect(sharded).toEqual(["film_webkit", "rig_chromium", "rig_firefox", "rig_webkit", "rig_webkit_phone", "screens_chromium"]);
+    expect(sharded).toEqual(["film_webkit", "rig_chromium", "rig_firefox", "rig_webkit", "rig_webkit_phone", "screens_chromium", "smoke", "smoke_webkit"]);
   });
 
   it("lists screens_chromium as a source-keyed candidate with no deny-list, like the rig jobs", () => {
@@ -624,7 +625,16 @@ describe("sharded candidates (#1546)", () => {
 
   it("names an unsharded job as itself", () => {
     expect(shardNames(config, "fast_checks")).toEqual(["fast_checks"]);
-    expect(shardNames(config, "smoke")).toEqual(["smoke"]);
+  });
+
+  // #2166: `smoke` is two chunks, each the unit of evidence under its own name.
+  it("names the two chunks of smoke, in order (#2166)", () => {
+    expect(shardNames(config, "smoke")).toEqual(["smoke 1/2", "smoke 2/2"]);
+  });
+
+  // #2165 points 1 and 6: the two WebKit chunks are each the unit of evidence under their own name.
+  it("names the two chunks of smoke_webkit, in order (#2165)", () => {
+    expect(shardNames(config, "smoke_webkit")).toEqual(["smoke_webkit 1/2", "smoke_webkit 2/2"]);
   });
 
   it("follows the declared count", () => {
