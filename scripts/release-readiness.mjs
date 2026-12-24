@@ -34,8 +34,9 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { plainLog } from "./ci/nightly-browsers.mjs";
-import { parseVersion } from "./calculate-version.mjs";
-import { blockedFromMap, isBlockedStartingRelease, sameBlockedFrom } from "./ci/upgrade-versions.mjs";
+import { parseVersion, retractedTagList } from "./calculate-version.mjs";
+import { UPGRADE_CELLS } from "./ci/upgrade-cell-key.mjs";
+import { blockedFromMap, isBlockedStartingRelease, sameBlockedFrom, stableReleases } from "./ci/upgrade-versions.mjs";
 import { EXIT_ONLY_PACKAGE_UPDATES, PACKAGE_UPDATE_MARKER } from "./sidecar-pins.mjs";
 import { FETCH_TIMEOUT_MS, MAX_JSON_BYTES, errorText, fetchJson } from "./bounded-fetch.mjs";
 import { CI_COMPOSE_FILES, browserUnreachable, composeServiceChange } from "./classify-changed-paths.mjs";
@@ -62,6 +63,7 @@ export const MAIN_CHECKS = Object.freeze([
   "main-tree-equals-preview",
   "ghcr-image",
   "evidence-window",
+  "upgrade-proof",
 ]);
 
 /**
@@ -154,12 +156,6 @@ function checkInAppNotes(repoDir, version) {
 
 function checkUpgradeMatrix(state) {
   const problems = [];
-  if (String(state.matrix).trim().toLowerCase() === "false") {
-    problems.push("ORBIT_UPGRADE_MATRIX is false, so the upgrade cells would SKIP: set it back to true, or make sure an update-relevant change is in the release");
-  }
-  if (String(state.launcher).trim().toLowerCase() === "false") {
-    problems.push("ORBIT_UPGRADE_LAUNCHER is false, so upgrade_cell_launcher would SKIP: set it back to true");
-  }
   const updateFrom = Array.isArray(state.updateFrom) ? state.updateFrom : [];
   // The newest stable tags less any blocked starting release (#2113), which
   // updateFrom leaves out with no older release in its place.
@@ -185,6 +181,30 @@ function checkUpgradeMatrix(state) {
   return problems.length === 0
     ? { ok: true, message: `upgrade matrix will run, updating from ${updateFrom.join(", ")}` }
     : { ok: false, message: problems.join("; ") };
+}
+
+/**
+ * Judges the upgrade-proof lookup (#2152): `{ cells: [{ name, ok, reason }] }`,
+ * one entry for each of UPGRADE_CELLS. It passes only when every cell is there
+ * once with `ok` exactly true; anything else, an unexpected or doubled entry
+ * included, fails, naming each cell at fault and why.
+ */
+function checkUpgradeProof(proof) {
+  const entries = proof !== null && typeof proof === "object" && Array.isArray(proof.cells) ? proof.cells : null;
+  const problems = [];
+  if (entries === null) problems.push("the lookup gave no list of cells");
+  const known = new Set(UPGRADE_CELLS.map(({ name }) => name));
+  for (const cell of UPGRADE_CELLS) {
+    const own = (entries ?? []).filter((entry) => entry?.name === cell.name);
+    if (own.length === 1 && own[0].ok === true) continue;
+    const why = own.length === 1 ? own[0].reason : own.length === 0 ? "no verdict for this cell" : `${own.length} verdicts for this cell, not one`;
+    problems.push(`${cell.name}: ${typeof why === "string" && why !== "" ? why : "not proven"}`);
+  }
+  const stray = (entries ?? []).filter((entry) => !known.has(entry?.name));
+  if (stray.length > 0) problems.push(`${stray.length} verdict(s) for cells that are not upgrade cells`);
+  return problems.length === 0
+    ? { ok: true, message: `all ${UPGRADE_CELLS.length} upgrade cells show a pass on the promotion, or on a pass it stands on` }
+    : { ok: false, message: `${problems.join("; ")}. Run the cell again on the promotion merge request (label \`ci: rerun\`), then re-run this check` };
 }
 
 const NO_SLOW_GATES_PIPELINE =
@@ -425,6 +445,7 @@ export async function runReadiness({ target, repoDir, lookups }) {
             message: "the sidecar pins are not current (node scripts/sidecar-pins.mjs check --packages): run node scripts/sidecar-pins.mjs sync on dev and merge the re-pin",
           };
     },
+    "upgrade-proof": async () => checkUpgradeProof(await lookups.upgradeProof()),
     "upgrade-matrix": async () => checkUpgradeMatrix((await lookups.upgradeMatrix()) ?? {}),
     "slow-gates-green": async () => checkSlowGates(await lookups.slowGates()),
     "release-record": async () => {
@@ -782,6 +803,213 @@ async function slowGateEvidence({ repoDir, remote, sourceSha }) {
   return { browser, fast, rejected, unread };
 }
 
+// --- upgrade-proof (#2152) -----------------------------------------------------
+
+const UPGRADE_PAGE_CAP = 50;
+const UPGRADE_FILE_MAX_BYTES = 64 * 1024;
+const PROMOTION_SOURCE = "dev";
+const PROMOTION_TARGET = "preview";
+const FULL_SHA = /^[0-9a-f]{40}$/u;
+const VERSION_TAG = "v\\d+\\.\\d+\\.\\d+";
+const MERGE_REQUEST_REF = /^refs\/merge-requests\/([1-9]\d*)\/(?:head|merge|train)$/u;
+const JOB_PAGE_URL = /^https?:\/\/[A-Za-z0-9._~:/-]+\/-\/jobs\/([1-9]\d*)$/u;
+const isId = (value) => Number.isSafeInteger(value) && value > 0;
+const asId = (text) => (/^[1-9]\d{0,14}$/u.test(text) ? Number(text) : null);
+
+/** The first line a cell script wrote, when that is all the file holds (one line, newline-ended). */
+const passLine = (shape) => new RegExp(`^upgrade-cell PASS version=(${VERSION_TAG}) shape=${shape} seconds=\\d+$`, "u");
+const skipLine = (shape) =>
+  new RegExp(
+    `^upgrade-cell SKIP version=(${VERSION_TAG}) shape=${shape} reason="same inputs passed in job ([1-9]\\d*), pipeline ([1-9]\\d*), commit ([0-9a-f]{12}), key ([0-9a-f]{12})"$`,
+    "u",
+  );
+const NO_ROLLBACK_LINE = new RegExp(
+  `^upgrade-cell SKIP version=(${VERSION_TAG}) shape=rollback reason="the latest-3 rollback cell runs only for a blocked starting release, and (${VERSION_TAG}) is not one \\(#2113\\)"$`,
+  "u",
+);
+/** Splits a verdict file into lines; a file without its final newline or with an empty line is no verdict. */
+function verdictLines(text) {
+  if (typeof text !== "string" || !text.endsWith("\n")) return null;
+  const lines = text.slice(0, -1).split("\n");
+  return lines.every((line) => line !== "" && !line.includes("\r")) ? lines : null;
+}
+
+/**
+ * Whether each upgrade cell shows a real pass on the merged `dev` -> `preview`
+ * promotion whose merge commit is `sourceSha`. Returns `{ cells: [{ name, ok,
+ * reason }] }`; throws when there is no promotion or pipeline to judge. A cell
+ * is never ok on doubt: whatever is missing, unreadable, unexpected or an API
+ * error fails that cell, naming it and why. Reads GitLab only, with ids and
+ * hashes checked before they go into a path; the credential stays in a header.
+ */
+async function upgradeProofEvidence({ repoDir, remote, sourceSha, remoteTags }) {
+  if (!FULL_SHA.test(String(sourceSha))) throw new Error(`the source commit "${sourceSha}" is not a commit id`);
+  const api = gitlabApi(repoDir, remote);
+  const seen = new Map();
+  const once = (path, _what, options) => {
+    if (!seen.has(path)) seen.set(path, api.get(path, options));
+    return seen.get(path);
+  };
+  const object = (value, what) => {
+    if (value === null || typeof value !== "object" || Array.isArray(value)) throw new Error(`${what} is not an object`);
+    return value;
+  };
+  const listAll = async (path, what) => {
+    const joined = path.includes("?") ? "&" : "?";
+    const all = [];
+    for (let page = 1; page <= UPGRADE_PAGE_CAP; page += 1) {
+      const batch = await once(`${path}${joined}per_page=100&page=${page}`, what);
+      if (!Array.isArray(batch)) throw new Error(`${what} is not a list`);
+      all.push(...batch);
+      if (batch.length < 100) return all.map((entry) => object(entry, `an entry of ${what}`));
+    }
+    throw new Error(`${what} runs past ${UPGRADE_PAGE_CAP} pages`);
+  };
+
+  // The promotion: the merged merge request from dev into preview whose merge commit is the tip.
+  const holding = await listAll(`/repository/commits/${sourceSha}/merge_requests`, "the merge requests of the preview tip");
+  const promotions = holding.filter(
+    (mr) => mr.source_branch === PROMOTION_SOURCE && mr.target_branch === PROMOTION_TARGET && mr.state === "merged" && mr.merge_commit_sha === sourceSha,
+  );
+  if (promotions.length !== 1 || !isId(promotions[0].iid) || !FULL_SHA.test(String(promotions[0].sha))) {
+    throw new Error(
+      `no single merged promotion (merge request from ${PROMOTION_SOURCE} into ${PROMOTION_TARGET}) has the preview tip ${sourceSha} as its merge commit (found ${promotions.length}): an older promotion's passes do not stand in for it`,
+    );
+  }
+  const { iid, sha: promotedSha } = promotions[0];
+
+  // Its pipeline: the newest merge-request-event pipeline of that merge request at its final commit.
+  const pipelines = (await listAll(`/merge_requests/${iid}/pipelines`, `the pipelines of merge request ${iid}`))
+    .filter((pipeline) => pipeline.source === "merge_request_event" && pipeline.sha === promotedSha && MERGE_REQUEST_REF.exec(String(pipeline.ref))?.[1] === String(iid))
+    .filter((pipeline) => isId(pipeline.id))
+    .sort((a, b) => b.id - a.id);
+  if (pipelines.length === 0) throw new Error(`merge request ${iid} has no merge-request pipeline for its final commit ${promotedSha}`);
+  const promotionPipeline = pipelines[0].id;
+
+  // Every run of every job, so that the latest of each name is known.
+  const jobs = (await listAll(`/pipelines/${promotionPipeline}/jobs?include_retried=true`, `the jobs of pipeline ${promotionPipeline}`)).map((job) => {
+    if (!isId(job.id) || typeof job.name !== "string" || typeof job.status !== "string") throw new Error(`pipeline ${promotionPipeline} lists a job in an unknown form`);
+    return job;
+  });
+  const latestOf = (name) => jobs.filter((job) => job.name === name).sort((a, b) => b.id - a.id)[0];
+
+  let stable;
+  const latestThree = () => {
+    stable ??= stableReleases({ tags: remoteTags(), retractedTags: retractedTagList(repoDir) });
+    return stable[2];
+  };
+
+  const artefact = (id, cell, extension, options) => once(`/jobs/${id}/artifacts/upgrade-cells/${cell.slot}-${cell.shape}.${extension}`, `job ${id}'s ${extension} file`, options);
+  const text = { text: true, maxBytes: UPGRADE_FILE_MAX_BYTES };
+  const small = { maxBytes: UPGRADE_FILE_MAX_BYTES };
+
+  // A SKIP is accepted only on a verified pass of the same cell; throws the reason it is not.
+  async function standsOn(cell, own, lines) {
+    const skip = skipLine(cell.shape).exec(lines[0]);
+    const link = lines.length === 2 ? JOB_PAGE_URL.exec(lines[1]) : null;
+    if (!skip || !link) throw new Error(`job ${own.id}'s line is not this cell's PASS or a SKIP naming an earlier job`);
+    const [, version, jobText, pipelineText, commit12, key12] = skip;
+    const id = asId(jobText);
+    const pipelineId = asId(pipelineText);
+    if (id === null || pipelineId === null || link[1] !== jobText) throw new Error(`job ${own.id}'s SKIP names no usable job`);
+    const refuse = (why) => {
+      throw new Error(`job ${id}, which the SKIP of job ${own.id} names, ${why}`);
+    };
+    let named;
+    try {
+      named = object(await once(`/jobs/${id}`, `job ${id}`), `job ${id}`);
+    } catch (error) {
+      return refuse(`could not be read (${errorText(error)})`);
+    }
+    if (named.id !== id || named.name !== cell.name) refuse("is not this cell's job");
+    if (named.status !== "success") refuse(`is ${String(named.status)}, not success`);
+    const commit = named.commit?.id;
+    if (typeof commit !== "string" || !FULL_SHA.test(commit) || commit.slice(0, 12) !== commit12) refuse("is not on the commit the SKIP names");
+    if (named.pipeline?.id !== pipelineId) refuse("is not in the pipeline the SKIP names");
+    // The four that always run stand only on a pass from a merge-request pipeline of a merge request into preview.
+    if (cell.always) {
+      let pipeline;
+      try {
+        pipeline = object(await once(`/pipelines/${pipelineId}`, `pipeline ${pipelineId}`), `pipeline ${pipelineId}`);
+      } catch (error) {
+        return refuse(`has a pipeline that could not be read (${errorText(error)})`);
+      }
+      if (pipeline.id !== pipelineId || pipeline.sha !== commit) refuse("is not in a pipeline of that commit");
+      if (pipeline.source !== "merge_request_event") refuse("did not run in a merge-request pipeline, and this cell always runs on the promotion");
+      const mr = MERGE_REQUEST_REF.exec(String(pipeline.ref))?.[1];
+      if (!mr) refuse("is in a pipeline that names no merge request, and this cell always runs on the promotion");
+      let mergeRequest;
+      try {
+        mergeRequest = object(await once(`/merge_requests/${mr}`, `merge request ${mr}`), `merge request ${mr}`);
+      } catch (error) {
+        return refuse(`is in merge request ${mr}, which could not be read (${errorText(error)})`);
+      }
+      if (mergeRequest.target_branch !== PROMOTION_TARGET) refuse(`was not on a merge request into ${PROMOTION_TARGET}, and this cell always runs on the promotion`);
+    }
+    let passed;
+    let proof;
+    try {
+      passed = await artefact(id, cell, "line", text);
+      proof = object(await artefact(id, cell, "json", small), `job ${id}'s proof`);
+    } catch (error) {
+      return refuse(`has no readable verdict line and proof (${errorText(error)})`);
+    }
+    const earlier = verdictLines(passed);
+    const passMatch = earlier?.length === 1 ? passLine(cell.shape).exec(earlier[0]) : null;
+    if (!passMatch || passMatch[1] !== version) refuse("has no PASS line of this cell for the same release");
+    if (
+      typeof proof.key !== "string" || !/^[0-9a-f]{64}$/u.test(proof.key) || !proof.key.startsWith(key12)
+      || proof.job !== id || proof.pipeline !== pipelineId || proof.commit !== commit || proof.line !== earlier[0]
+    ) {
+      refuse("has a proof that is not for this key, job, pipeline, commit and line");
+    }
+  }
+
+  async function judge(cell) {
+    const own = latestOf(cell.name);
+    if (!own) return `no job named ${cell.name} ran in pipeline ${promotionPipeline}`;
+    if (own.status !== "success") return `job ${own.id} is ${own.status}, not success`;
+    let written;
+    try {
+      written = await artefact(own.id, cell, "line", text);
+    } catch (error) {
+      return `job ${own.id} has no readable verdict line (${errorText(error)})`;
+    }
+    const lines = verdictLines(written);
+    if (lines === null) return `job ${own.id} left no readable verdict line`;
+    if (lines.length === 1 && passLine(cell.shape).test(lines[0])) return "";
+    if (lines.length === 1 && cell.id === "upgrade_cell_rollback-latest-3-rollback") {
+      const none = NO_ROLLBACK_LINE.exec(lines[0]);
+      if (none && none[1] === none[2]) {
+        try {
+          if (isBlockedStartingRelease(none[1]) !== false) return `job ${own.id} says latest-3 ${none[1]} needs no rollback, but it is, or may be, a blocked starting release`;
+          if (latestThree() !== none[1]) return `job ${own.id} says latest-3 is ${none[1]}, but the release tags give ${latestThree() ?? "no third release"}`;
+        } catch (error) {
+          return `job ${own.id} says latest-3 ${none[1]} needs no rollback, which could not be confirmed (${errorText(error)})`;
+        }
+        return "";
+      }
+    }
+    await standsOn(cell, own, lines);
+    return "";
+  }
+
+  const secrets = [process.env.ORBIT_REUSE_TOKEN, process.env.GITLAB_TOKEN, process.env.CI_JOB_TOKEN].filter(Boolean);
+  const printable = (value) =>
+    secrets.reduce((text, secret) => text.split(secret).join("***"), String(value)).replaceAll(/[\p{Cc}\s]+/gu, " ").trim().slice(0, 400);
+  const cells = await Promise.all(
+    UPGRADE_CELLS.map(async (cell) => {
+      try {
+        const why = await judge(cell);
+        return why === "" ? { name: cell.name, ok: true, reason: "" } : { name: cell.name, ok: false, reason: printable(why) };
+      } catch (error) {
+        return { name: cell.name, ok: false, reason: printable(`could not be checked: ${errorText(error)}`) };
+      }
+    }),
+  );
+  return { cells };
+}
+
 function resolveDigest(reference) {
   const result = runWithLimit("docker", ["buildx", "imagetools", "inspect", reference], { timeout: 2 * 60 * 1000 });
   if (result.error) throw new Error("docker buildx is not available to read GHCR");
@@ -815,6 +1043,12 @@ export function realLookups({ repoDir, target, remote: requestedRemote }) {
         return y[0] - x[0] || y[1] - x[1] || y[2] - x[2];
       });
   };
+
+  const remoteTags = () =>
+    git(repoDir, ["ls-remote", "--tags", "--refs", remote, "refs/tags/v*"])
+      .split("\n")
+      .map((line) => line.split("\t")[1]?.replace(/^refs\/tags\//u, ""))
+      .filter(Boolean);
 
   return {
     version: async () => {
@@ -851,30 +1085,21 @@ export function realLookups({ repoDir, target, remote: requestedRemote }) {
       return result.status === 0;
     },
     upgradeMatrix: async () => {
-      const computed = runWithLimit(process.execPath, [join(repoDir, "scripts", "ci", "upgrade-versions.mjs")], { cwd: repoDir, env: scriptEnv() });
-      if (computed.status !== 0) throw new Error(scriptTail(computed) || "upgrade-versions.mjs failed");
-      const value = (name) => new RegExp(`^${name}=(.*)$`, "mu").exec(computed.stdout)?.[1] ?? "";
-      // A CI/CD variable set to false switches the cells off whatever the diff says.
-      const flag = (name) => (process.env[name] === "false" ? "false" : value(name));
       const lists = runWithLimit(process.execPath, [join(repoDir, "scripts", "ci", "upgrade-versions.mjs"), "--manifest-lists"], { cwd: repoDir, env: scriptEnv() });
       if (lists.status !== 0) throw new Error(scriptTail(lists) || "upgrade-versions.mjs --manifest-lists failed");
       const updateFrom = JSON.parse(/"updateFrom": (\[.*\]),/u.exec(lists.stdout)?.[1] ?? "[]");
       // #2113 note 86732: a missing blockedFrom line is null, which the check fails.
       const blockedFrom = JSON.parse(/"blockedFrom": (\{.*\}),/u.exec(lists.stdout)?.[1] ?? "null");
-      const remoteTags = git(repoDir, ["ls-remote", "--tags", "--refs", remote, "refs/tags/v*"])
-        .split("\n")
-        .map((line) => line.split("\t")[1]?.replace(/^refs\/tags\//u, ""))
-        .filter(Boolean);
+      const tags = remoteTags();
       return {
-        matrix: flag("ORBIT_UPGRADE_MATRIX"),
-        launcher: flag("ORBIT_UPGRADE_LAUNCHER"),
         updateFrom,
-        newestStable: stableTags(remoteTags).slice(0, 3),
-        releases: stableTags(remoteTags),
+        newestStable: stableTags(tags).slice(0, 3),
+        releases: stableTags(tags),
         blockedFrom,
       };
     },
     slowGates: async () => slowGateEvidence({ repoDir, remote, sourceSha }),
+    upgradeProof: async () => upgradeProofEvidence({ repoDir, remote, sourceSha, remoteTags }),
     releaseRecord: async (version) => {
       const path = `${RECORD_DIR}/${version}.md`;
       const text = show(path);

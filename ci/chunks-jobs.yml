@@ -397,6 +397,7 @@ chunks:kit:
       scripts/release-readiness-limits-1866.test.mjs
       scripts/release-readiness-lookups.test.mjs
       scripts/release-readiness-package-warn.test.mjs
+      scripts/release-readiness-upgrade-proof-2152.test.mjs
       scripts/release-readiness.test.mjs
       scripts/renovate-config.test.mjs
       scripts/restore-finish-removing-2024.test.mjs
