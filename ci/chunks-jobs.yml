@@ -596,7 +596,9 @@ chunks:kit:
       scripts/ci/scan-shellcheck.test.mjs
       scripts/ci/sign-release-manifest.test.mjs
       scripts/ci/trusted-key-helper.test.mjs
+      scripts/ci/upgrade-cell-key.test.mjs
       scripts/ci/upgrade-cell-launcher.test.mjs
+      scripts/ci/upgrade-cell-proof.test.mjs
       scripts/ci/upgrade-cell-rollback.test.mjs
       scripts/ci/upgrade-cell.test.mjs
       scripts/ci/upgrade-cells-gate.test.mjs
