@@ -41,10 +41,35 @@ const refusedOnly = "dial tcp 192.0.2.1:443: connect: connection refused";
 // stderr that carries no DB-download signature.
 const policyFailure = "Total: 3 (HIGH: 2, CRITICAL: 1)";
 
+// The message Trivy printed when the cache refused the image lookup itself
+// (#2171, sidecar_images job 102317): one FATAL line, then one tab-led line
+// per lookup route. The scan job has no Docker, so the docker, containerd
+// and podman lines are always there and always say "not found".
+const lookupHead =
+  'FATAL\tFatal error\trun error: image scan error: scan error: unable to initialize a scan service: unable to initialize artifact: unable to initialize container image: unable to find the specified image "192.0.2.10:5000/clamav/clamav:1.5.5@sha256:0123456789abcdef" in ["docker" "containerd" "podman" "remote"]: 4 errors occurred:';
+const dockerLine =
+  "\t* docker error: unable to inspect the image (192.0.2.10:5000/clamav/clamav:1.5.5): failed to connect to the docker API at unix:///var/run/docker.sock; check the daemon is running: dial unix /var/run/docker.sock: connect: no such file or directory";
+const containerdLine =
+  "\t* containerd error: containerd socket not found: /run/containerd/containerd.sock";
+const podmanLine =
+  "\t* podman error: unable to initialize Podman client: no podman socket found: stat podman/podman.sock: no such file or directory";
+const remoteRefusedLine =
+  '\t* remote error: Get "https://192.0.2.10:5000/v2/": http: server gave HTTP response to HTTPS client; Get "http://192.0.2.10:5000/v2/": dial tcp 192.0.2.10:5000: connect: connection refused';
+const lookupMessage = (remoteLine, lines = [dockerLine, containerdLine, podmanLine]) =>
+  [lookupHead, ...lines, remoteLine].join("\n");
+const lookupRefused = lookupMessage(remoteRefusedLine);
+const remoteAnswer = (status) =>
+  `\t* remote error: GET http://192.0.2.10:5000/v2/clamav/clamav/manifests/1.5.5: ${status}`;
+const refusedLine = (route) =>
+  `\t* ${route} error: dial tcp 192.0.2.10:5000: connect: connection refused`;
+
 function makeStub({ failures, exitCode, message }) {
   const dir = mkdtempSync(join(tmpdir(), "trivy-retry-"));
   const countFile = join(dir, "count");
   writeFileSync(countFile, "0\n");
+  // The message goes through a file so tabs and newlines reach stderr as is.
+  const messageFile = join(dir, "message");
+  writeFileSync(messageFile, `${message}\n`);
   const stub = join(dir, "stub.sh");
   writeFileSync(
     stub,
@@ -53,7 +78,7 @@ function makeStub({ failures, exitCode, message }) {
       `count=$(($(cat "${countFile}") + 1))`,
       `printf '%s\\n' "$count" > "${countFile}"`,
       `if [ "$count" -le ${failures} ]; then`,
-      `  printf '%s\\n' ${JSON.stringify(message)} >&2`,
+      `  cat "${messageFile}" >&2`,
       `  exit ${exitCode}`,
       "fi",
       'printf "scan-output\\n"',
@@ -185,6 +210,116 @@ describe("trivy-db-retry.sh", () => {
     expect(result.status).toBe(3);
     expect(attempts()).toBe(1);
     expect(result.stderr).toContain(message);
+    expect(result.stderr).not.toContain("infrastructure failure");
+  });
+});
+
+describe("an image lookup refused by the image cache (#2171)", () => {
+  it("retries when the remote error line ends in connection refused, and succeeds", () => {
+    const { stub, attempts } = makeStub({
+      failures: 1,
+      exitCode: 1,
+      message: lookupRefused,
+    });
+    const result = run(stub);
+    expect(result.status).toBe(0);
+    expect(attempts()).toBe(2);
+    // The failed attempt's own words stay in the log, printed exactly.
+    expect(result.stderr).toContain(lookupRefused);
+  });
+
+  it("makes three attempts, then fails as infrastructure with the scan's exit status", () => {
+    const { stub, attempts } = makeStub({
+      failures: 99,
+      exitCode: 2,
+      message: lookupRefused,
+    });
+    const result = run(stub);
+    expect(result.status).toBe(2);
+    expect(attempts()).toBe(3);
+    expect(result.stderr).toContain("infrastructure failure");
+    expect(result.stderr).toContain("not a scan verdict");
+  });
+
+  it("does not retry on the docker, containerd and podman lines alone", () => {
+    // No remote line at all: only the always-present "not found" noise.
+    const { stub, attempts } = makeStub({
+      failures: 99,
+      exitCode: 3,
+      message: [lookupHead, dockerLine, containerdLine, podmanLine].join("\n"),
+    });
+    const result = run(stub);
+    expect(result.status).toBe(3);
+    expect(attempts()).toBe(1);
+    expect(result.stderr).not.toContain("infrastructure failure");
+  });
+
+  it.each(["docker", "containerd", "podman"])(
+    "does not retry a connection refused on the %s line when the remote error is an answer",
+    (route) => {
+      const lines = {
+        docker: [refusedLine("docker"), containerdLine, podmanLine],
+        containerd: [dockerLine, refusedLine("containerd"), podmanLine],
+        podman: [dockerLine, containerdLine, refusedLine("podman")],
+      }[route];
+      const { stub, attempts } = makeStub({
+        failures: 99,
+        exitCode: 3,
+        message: lookupMessage(remoteAnswer("401 Unauthorized"), lines),
+      });
+      const result = run(stub);
+      expect(result.status).toBe(3);
+      expect(attempts()).toBe(1);
+      expect(result.stderr).not.toContain("infrastructure failure");
+    },
+  );
+
+  it.each([
+    ["a 401 Unauthorized", remoteAnswer("unexpected status code 401 Unauthorized")],
+    ["a 404 Not Found", remoteAnswer("unexpected status code 404 Not Found")],
+    [
+      "an unknown manifest",
+      '\t* remote error: MANIFEST_UNKNOWN: manifest unknown; map[Tag:1.5.5]',
+    ],
+  ])("does not retry when the remote error is %s, with the other lines present", (_name, remoteLine) => {
+    const { stub, attempts } = makeStub({
+      failures: 99,
+      exitCode: 3,
+      message: lookupMessage(remoteLine),
+    });
+    const result = run(stub);
+    expect(result.status).toBe(3);
+    expect(attempts()).toBe(1);
+    expect(result.stderr).toContain(remoteLine);
+    expect(result.stderr).not.toContain("infrastructure failure");
+  });
+
+  it("does not retry a refusal on the docker line when the remote error is a 404", () => {
+    // The refusal sits on the docker line only; the remote line is an answer.
+    const { stub, attempts } = makeStub({
+      failures: 99,
+      exitCode: 3,
+      message: lookupMessage(remoteAnswer("unexpected status code 404 Not Found"), [
+        `${dockerLine}: connect: connection refused`,
+        containerdLine,
+        podmanLine,
+      ]),
+    });
+    const result = run(stub);
+    expect(attempts()).toBe(1);
+    expect(result.status).toBe(3);
+  });
+
+  it("never retries a scan verdict, even beside the lookup noise", () => {
+    const { stub, attempts } = makeStub({
+      failures: 99,
+      exitCode: 1,
+      message: `${dockerLine}\n${policyFailure}`,
+    });
+    const result = run(stub);
+    expect(result.status).toBe(1);
+    expect(attempts()).toBe(1);
+    expect(result.stderr).toContain(policyFailure);
     expect(result.stderr).not.toContain("infrastructure failure");
   });
 });
