@@ -365,6 +365,7 @@ chunks:kit:
       scripts/extract-bundle/truth.test.ts
       scripts/get-orbit.test.mjs
       scripts/gitlab-ci-backup-drill-1927.test.mjs
+      scripts/gitlab-ci-backup-drill-split-2167.test.mjs
       scripts/gitlab-ci-benchmarks-2039.test.mjs
       scripts/gitlab-ci-fast-shards-1933.test.mjs
       scripts/gitlab-ci-fast-workers-1993.test.mjs
@@ -424,6 +425,8 @@ chunks:kit:
       scripts/stable-promotion-policy.test.mjs
       scripts/supply-chain-policy-stale-package.test.mjs
       scripts/test-backend-shard-1933.test.mjs
+      scripts/test-backup-restore-scenario-run-2167.test.mjs
+      scripts/test-backup-restore-scenarios-2167.test.mjs
       scripts/test-backup-restore.test.mjs
       scripts/test-e2e-local.test.mjs
       scripts/test-frontend.test.mjs

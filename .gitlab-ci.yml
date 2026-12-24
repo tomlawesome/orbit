@@ -252,7 +252,7 @@ workflow:
 # ones the browsers need: `classify`, the tests (`chunks:plan`, `chunks:run`,
 # `fast_coverage`), `fast_checks` (it builds the web
 # application the rig serves) and `build_image` (the image the smoke jobs test), then
-# those nine, `pocket_measure`, `backup_drill` (#1927) and `browser_report` (#1546), and `nightly_report` last. Nothing else lists
+# those nine, `pocket_measure`, `backup_drill` (#1927; two chunks, #2167) and `browser_report` (#1546), and `nightly_report` last. Nothing else lists
 # it, so no other job starts.
 #
 # The owner creates the schedule (Settings > CI/CD > Schedules); nothing here
@@ -3395,37 +3395,52 @@ pocket_measure_filing:
 
 # The real-stack backup/restore drill (#1927, owner decision 72a): the old
 # workflow's `scripts/test-backup-restore.sh` step, run with `--own-stack` so it
-# builds an image from this checkout and installs a throwaway deployment of its
-# own (the borrowed-stack path needs the container-validation deployment, which
-# nothing here starts). Nightly only, on the schedule `.nightly_browsers`
-# describes, and never in a merge request or push pipeline. It is not allowed to
-# fail and sits in `acceptance`, before `maintenance`, so a red drill fails the
-# night and `nightly_report` files it like the other nightly checks.
+# installs a throwaway deployment of its own from the image `build_image` built,
+# as `repair_journeys` does (#2167; the borrowed-stack path needs the
+# container-validation deployment, which nothing here starts). Nightly only, on
+# the schedule `.nightly_browsers` describes, and never in a merge request or
+# push pipeline. It is not allowed to fail and sits in `acceptance`, before
+# `maintenance`, so a red chunk fails the night and `nightly_report` files it
+# like the other nightly checks.
 #
 # The in-job daemon rather than the dind service, as for `smoke`: the drill
 # publishes the app and a local registry on 127.0.0.1 and bind-mounts a
 # `mktemp -d` deployment directory, neither of which a dind service can reach.
-# 45m: the image build alone is "several minutes" (the script says so; the
-# `build_image` job gets 20m), then the install, and every restore scenario
-# waits up to 45 s for health.
+#
+# Two chunks (`parallel: 2`, #2167), each a stack of its own and one `--group`
+# of the script's scenario table, so a failure repeats half. They share one
+# resource group and run one after the other: a drill is mostly disk work, and
+# a build slot stays free for `smoke`. 30m a chunk: the whole drill in one job
+# ran past 45m on a loaded night, 14 of them building the image again; at that
+# night's pace a chunk is about 20.
 backup_drill:
   stage: acceptance
   extends: [.privileged_runner, .browser_suite]
-  timeout: 45m
+  timeout: 30m
+  parallel: 2
+  resource_group: heavy-backup_drill
   interruptible: false
+  variables:
+    ORBIT_BACKUP_DRILL_IMAGE: $ORBIT_IMAGE_TAG
   rules:
     - !reference [.dev-landing, job_rule]
     - !reference [.backmerge-skip, job_rule]
     - *batch_intake_skip
     - *hotfix_preview_skip
     - *nightly_browsers
-  needs: *needs_gated
+  needs: *needs_gated_image_checked
   script:
     - *reach_helpers
     - orbit_lane_admits backup_drill || exit 0
+    # No image is a failure, never a reason for the drill to make its own
+    # (#2167). A build that skipped leaves an empty tarball and no tag, and the
+    # script builds when its image variable is empty.
+    - |
+      [ -s image.tar ] && [ -n "${ORBIT_BACKUP_DRILL_IMAGE:-}" ] || { echo "backup_drill: build_image handed over no image (image.tar or its tag is missing)" >&2; exit 1; }
     - *docker_in_job
     - *resource_peak
-    - bash scripts/test-backup-restore.sh --own-stack
+    - docker load --input image.tar
+    - bash scripts/test-backup-restore.sh --own-stack --group "$CI_NODE_INDEX/$CI_NODE_TOTAL"
   after_script:
     # The drill removes its own stack on exit; this stops the daemon and
     # deletes its store, which outlives the job on /builds (#823).
@@ -3479,8 +3494,8 @@ backup_drill:
     variables: { ORBIT_BUILD_FOR_REHEARSAL: "true" }
 
 # Builds the image once and hands it on as a tarball, so `smoke`,
-# `repair_journeys` and `record_image` all exercise and publish the same
-# bytes rather than three builds of the same source. The old workflow rebuilds
+# `repair_journeys`, `backup_drill` and `record_image` all exercise and publish the same
+# bytes rather than a build each of the same source. The old workflow rebuilds
 # instead, because its smoke and publish jobs share one steps anchor.
 .build_image:
   stage: acceptance
@@ -3763,7 +3778,9 @@ backup_drill:
     # `repair_journeys` and `supply_chain_image` read, and the runner reports
     # an upload error on an otherwise green job when a declared artifact is
     # absent -- which is what a skip leaves behind. Nothing reads these
-    # placeholders: all four of those jobs skip on the same condition. They
+    # placeholders: all four of those jobs skip on the same condition, and
+    # `backup_drill` refuses an empty tarball (#2167; the nightly, its only
+    # pipeline, turns every axis on, so the build runs there). They
     # exist so the skip is quiet. A failed build uploads nothing at all, since
     # the artifacts are `on_success`.
     - |

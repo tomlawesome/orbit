@@ -172,6 +172,8 @@ function imageReferences(block) {
     ...[...block.matchAll(/^ {4}ORBIT_IMAGE: (\S+)$/gmu)].map((match) => match[1]),
     ...[...block.matchAll(/TESTED_IMAGE_TAG="([^"]+)"/gu)].map((match) => match[1]),
     ...[...block.matchAll(/docker tag "([^"]+)"/gu)].map((match) => match[1]),
+    // #2167: the drill is told the image through its own switch, as a job variable or an assignment.
+    ...[...block.matchAll(/^\s*(?:export\s+)?ORBIT_BACKUP_DRILL_IMAGE(?::\s*|=)"?([^"\s]+)"?\s*$/gmu)].map((match) => match[1]),
   ];
 }
 
@@ -183,7 +185,8 @@ describe("a job names the image it loaded, not the commit it is running on (#104
   it("covers every job that loads the build_image tarball", () => {
     expect(loaders.map(([name]) => name).sort()).toEqual(
       [
-        "acceptance", "launcher_install_compat", "record_image", "repair_journeys",
+        // #2167: backup_drill loads it too, instead of building the image again.
+        "acceptance", "backup_drill", "launcher_install_compat", "record_image", "repair_journeys",
         "smoke", "smoke_local_only", "smoke_webkit", "supply_chain_image",
       ].sort(),
     );
