@@ -373,6 +373,8 @@ listing the failed jobs and failing tests, or comments on it while it is open. I
 `sidecar_pin_freshness` uses, scoped to the `ci-issue-token` environment, and
 fails clearly if it is unset. A night is not
 re-run on a commit it already ran on, even if red: retry the failed job.
+A job that runs the built image (the backup drill, the smoke jobs) finds it
+for 4 hours only: after that, retry `build_image` first, then the failed job.
 
 Promotion does not wait on the nightly. The push to `preview` runs the full
 browser set on the commit being promoted, and that run is the promotion proof
