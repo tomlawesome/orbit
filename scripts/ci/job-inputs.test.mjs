@@ -582,7 +582,8 @@ describe("the retired private-names job is named nowhere it would mislead (D-F10
 describe("sharded candidates (#1546)", () => {
   const raw = JSON.parse(readFileSync(new URL("./job-inputs.json", import.meta.url), "utf8"));
 
-  it("declares the shard counts of the design: rig_chromium 3, rig_firefox 2, rig_webkit 4, rig_webkit_phone 5, film_webkit 2, screens_chromium 3 (#2163)", () => {
+  it("declares the shard counts of the design: rig_chromium 3, rig_firefox 2, rig_webkit 4, rig_webkit_phone 5, film_webkit 2, screens_chromium 3 (#2163), smoke 2 (#2166)", () => {
+    expect(raw.jobs.smoke.shards).toBe(2);
     expect(raw.jobs.rig_chromium.shards).toBe(3);
     expect(raw.jobs.screens_chromium.shards).toBe(3);
     expect(raw.jobs.rig_firefox.shards).toBe(2);
@@ -594,7 +595,7 @@ describe("sharded candidates (#1546)", () => {
   it("shards nothing else (#2163: screens_chromium is three chunks, as rig_chromium is three shards)", () => {
     const sharded = Object.entries(raw.jobs).filter(([, job]) => job.shards !== undefined).map(([name]) => name).sort();
     // #2128: `fast` (five Vitest shards, #1933) and `integration` (five) are chunk jobs, which forbid `parallel:`.
-    expect(sharded).toEqual(["film_webkit", "rig_chromium", "rig_firefox", "rig_webkit", "rig_webkit_phone", "screens_chromium"]);
+    expect(sharded).toEqual(["film_webkit", "rig_chromium", "rig_firefox", "rig_webkit", "rig_webkit_phone", "screens_chromium", "smoke"]);
   });
 
   it("lists screens_chromium as a source-keyed candidate with no deny-list, like the rig jobs", () => {
@@ -623,7 +624,11 @@ describe("sharded candidates (#1546)", () => {
 
   it("names an unsharded job as itself", () => {
     expect(shardNames(config, "fast_checks")).toEqual(["fast_checks"]);
-    expect(shardNames(config, "smoke")).toEqual(["smoke"]);
+  });
+
+  // #2166: `smoke` is two chunks, each the unit of evidence under its own name.
+  it("names the two chunks of smoke, in order (#2166)", () => {
+    expect(shardNames(config, "smoke")).toEqual(["smoke 1/2", "smoke 2/2"]);
   });
 
   it("follows the declared count", () => {

@@ -2401,7 +2401,8 @@ exit 0
   const BROWSER_SHARDED = { rig_chromium: 3, rig_firefox: 2, rig_webkit: 4, rig_webkit_phone: 5, film_webkit: 2, screens_chromium: 3 };
   // #1933 (103a): `fast` was Vitest shards, its blobs going to fast_coverage, not browser_report.
   // #2128: the node chunks replace those shards and chunks use no `parallel:` (see the next test).
-  const SHARDED = { ...BROWSER_SHARDED };
+  // #2166: `smoke` is two chunks (`parallel: 2`), each with its own stack; its artefact is the Playwright report, not a blob.
+  const SHARDED = { ...BROWSER_SHARDED, smoke: 2 };
   const inputsJson = () => JSON.parse(readFileSync(new URL("./ci/job-inputs.json", import.meta.url), "utf8"));
   const parallelOf = (name) => allBlocks.get(name).match(/^ {2}parallel: (\S+)\s*(?:#.*)?$/mu)?.[1];
 
@@ -3905,8 +3906,9 @@ describe("nightly browser slots and starved-run messages (#1921)", () => {
     }
   });
 
-  it.each(STACK_JOBS)("%s keeps resource_group heavy-%s", (name) => {
-    expect(groupOf(name)).toBe(`heavy-${name}`);
+  // #2166: each `smoke` chunk has its own group, so chunk 1 queues behind an earlier pipeline's chunk 1 only.
+  it.each(STACK_JOBS)("%s keeps its own resource_group", (name) => {
+    expect(groupOf(name)).toBe(name === "smoke" ? "heavy-smoke-$CI_NODE_INDEX" : `heavy-${name}`);
   });
 
   it.each(STACK_JOBS)("%s caps the suite under its own timeout and names #1921", (name) => {
@@ -3982,8 +3984,9 @@ describe("smoke job timeouts (#1943, owner decision 83a)", () => {
   });
 
   // #2165: smoke_webkit runs both devices and takes the lower of the two pairs it had (25m suite, 33m job); nothing is raised.
-  it("pins the smoke timeouts to 43m and 33m (#1943, owner decision 83a; #2165)", () => {
-    expect(timeoutText("smoke")).toBe("43m");
+  // #2166: smoke is two chunks and its suite cap goes from 35m to 25m, so its job limit from 43m to 33m.
+  it("pins the smoke timeouts to 33m for both (#1943, owner decision 83a; #2165, #2166)", () => {
+    expect(timeoutText("smoke")).toBe("33m");
     expect(timeoutText("smoke_webkit")).toBe("33m");
   });
 

@@ -79,7 +79,9 @@ function repo({ changelog = GOOD_CHANGELOG, index = GOOD_INDEX, notesFile = true
 // candidate turned down for a path that reaches the browsers.
 const SOURCE_SHA = "a".repeat(40);
 const pipelineRef = (id, sha = SOURCE_SHA) => ({ id, url: `https://gitlab.example.test/ai/orbit/-/pipelines/${id}`, sha });
-const jobsOf = (names, status = "success") => names.map((job) => ({ job, status }));
+// #2166: smoke is two chunks, `smoke 1/2` and `smoke 2/2`; the helpers below name a gate and get its jobs.
+const SMOKE_CHUNKS = ["smoke 1/2", "smoke 2/2"];
+const jobsOf = (names, status = "success") => names.flatMap((name) => (name === "smoke" ? SMOKE_CHUNKS : [name])).map((job) => ({ job, status }));
 function exactGates({ id = 500, jobs = jobsOf(["screens_chromium", "smoke", ...FAST_GATES]) } = {}) {
   return {
     browser: { pipeline: pipelineRef(id), match: "exact", unreachable: [], jobs },
@@ -406,7 +408,7 @@ describe("no secret value in any message", () => {
 // A gate job that printed `skipped: ...` exits 0 and shows as success, but is
 // no evidence; its log, read at GET /jobs/<id>/trace, says so.
 describe("slowGates lookup: a skipped gate job is not evidence (#2124)", () => {
-  const GATES = ["screens_chromium", "smoke", ...FAST_GATES];
+  const GATES = ["screens_chromium", ...SMOKE_CHUNKS, ...FAST_GATES];
   const CHUNK = FAST_GATES[0]; // fast_coverage, the one fast gate (#2128 step 3)
   const SYSTEM_SKIP = "skipped: no system-risk change, and this is neither a delivery push nor the promotion gate";
   const LANE_SKIP = "skipped: nightly_idle";
@@ -481,7 +483,8 @@ describe("slowGates lookup: a skipped gate job is not evidence (#2124)", () => {
     server = undefined;
   });
 
-  const gates = (overrides = {}) => GATES.map((name) => ({ name, ...(overrides[name] ?? {}) }));
+  // An override named `smoke` applies to both chunks; one named `smoke 2/2` to that chunk alone.
+  const gates = (overrides = {}) => GATES.map((name) => ({ name, ...(overrides[name] ?? overrides[name.replace(/ \d+\/\d+$/u, "")] ?? {}) }));
   const idleNight = (id) => ({ id, jobs: [{ name: "classify" }, ...gates(Object.fromEntries(GATES.map((name) => [name, { log: `${OK_LOG}${LANE_SKIP}\n` }])))] });
   const failedRun = (id) => ({ id, jobs: gates({ screens_chromium: { status: "failed" } }) });
   const passingRun = (id) => ({ id, jobs: gates() });
@@ -629,7 +632,7 @@ describe("slowGates lookup: a skipped gate job is not evidence (#2124)", () => {
       await serve([{ id: 400, jobs: gates({ smoke: { log: bodyOf(CAP + 1024) } }) }, passingRun(300)]);
       const { evidence, stderr } = await lookup();
       expect(evidence.browser.pipeline.id).toBe(300);
-      expect(stderr).toMatch(/pipeline 400 not accepted for .*: the log of smoke could not be read \(.*byte cap\)/u);
+      expect(stderr).toMatch(/pipeline 400 not accepted for .*: the log of smoke \d\/2 could not be read \(.*byte cap\)/u);
     });
 
     it("counts a gate job whose log is just under the cap", async () => {
@@ -666,7 +669,7 @@ describe("slowGates lookup: a skipped gate job is not evidence (#2124)", () => {
       return (await lookup()).check;
     };
 
-    it.each(["screens_chromium", "smoke"])("counts %s as passed, naming the quarantined failure, when it failed with allow_failure true", async (gate) => {
+    it.each(["screens_chromium", ...SMOKE_CHUNKS])("counts %s as passed, naming the quarantined failure, when it failed with allow_failure true", async (gate) => {
       const result = await checkFor({ [gate]: quarantined });
       expect(result.ok).toBe(true);
       expect(result.message).toContain(`${gate} passed with quarantined failures`);
@@ -675,12 +678,12 @@ describe("slowGates lookup: a skipped gate job is not evidence (#2124)", () => {
     it.each([
       ["screens_chromium", { status: "failed", allow_failure: false }],
       ["screens_chromium", { status: "failed" }],
-      ["smoke", { status: "failed", allow_failure: false }],
-      ["smoke", { status: "failed" }],
+      ["smoke 1/2", { status: "failed", allow_failure: false }],
+      ["smoke 2/2", { status: "failed" }],
     ])("stays red for %s failed with %j", async (gate, spec) => {
       const result = await checkFor({ [gate]: spec });
       expect(result.ok).toBe(false);
-      expect(result.message).toContain(`${gate} is failed`);
+      expect(result.message).toContain(`${gate.replace(/ \d+\/\d+$/u, "")} is failed`);
     });
 
     it("stays red when fast_coverage failed with allow_failure true (only the browser gates have a quarantine exit)", async () => {
@@ -772,6 +775,51 @@ describe("check: slow-gates-green", () => {
     });
   });
 
+  // #2166 point 19: smoke is two chunks, `smoke 1/2` and `smoke 2/2`; both must be green, and they must agree on the total.
+  describe("smoke in two chunks (#2166)", () => {
+    const gatesWith = (chunks) => exactGates({ jobs: [...jobsOf(["screens_chromium"]), ...chunks, ...jobsOf(FAST_GATES)] });
+
+    it("passes when both chunks are green, with today's sentence", async () => {
+      const result = await check(gatesWith(jobsOf(SMOKE_CHUNKS)));
+      expect(result.ok).toBe(true);
+      expect(result.message).toBe(SUCCESS);
+    });
+
+    it.each(SMOKE_CHUNKS)("fails when %s failed, naming smoke", async (red) => {
+      const chunks = jobsOf(SMOKE_CHUNKS).map((job) => (job.job === red ? { ...job, status: "failed" } : job));
+      const result = await check(gatesWith(chunks));
+      expect(result.ok).toBe(false);
+      expect(result.message).toContain("smoke");
+      expect(result.message).toContain("failed");
+    });
+
+    it.each(SMOKE_CHUNKS)("fails when %s is absent, though the other is green", async (missing) => {
+      const result = await check(gatesWith(jobsOf(SMOKE_CHUNKS.filter((name) => name !== missing))));
+      expect(result.ok).toBe(false);
+      expect(result.message).toContain("smoke");
+      expect(result.message).toContain(`${missing} did not run`);
+    });
+
+    it("fails when a chunk was cancelled, skipped or still running", async () => {
+      for (const status of ["canceled", "skipped", "running"]) {
+        const chunks = jobsOf(SMOKE_CHUNKS).map((job) => (job.job === SMOKE_CHUNKS[1] ? { ...job, status } : job));
+        expect((await check(gatesWith(chunks))).ok, status).toBe(false);
+      }
+    });
+
+    it("fails when the chunks disagree about the total", async () => {
+      const result = await check(gatesWith(jobsOf(["smoke 1/2", "smoke 2/3"])));
+      expect(result.ok).toBe(false);
+      expect(result.message).toMatch(/smoke has chunks of different totals/u);
+    });
+
+    it("fails for a single job named smoke, which is neither chunk", async () => {
+      const result = await check(gatesWith([{ job: "smoke", status: "success" }]));
+      expect(result.ok).toBe(false);
+      expect(result.message).toContain("smoke 1/2 did not run");
+    });
+  });
+
   it("passes on an earlier browser run when the change cannot reach it, naming both pipelines and the paths", async () => {
     const browser = relaxedBrowser();
     const fast = exactFast();
@@ -786,7 +834,7 @@ describe("check: slow-gates-green", () => {
   });
 
   it("fails on a red relaxed browser pipeline, naming it and the job, and says to fix it on dev", async () => {
-    const browser = relaxedBrowser({ jobs: [{ job: "screens_chromium", status: "success" }, { job: "smoke", status: "failed" }] });
+    const browser = relaxedBrowser({ jobs: [{ job: "screens_chromium", status: "success" }, { job: "smoke 1/2", status: "success" }, { job: "smoke 2/2", status: "failed" }] });
     const result = await check({ browser, fast: exactFast(), rejected: null, unread: null });
     expect(result.ok).toBe(false);
     expect(result.message).toContain(String(browser.pipeline.id));

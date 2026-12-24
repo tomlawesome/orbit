@@ -115,6 +115,10 @@ beforeEach(() => {
     `ORBIT_INPUTS_SCREENS_CHROMIUM_2_3=${KEY}`,
     `ORBIT_INPUTS_SCREENS_CHROMIUM_3_3=${KEY}`,
     `ORBIT_SOURCE_SMOKE=${SOURCE}`,
+    // #2166: smoke is two chunks. classify publishes the job's source key; the per-chunk names are here too,
+    // so these tests hold whichever of the two the lookup reads.
+    `ORBIT_SOURCE_SMOKE_1_2=${SOURCE}`,
+    `ORBIT_SOURCE_SMOKE_2_2=${SOURCE}`,
     "",
   ].join("\n"));
   writeFileSync(outFile, "");
@@ -428,34 +432,83 @@ describe("the image jobs' keys", () => {
   const environmentWithImage = (overrides = {}) =>
     environment({ ORBIT_IMAGE_CONTENT_ID: CONTENT_ID, ...overrides });
   const smokeKey = () => compositeKey("smoke", SOURCE, CONTENT_ID);
+  // #2166: smoke is `smoke 1/2` and `smoke 2/2`; both carry the one key, under their own variables, and nothing is
+  // written under the bare name.
+  const expectChunkKeys = () => {
+    expect(emittedImage()).toContain(`ORBIT_INPUTS_SMOKE_1_2=${smokeKey()}`);
+    expect(emittedImage()).toContain(`ORBIT_INPUTS_SMOKE_2_2=${smokeKey()}`);
+    expect(emittedImage()).not.toMatch(/^ORBIT_INPUTS_SMOKE=/mu);
+  };
 
   it("finishes each key from the source key and the image content ID", async () => {
     await start({ pipelines: [] });
 
     await run({ env: environmentWithImage(), envFile, artefact: "image", outFile, now: NOW, log });
 
-    expect(emittedImage()).toContain(`ORBIT_INPUTS_SMOKE=${smokeKey()}`);
+    expectChunkKeys();
     // classify's own file is left alone: the two are separate artefacts.
     expect(emitted()).not.toContain("ORBIT_INPUTS_SMOKE");
   });
 
   it("stands on a run whose evidence names that finished key", async () => {
     await start({
-      pipelines: [{ id: 299, ref: "dev", jobs: [passed(9001, "smoke")] }],
-      evidence: { 9001: { smoke: { inputs: compositeKey("smoke", SOURCE, CONTENT_ID), job_id: 9001 } } },
+      pipelines: [{ id: 299, ref: "dev", jobs: [passed(9001, "smoke 1/2")] }],
+      evidence: { 9001: { "smoke-1-2": { inputs: compositeKey("smoke", SOURCE, CONTENT_ID), job_id: 9001 } } },
     });
 
     await run({ env: environmentWithImage(), envFile, artefact: "image", outFile, now: NOW, log });
 
-    expect(emittedImage()).toContain("ORBIT_REUSE_SMOKE=9001");
+    // The chunk that passed stands, by its own name; the other runs; nothing is decided for the whole job (#2166 point 18).
+    expect(emittedImage()).toContain("ORBIT_REUSE_SMOKE_1_2=9001");
+    expect(emittedImage()).not.toMatch(/ORBIT_REUSE_SMOKE_2_2|ORBIT_REUSE_SMOKE=/u);
+    expect(lines()).toContain("smoke 2/2: runs");
+    expect(seen.paths).toContain("/api/v4/projects/49/jobs/9001/artifacts/ci-evidence/smoke-1-2.json");
+  });
+
+  it("stands on both chunks when each passed with its own evidence, and on neither by the other's evidence (#2166 point 18)", async () => {
+    await start({
+      pipelines: [{ id: 299, ref: "dev", jobs: [passed(9001, "smoke 1/2"), passed(9002, "smoke 2/2")] }],
+      evidence: {
+        9001: { "smoke-1-2": { inputs: smokeKey(), job_id: 9001 } },
+        9002: { "smoke-2-2": { inputs: smokeKey(), job_id: 9002 } },
+      },
+    });
+
+    await run({ env: environmentWithImage(), envFile, artefact: "image", outFile, now: NOW, log });
+
+    expect(emittedImage()).toContain("ORBIT_REUSE_SMOKE_1_2=9001");
+    expect(emittedImage()).toContain("ORBIT_REUSE_SMOKE_2_2=9002");
+  });
+
+  it("runs chunk 2 when only chunk 1's pass is on record, and when chunk 2's job carries chunk 1's evidence file", async () => {
+    await start({
+      pipelines: [{ id: 299, ref: "dev", jobs: [passed(9002, "smoke 2/2")] }],
+      evidence: { 9002: { "smoke-1-2": { inputs: smokeKey(), job_id: 9002 } } },
+    });
+
+    await run({ env: environmentWithImage(), envFile, artefact: "image", outFile, now: NOW, log });
+
+    expect(emittedImage()).not.toMatch(/ORBIT_REUSE_SMOKE/u);
+  });
+
+  it("does not stand on the old single smoke job's pass for either chunk (#2166 point 18)", async () => {
+    await start({
+      pipelines: [{ id: 299, ref: "dev", jobs: [passed(9001, "smoke")] }],
+      evidence: { 9001: { smoke: { inputs: smokeKey(), job_id: 9001 } } },
+    });
+
+    await run({ env: environmentWithImage(), envFile, artefact: "image", outFile, now: NOW, log });
+
+    expect(emittedImage()).not.toMatch(/ORBIT_REUSE_SMOKE(?!_WEBKIT|_LOCAL)/u);
+    expect(seen.paths.filter((path) => path.endsWith("/ci-evidence/smoke.json")), "no read of an evidence file named smoke").toEqual([]);
   });
 
   // A different image is a different thing under test, whatever the checkout
   // says. This is the axis the deny-list for src/** and web/** rests on.
   it("does not stand on a run of the same source against another image", async () => {
     await start({
-      pipelines: [{ id: 299, jobs: [passed(9001, "smoke")] }],
-      evidence: { 9001: { smoke: { inputs: compositeKey("smoke", SOURCE, "another-content-id"), job_id: 9001 } } },
+      pipelines: [{ id: 299, jobs: [passed(9001, "smoke 1/2")] }],
+      evidence: { 9001: { "smoke-1-2": { inputs: compositeKey("smoke", SOURCE, "another-content-id"), job_id: 9001 } } },
     });
 
     await run({ env: environmentWithImage(), envFile, artefact: "image", outFile, now: NOW, log });
@@ -466,13 +519,13 @@ describe("the image jobs' keys", () => {
   // Delivery pipelines are where the evidence the merge requests stand on comes
   // from, so the keys have to be written even where nothing is looked up.
   it("writes the keys on a delivery pipeline, which consumes nothing", async () => {
-    await start({ pipelines: [{ id: 299, jobs: [passed(9001, "smoke")] }] });
+    await start({ pipelines: [{ id: 299, jobs: [passed(9001, "smoke 1/2")] }] });
 
     await run({
       env: environmentWithImage({ CI_PIPELINE_SOURCE: "push" }), envFile, artefact: "image", outFile, now: NOW, log,
     });
 
-    expect(emittedImage()).toContain(`ORBIT_INPUTS_SMOKE=${smokeKey()}`);
+    expectChunkKeys();
     expect(emittedImage()).not.toContain("ORBIT_REUSE_SMOKE");
     expect(seen.paths).toEqual([]);
   });
@@ -484,7 +537,7 @@ describe("the image jobs' keys", () => {
       env: environmentWithImage({ ORBIT_REUSE: "off" }), envFile, artefact: "image", outFile, now: NOW, log,
     });
 
-    expect(emittedImage()).toContain(`ORBIT_INPUTS_SMOKE=${smokeKey()}`);
+    expectChunkKeys();
   });
 
   // No content ID means no artefact axis, so there is no key any of the six can
@@ -520,7 +573,7 @@ describe("the image jobs' keys", () => {
     await run({ env: environmentWithImage(), envFile, artefact: "image", outFile, now: NOW, log });
 
     expect(emittedImage()).toBe("");
-    expect(lines()).toContain("smoke: classify published no source key");
+    expect(lines()).toMatch(/smoke( 1\/2)?: classify published no source key/u);
   });
 });
 
