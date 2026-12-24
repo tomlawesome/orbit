@@ -2,9 +2,8 @@ import { sessionCookieName, setSessionCookie } from "@/lib/auth/cookies";
 import { AuthError, PasswordChangeRequiredError } from "@/lib/auth/errors";
 import { authErrorResponse } from "@/lib/auth/http";
 import { issuePasswordChangeHold } from "@/lib/auth/password-change-hold";
-import { assertPasswordBounds, hashPassword } from "@/lib/auth/password";
+import { assertPasswordBounds, hashNewPassword } from "@/lib/auth/password";
 import { assertSameOrigin, createSession, deleteSessionToken } from "@/lib/auth/session";
-import { VerificationGateRefusedError } from "@/lib/auth/verification-gate";
 import { getAuthConfig } from "@/lib/env";
 import { assertNotRefusedPassword, consumeSetupToken, setupTokenOwner } from "@/server/local-credentials";
 import { readLenientJson } from "@/server/http/body";
@@ -49,15 +48,7 @@ export const POST = api(
     const owner = await setupTokenOwner(token);
     if (owner) await assertNotRefusedPassword(owner, password);
 
-    let passwordHash;
-    try {
-      passwordHash = await hashPassword(password);
-    } catch (error) {
-      if (error instanceof VerificationGateRefusedError) {
-        throw new AuthError("too_many_attempts", "Too many attempts at once; try again shortly", 429);
-      }
-      throw error;
-    }
+    const passwordHash = await hashNewPassword(password);
 
     const consumed = await consumeSetupToken(token, passwordHash);
 

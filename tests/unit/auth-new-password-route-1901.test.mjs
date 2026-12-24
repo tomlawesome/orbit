@@ -19,7 +19,7 @@ const mocks = vi.hoisted(() => ({
   clearPasswordChangeCookie: vi.fn(),
   completePasswordRenewal: vi.fn(),
   assertNotRefusedPassword: vi.fn(),
-  hashPassword: vi.fn(),
+  hashNewPassword: vi.fn(),
   createSession: vi.fn(),
   deleteSessionToken: vi.fn(),
   setSessionCookie: vi.fn(),
@@ -31,7 +31,7 @@ vi.mock("orbit/lib/auth/cookies", () => ({
 }));
 vi.mock("orbit/lib/auth/password", async (importOriginal) => ({
   ...(await importOriginal()),
-  hashPassword: mocks.hashPassword,
+  hashNewPassword: mocks.hashNewPassword,
 }));
 vi.mock("orbit/lib/auth/password-change-hold", () => ({
   openPasswordChangeHold: mocks.openPasswordChangeHold,
@@ -83,7 +83,7 @@ beforeEach(() => {
   mocks.getAuthConfig.mockReturnValue(config);
   mocks.openPasswordChangeHold.mockResolvedValue({ userId: "u1", requiredAt: REQUIRED_AT });
   mocks.assertNotRefusedPassword.mockResolvedValue(undefined);
-  mocks.hashPassword.mockResolvedValue("hash");
+  mocks.hashNewPassword.mockResolvedValue("hash");
   mocks.completePasswordRenewal.mockImplementation(async () => { calls.push("save"); return { replaced: true }; });
   mocks.createSession.mockImplementation(async () => { calls.push("mint"); return { token: "new-token" }; });
   mocks.deleteSessionToken.mockImplementation(async () => { calls.push("delete-old"); });

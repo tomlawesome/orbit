@@ -21,7 +21,7 @@ const mocks = vi.hoisted(() => {
     oidc: ["discoverProvider", "completeAuthorization"],
     provision: ["provisionIdentity"],
     recentAuth: ["completeStepUp", "requireRecentAuthentication"],
-    password: ["hashPassword"],
+    password: ["hashNewPassword"],
     logout: ["providerLogoutFor"],
     credentials: ["verifyCredential", "assertNotRefusedPassword", "completePasswordRenewal", "consumeSetupToken", "setupTokenOwner", "createLocalUser",
       "listMethods", "unlinkLocal", "unlinkIdentity", "hasLocalCredential", "setPassword", "hasAnyLocalCredential", "linkIdentity"],
@@ -122,7 +122,7 @@ beforeEach(() => {
   mocks.discoverProvider.mockResolvedValue({ issuer: "https://provider.example", authorization_endpoint: "https://provider.example/authorize" });
   mocks.completeAuthorization.mockResolvedValue({ identity: { subject: "sub" }, idToken: "id-token" });
   mocks.provisionIdentity.mockResolvedValue({ id: "u1", disabledAt: null });
-  mocks.hashPassword.mockResolvedValue("a hash");
+  mocks.hashNewPassword.mockResolvedValue("a hash");
   mocks.verifyCredential.mockResolvedValue({ outcome: "verified", userId: "u1" });
   mocks.secondFactorConfigured.mockResolvedValue(true);
   mocks.startSignInApproval.mockResolvedValue({ claim: "the-claim", expiresAt: EXPIRES, canResendAt: RESEND, limited: false });
