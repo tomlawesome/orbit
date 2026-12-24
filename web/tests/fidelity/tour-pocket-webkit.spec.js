@@ -7,6 +7,7 @@ import { installRingFaults } from "./ring-faults.js";
 import { finiteCssEnded, settledOnClock } from "./clock-settle.js";
 import { installPillMotion, PILL_ARRIVE_MS, restedPill } from "./pill-motion.js";
 import { APP } from "./pocket-states.js";
+import { turnTourOn } from "./tour-switch.js";
 
 
 /*
@@ -300,6 +301,7 @@ async function openFilm(page, { fakeClock = true } = {}) {
   if (fakeClock) { await page.clock.install(); CLOCKED.add(page); }
   page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
   page.on("pageerror", (error) => errors.push(error.message));
+  await turnTourOn(page);
   await installFilmEnded(page);
   await installRingFaults(page);
   await installPillMotion(page);

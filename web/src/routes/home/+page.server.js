@@ -71,7 +71,7 @@ async function homeView(fetch) {
 
 /**
  * @param {typeof globalThis.fetch} fetch
- * @returns {Promise<import("orbit/server/system-status").SystemStatus | null>}
+ * @returns {Promise<import("orbit/lib/contract").SystemStatus | null>}
  */
 async function systemStatusView(fetch) {
   try {

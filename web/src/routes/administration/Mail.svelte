@@ -104,7 +104,13 @@
   const test = (which, place) => s.run(`test-${which}`, place, async (on, _say, _quiet, put) => {
     const result = await runMailTest(which, { card: /** @type {any} */ (on), reread: s.reread });
     if (on.problem || !result) return;
-    const good = testVerdict(result).tone !== "over";
+    const { tone, reason } = testVerdict(result);
+    /* Another test is out, so this one never ran and proves nothing. */
+    if (tone === "up") {
+      put({ text: `${spoken(reason)}.`, bad: false });
+      return;
+    }
+    const good = tone === "ok";
     put({ text: good ? "The test passed just now." : `The test failed just now. ${refusedWhy(result)}`, bad: !good });
   });
   const DAY = 86_400_000;
@@ -126,7 +132,7 @@
       action: "set", expectedVersion: sending?.version ?? null, via, senderName, senderAddress,
       ...(via === "account" ? { host: host.trim(), port: Number(port), security, user, password } : {}),
     }, {
-      card: /** @type {any} */ (on), reread: s.reread, landed: (closes) => { if (closes) s.close("sending"); }, shown: (value) => s.show("sending", value), wake: say,
+      card: /** @type {any} */ (on), reread: s.reread, landed: (closes) => { if (closes) s.close("sending"); }, shown: (value) => s.show("sending", value, "sending"), wake: say,
     });
     refuse("sending", on);
   });
@@ -201,7 +207,7 @@
           <button class="ad-btn ad-main" type="button" aria-busy={s.busy("resume")} onclick={resume}>resume</button>
         {/if}
         {#if mailbox.hasPassword}
-          <button class="ad-btn" type="button" aria-busy={s.busy("test-mailbox")} onclick={() => test("mailbox", "mailbox")}>test this mailbox</button>
+          <button class="ad-btn" type="button" aria-busy={s.busy("test-mailbox")} onclick={() => test("mailbox", "mailbox")}>{s.busy("test-mailbox") ? "checking…" : "test this mailbox"}</button>
         {/if}
         <button class="ad-btn" class:ad-main={!mailbox.hasPassword || Boolean(collecting)} id="ad-act-mailbox" type="button" onclick={openMailbox}>{mailbox.hasPassword ? "change mailbox…" : "set up the mailbox"}</button>
       </div>
@@ -214,7 +220,7 @@
           <Said place="pause" />
           {#if mailbox.hasPassword}
             {#if s.form === "mbpw"}
-              <ActForm id="mbpw" go="check and save" intro="Orbit signs in with it once before saving." onsubmit={newPassword}>
+              <ActForm id="mbpw" go="check and save" going="checking…" intro="Orbit signs in with it once before saving." onsubmit={newPassword}>
                 <Field label="New mailbox password" type="password" bind:value={s.draft.mailboxPassword} autocomplete="new-password" required />
               </ActForm>
             {:else}
@@ -222,7 +228,7 @@
             {/if}
           {/if}
           <Said place="mbpw" />
-          <Act id="probe" name="Run the setup check" what="Tests that forwarded mail finds the right system" onclick={probe} />
+          <Act id="probe" name="Run the setup check" what={s.busy("probe") ? "Checking…" : "Tests that forwarded mail finds the right system"} onclick={probe} />
           <Said place="probe" />
           {#if failedHalvesOf(mailbox.health).length}
             <p class="ad-say ad-res"><span class="ad-dot ad-bad"></span><span>{failedHalvesOf(mailbox.health).map(sentence).join(". ")}. The server log says why.</span></p>
@@ -279,6 +285,7 @@
       <NotRead name="Sending" what="the sending settings" />
     {:else if s.form === "sending"}
       <SendingForm onsubmit={save} />
+      <Said place="sending" />
     {:else if sending}
       <p class="ad-say">
         {#if !sending.configured}<span class="ad-dot ad-off"></span><span>Not set up. Orbit can’t send invites, reminders or address checks yet.</span>
@@ -292,7 +299,7 @@
         <p class="ad-say"><span class="ad-dot ad-off"></span><span>These settings were copied from .env-orbit{sending.setAt ? ` on ${dayLong(sending.setAt)}` : ""}. The SMTP lines in that file can go now. <a class="ad-inline" href={SENDING_HOW_HREF.replace("#outgoing-mail", "#moving-off-the-smtp-lines")} target="_blank" rel="noopener noreferrer">How ↗</a></span></p>
       {/if}
       <div class="ad-btns">
-        {#if chosen}<button class="ad-btn" type="button" aria-busy={s.busy("test-relay")} onclick={() => test("relay", "sending")}>test outgoing mail</button>{/if}
+        {#if chosen}<button class="ad-btn" type="button" aria-busy={s.busy("test-relay")} onclick={() => test("relay", "sending")}>{s.busy("test-relay") ? "checking…" : "test outgoing mail"}</button>{/if}
         <button class="ad-btn" class:ad-main={sending.configured ? stopped : mailbox?.configured || view.failed.relay} id="ad-act-sending" type="button" onclick={openSending}>{sending.configured ? "change sending…" : "set up sending"}</button>
       </div>
       <Said place="sending" />

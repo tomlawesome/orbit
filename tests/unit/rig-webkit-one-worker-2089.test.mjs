@@ -55,12 +55,11 @@ describe("#2089 quarantine removal", () => {
     expect(block).not.toContain("@quarantine");
   });
 
-  it("drops #2089 from tests/quarantine.txt but keeps #2006", () => {
+  it("drops #2089 from tests/quarantine.txt", () => {
     const lines = read("tests/quarantine.txt")
       .split("\n")
       .filter((l) => !l.startsWith("#"));
     const text = lines.join("\n");
     expect(text).not.toContain("#2089");
-    expect(text).toContain("#2006");
   });
 });

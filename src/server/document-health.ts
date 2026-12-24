@@ -238,7 +238,7 @@ export async function getDocumentHealth(): Promise<DocumentHealth> {
       getDb().select({ count: sql<number>`count(*)` }).from(documentJobs).where(sql`${documentJobs.kind} = 'scan' and ${documentJobs.status} = 'retry'`),
       getDb().select({ count: sql<number>`count(*)` }).from(documentJobs).where(sql`${documentJobs.kind} = 'scan' and ${documentJobs.status} = 'failed'`),
       getDb().select({ count: sql<number>`count(*)` }).from(documentStagingObjects).where(eq(documentStagingObjects.status, "purge_pending")),
-      getDb().select({ expiresAt: sql<Date | null>`min(${documentStagingObjects.recoveryExpiresAt})` }).from(documentStagingObjects),
+      getDb().select({ expiresAt: sql<Date | null>`min(${documentStagingObjects.recoveryExpiresAt})`.mapWith(documentStagingObjects.recoveryExpiresAt) }).from(documentStagingObjects),
       // An absent profile is a design state, so it is never probed at all.
       model === undefined ? Promise.resolve(null) : pingExtractionModel(),
       getDb().select({ bytes: sql<number>`coalesce(sum(${documentPreviews.ciphertextSize}), 0)` }).from(documentPreviews).where(eq(documentPreviews.status, "drawn")),
@@ -265,7 +265,7 @@ export async function getDocumentHealth(): Promise<DocumentHealth> {
       modelExtraction,
       quota: { usedBytes: Number(usage[0]?.bytes ?? 0), limitBytes: config.instanceQuotaBytes },
       worker,
-      scanRecovery: { retrying: Number(retrying[0]?.count ?? 0), failed: Number(failed[0]?.count ?? 0), purgePending: Number(purgePending[0]?.count ?? 0), nextExpiryAt: nextExpiry[0]?.expiresAt?.toISOString?.() ?? null },
+      scanRecovery: { retrying: Number(retrying[0]?.count ?? 0), failed: Number(failed[0]?.count ?? 0), purgePending: Number(purgePending[0]?.count ?? 0), nextExpiryAt: nextExpiry[0]?.expiresAt?.toISOString() ?? null },
       previewBytes: Number(previewBytes[0]?.bytes ?? 0),
       previewsPending: Number(previewsPending[0]?.count ?? 0),
       metadata,

@@ -233,7 +233,7 @@ describe.each(LAYOUTS)("%s", (layout) => {
       const s = await screen.open({ phone, scene: { previews: {} } });
       await s.section("Documents");
       await s.press("Recent jobs");
-      expect(s.has("The 25 most recent are kept.")).toBe(true);
+      expect(s.has("The 25 most recent are shown.")).toBe(true);
       expect(s.text()).not.toMatch(/Page previews:|not yet drawn|waiting is unknown|none waiting/);
     });
 

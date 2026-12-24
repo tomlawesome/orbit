@@ -19,7 +19,7 @@
   const contact = $derived(view.contact);
   /** @param {Parameters<typeof setContact>[1]} partial */
   const save = (partial) => s.run("co", "co", (card, say) => setContact(contact, partial, {
-    card, reread: s.reread, landed: () => { s.close("co"); }, shown: (value) => s.show("contact", value), wake: partial.action === "set" ? valueSaved("the public contact is saved", say) : say,
+    card, reread: s.reread, landed: () => { s.close("co"); }, shown: (value) => s.show("contact", value, "co"), wake: partial.action === "set" ? valueSaved("the public contact is saved", say) : say,
   }));
   const version = $derived(view.health?.build ? `Orbit ${buildLineOf(view.health.build)}`
     : (view.instance ?? "").split(" · self-hosted")[0].replace(/^ORBIT v?/, "Orbit ").replace(/CHANNEL |REVISION /g, ""));
@@ -49,7 +49,7 @@
     {:else if contact}
       <Setting id="co" name="Public contact" what="Who to ask when someone can’t sign in" label={contact.address ? "change public contact" : "set public contact"}
                value={contact.address ?? "not set"} words={contact.address ? "change…" : "set…"} draft={() => ({ address: contact.address ?? "" })}>
-        <ActForm id="co" go="save" intro="Shown to people who can’t sign in, so they know who to ask. Anyone can read it, signed in or not."
+        <ActForm id="co" go="save" going="saving…" intro="Shown to people who can’t sign in, so they know who to ask. Anyone can read it, signed in or not."
                  onsubmit={() => save({ action: "set", address: s.draft.address.trim() })}>
           <Field label="Address" type="email" bind:value={s.draft.address} placeholder="help@example.com" autocomplete="off" required />
           {#snippet extra()}

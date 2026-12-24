@@ -11,6 +11,7 @@
  * endpoint landed, so the gate still measures the port rather than the data.
  */
 export const settingsFixture = {
+  /** @type {Pick<import("orbit/lib/contract").ReminderSettings, "emailEnabled" | "firstWarning" | "finalWarning" | "outboundMail">} */
   reminders: {
     emailEnabled: true,
     firstWarning: "14 days before closest approach",
@@ -30,6 +31,7 @@ export const settingsFixture = {
  * `DEFAULT_FIRST_WARNING_DAYS`/`DEFAULT_FINAL_WARNING_DAYS`, the same numbers
  * the server's own labels are built from, so the sentences and the pair here
  * cannot disagree.
+ * @type {import("orbit/lib/contract").RemindersAnswer}
  */
 export const REMINDERS_FIXTURE = {
   reminders: {
@@ -43,24 +45,12 @@ export const REMINDERS_FIXTURE = {
 };
 
 /**
- * "Sent to you lately" (#1003, owner-decisions §20) under the gate ONLY.
- *
- * There is no read of `notification_deliveries` for the signed-in user yet:
- * no route answers it and the seam has no reader, so the live screen says it
- * cannot show the list rather than showing an empty one. These rows are the
- * shape #1003's build names (newest first, at most five; the item, which
- * warning, which channel, when, and a failed or retrying send's plain reason)
- * so the phone layout can be drawn and photographed before the read exists.
- * The item ids are the workspace fixture's own, so each row leads somewhere.
- *
- * @typedef {{
- *   id: string, itemId: string, itemName: string,
- *   warning: "first" | "final", daysBefore: number,
- *   channel: "email" | "push", status: "sent" | "retry" | "failed",
- *   reason: ?string, at: string,
- * }} SentRow
+ * "Sent to you lately" (#1003, owner-decisions §20): the gate's rows for
+ * `GET /api/settings/sent`, newest first and at most five, so the list can be
+ * photographed. The item ids are the workspace fixture's own, so each row
+ * leads somewhere.
+ * @type {import("orbit/lib/contract").SentNotification[]}
  */
-/** @type {SentRow[]} */
 export const SENT_LATELY_FIXTURE = [
   { id: "nd-1", itemId: "i-smoke", itemName: "Smoke alarm batteries", warning: "final", daysBefore: 3,
     channel: "push", status: "retry", reason: "your phone was offline", at: "2026-08-12T08:00:00.000Z" },
