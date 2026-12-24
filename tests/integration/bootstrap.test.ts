@@ -10,6 +10,7 @@ import {
   hasActiveClaim,
   printClaimNotice,
   setActiveClaimForTests,
+  setBootstrapClockForTests,
 } from "@/lib/auth/bootstrap";
 import { provisionIdentity } from "@/lib/auth/provision";
 import type { VerifiedIdentity } from "@/lib/auth/oidc";
@@ -132,6 +133,7 @@ beforeAll(async () => {
    users, so each one hands the next an unclaimed, empty instance. */
 afterEach(async () => {
   setActiveClaimForTests(undefined);
+  setBootstrapClockForTests(undefined);
   const db = getDb();
   await db.delete(instanceAuthority);
   await db.delete(auditLog);
@@ -173,6 +175,24 @@ describe("an unclaimed instance (ADR-0022)", () => {
     expect(response.status).toBe(403);
     expect(await errorCode(response)).toBe("bootstrap_invalid");
     expect(response.headers.get("set-cookie")).toBeNull();
+  });
+
+  it("answers the right code with the cookie while locked, and a wrong code as any other wrong code", async () => {
+    const claim = generateClaim();
+    setActiveClaimForTests(claim);
+    setBootstrapClockForTests(() => 1_000_000);
+    const wrong = await claimRequest("AAAA-BBBB-CCCC");
+    const wrongBody = await wrong.text();
+    for (let attempt = 0; attempt < 5; attempt += 1) await claimRequest("AAAA-BBBB-CCCC");
+
+    const throttled = await claimRequest("AAAA-BBBB-CCCC");
+    expect(throttled.status).toBe(403);
+    expect(await throttled.text()).toBe(wrongBody);
+    expect(throttled.headers.get("set-cookie")).toBeNull();
+
+    const accepted = await claimRequest(claim.display);
+    expect(accepted.status).toBe(200);
+    expect(readSetCookie(accepted, "orbit-claim")).toBeDefined();
   });
 
   it("says so before a code exists, so a restarted instance cannot be claimed with silence", async () => {

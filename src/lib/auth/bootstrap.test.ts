@@ -16,6 +16,8 @@ import {
   verifyClaim,
 } from "./bootstrap";
 import { sealProof } from "./crypto";
+import { verificationGate } from "./verification-gate";
+import { log } from "../logger";
 
 const config: AuthConfig = {
   appUrl: new URL("https://orbit.example.org"),
@@ -102,21 +104,94 @@ describe("verifying an entered code", () => {
     expect(await verifyClaim("")).toEqual({ accepted: false, refusal: "mismatch" });
   });
 
-  it("locks a guesser out after five free attempts and lets the correct code through again once the penalty lapses", async () => {
+  it("accepts the right code while the backoff is locked, and refuses a wrong one as throttled without logging", async () => {
     const claim = generateClaim();
     setActiveClaimForTests(claim);
     let now = 1_000_000;
     setBootstrapClockForTests(() => now);
 
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      expect(await verifyClaim("WRONG")).toEqual({ accepted: false, refusal: "mismatch" });
+    }
+
+    const warned = vi.spyOn(log, "warn");
+    try {
+      now += 500;
+      expect(await verifyClaim("WRONG")).toEqual({ accepted: false, refusal: "throttled" });
+      expect(warned).not.toHaveBeenCalled();
+    } finally {
+      warned.mockRestore();
+    }
+
+    expect(await verifyClaim(claim.display)).toEqual({ accepted: true });
+  });
+});
+
+describe("the claim backoff", () => {
+  /** A live code and a fake clock the test advances; the sixth failure locks for one second. */
+  function startBackoff() {
+    const claim = generateClaim();
+    setActiveClaimForTests(claim);
+    const clock = { now: 1_000_000 };
+    setBootstrapClockForTests(() => clock.now);
+    return { claim, clock };
+  }
+
+  it("does not move the lock's end when a wrong code is refused while locked", async () => {
+    const { clock } = startBackoff();
+    for (let attempt = 0; attempt < 6; attempt += 1) await verifyClaim("WRONG");
+
+    clock.now += 900;
+    expect(await verifyClaim("WRONG")).toEqual({ accepted: false, refusal: "throttled" });
+    // The first lock was one second from the sixth failure; it still ends there.
+    clock.now += 101;
+    expect(await verifyClaim("WRONG")).toEqual({ accepted: false, refusal: "mismatch" });
+  });
+
+  it("counts a wrong code while not locked and sets the lock from the failure count", async () => {
+    const { clock } = startBackoff();
     for (let attempt = 0; attempt < 5; attempt += 1) {
       expect(await verifyClaim("WRONG")).toEqual({ accepted: false, refusal: "mismatch" });
     }
-    // The sixth is still compared; it is the seventh that meets the penalty.
+    // Sixth failure: one second. Seventh: two.
     expect(await verifyClaim("WRONG")).toEqual({ accepted: false, refusal: "mismatch" });
-    expect(await verifyClaim(claim.display)).toEqual({ accepted: false, refusal: "throttled" });
+    clock.now += 999;
+    expect(await verifyClaim("WRONG")).toEqual({ accepted: false, refusal: "throttled" });
+    clock.now += 2;
+    expect(await verifyClaim("WRONG")).toEqual({ accepted: false, refusal: "mismatch" });
+    clock.now += 1_999;
+    expect(await verifyClaim("WRONG")).toEqual({ accepted: false, refusal: "throttled" });
+    clock.now += 2;
+    expect(await verifyClaim("WRONG")).toEqual({ accepted: false, refusal: "mismatch" });
+  });
 
-    now += 1_001;
+  it("returns to zero failures once a code is accepted", async () => {
+    const { claim, clock } = startBackoff();
+    for (let attempt = 0; attempt < 6; attempt += 1) await verifyClaim("WRONG");
+    clock.now += 1_001;
     expect(await verifyClaim(claim.display)).toEqual({ accepted: true });
+
+    // Five free attempts again, none of them locked, and the right code still passes straight after.
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      expect(await verifyClaim("WRONG")).toEqual({ accepted: false, refusal: "mismatch" });
+    }
+    expect(await verifyClaim(claim.display)).toEqual({ accepted: true });
+  });
+
+  it("compares through the verification gate on the normalised input, also while locked", async () => {
+    const { claim, clock } = startBackoff();
+    for (let attempt = 0; attempt < 6; attempt += 1) await verifyClaim("WRONG");
+    clock.now += 500;
+
+    const gated = vi.spyOn(verificationGate, "run");
+    try {
+      expect(await verifyClaim(claim.display.toLowerCase())).toEqual({ accepted: true });
+      expect(gated).toHaveBeenCalledTimes(1);
+      // The task the gate runs is the comparison itself: it reports a match for this input.
+      await expect(gated.mock.calls[0]![0]()).resolves.toBe(true);
+    } finally {
+      gated.mockRestore();
+    }
   });
 });
 

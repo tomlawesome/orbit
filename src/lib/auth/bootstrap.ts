@@ -55,7 +55,9 @@ const MAX_CLAIM_INPUT_LENGTH = 256;
    one claim per process. It is held in memory rather than in a row: the
    secret it protects is itself only in memory, so a backoff that outlived
    the process would be guarding a code that no longer exists, and a restart
-   already replaces the code it would have been protecting. */
+   already replaces the code it would have been protecting. It slows wrong
+   codes down and never refuses the right one: the code is far too long to
+   guess, and only the operator holds it. */
 
 interface ClaimBackoff {
   failures: number;
@@ -219,20 +221,20 @@ export type ClaimVerdict = { accepted: true } | { accepted: false; refusal: Clai
  * Compares an entered code with the one this process holds, behind the
  * verification gate and the per-process backoff (ADR-0022 §2). Every refusal
  * is the same generic answer at the route: a caller learns whether they got
- * it right and nothing else.
+ * it right and nothing else. The code is compared even while the backoff is
+ * locked, so the right one is always accepted.
  */
 export async function verifyClaim(input: string): Promise<ClaimVerdict> {
   const claim = activeClaim;
   if (!claim) return { accepted: false, refusal: "unavailable" };
 
   const now = clock();
-  if (now < backoff.lockedUntil) return { accepted: false, refusal: "throttled" };
-
   const matched = await verificationGate.run(async () => constantTimeEqual(normaliseClaim(input), claim.normalised));
   if (matched) {
     backoff = { failures: 0, lockedUntil: 0 };
     return { accepted: true };
   }
+  if (now < backoff.lockedUntil) return { accepted: false, refusal: "throttled" };
 
   const failures = backoff.failures + 1;
   const penaltyMs = lockoutMs(failures);
