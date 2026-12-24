@@ -1375,3 +1375,7 @@ timeout on this one case rather than a global raise.
 ## tests/unit/whats-new-routes.test.mjs "GET /api/whats-new > answers the engine's { version, releases }, no-store, for the session's own user and the running version" (host)
 
 - 2026-12-23 · e6a0832de (#1326) · local, full coverage run, load average about 50 · failed after 1.8 s, not a timeout; the run was killed at its two-hour limit before it printed the error, so the cause is unknown. Passed alone, six times with coverage, and in a full run of the unit tests on 65c5506cd. First sighting. Probable cause, found on 2026-12-24 in document-preview-page-route, which failed in 3 of 5 runs: several first imports started at once, before Vitest had registered the mocks. This file had the same shape and was changed with it; delete this heading if it stays quiet.
+
+## src/server/mail-in/imap-worker-fetch-now-1651.test.ts "one check at a time across fetch now and the timer (#1651 review 1) > answers already_running, and runs no second cycle, when fetch now is pressed during a worker tick"
+
+- 2026-12-24 · local, feat/api-1326-s4 on f57824d35 · part 4 of 10 of the unit tests, beside another local test run, load average about 35 · `Hook timed out in 10000ms` while the worker was first imported, then `Cannot read properties of undefined`; the file passed in an earlier run of the same part and alone. First sighting.

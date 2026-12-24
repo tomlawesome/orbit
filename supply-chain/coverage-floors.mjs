@@ -73,5 +73,9 @@ export const floors = {
   // way, 2026-11-04 (functions 75.91): the batch's other lanes added web/src
   // code; the 76 never reached `dev`, so this is the starting value, not a
   // lowering (as #1540)
-  "web/src": { statements: 76, branches: 71, functions: 75, lines: 79 },
+  // raised on the API move's first five slices f57824d35 (#1326): the route
+  // files left web/src for src/server. Measured 81.74, 77.13, 81.90 and 84.97,
+  // src/ and tests/unit/ locally in ten merged parts, Docker off (2026-12-24;
+  // the HEADROOM check); set about a point under, as other work shares it
+  "web/src": { statements: 80, branches: 76, functions: 80, lines: 83 },
 };
