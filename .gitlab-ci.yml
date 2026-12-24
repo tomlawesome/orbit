@@ -3378,9 +3378,10 @@ pocket_measure:
 # question first, so it needs `classify`'s artifacts for ORBIT_LANE: an idle
 # night leaves no logs, and it then says so, files nothing and passes. On a night
 # the lane admits, it fails unless it holds a complete set of logs (every index
-# from 1 to n, one n). A green night leaves no marker and files nothing. A log
-# that names no screen, or a failed filing, fails this job for real, and
-# `nightly_report` files it with the night.
+# from 1 to n, one n), after filing what the chunks that did report found. A
+# green night leaves no marker and files nothing. A log that names no screen, or
+# a failed filing, fails this job for real, and `nightly_report` files it with
+# the night.
 pocket_measure_filing:
   # The chunks' stage, not `maintenance`: `nightly_report` runs
   # `on_failure` in `maintenance` and sees only earlier stages' failures.
@@ -3401,7 +3402,10 @@ pocket_measure_filing:
     - !reference [.backmerge-skip, job_rule]
     - *batch_intake_skip
     - *hotfix_preview_skip
-    - *nightly_browsers
+    # `.nightly_browsers`, run even when a chunk broke: the other chunk's misses
+    # are still filed (#2168).
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $ORBIT_NIGHTLY_BROWSERS == "true"
+      when: always
   needs:
     - job: pocket_measure
       artifacts: true
