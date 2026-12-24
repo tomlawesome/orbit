@@ -314,6 +314,8 @@ function answer(state, url) {
   if ((match = /^repository\/commits\/([0-9a-f]{40})\/merge_requests$/u.exec(route))) {
     return paged((state.ofCommit.get(match[1]) ?? []).map((iid) => state.mergeRequests.get(iid)));
   }
+  if (route === "repository/compare") return reply({ diffs: [] });
+  if (/^jobs\/\d+\/trace$/u.test(route)) return body("the gate ran\n");
   if (route === "merge_requests") return paged([...state.mergeRequests.values()].filter(matching(["source_branch", "target_branch", "state"])));
   if ((match = /^merge_requests\/(\d+)$/u.exec(route))) {
     const found = state.mergeRequests.get(Number(match[1]));
@@ -829,5 +831,31 @@ describe("upgrade-proof never passes on doubt", () => {
     const result = await report(async () => answered());
     expect(result.ok).toBe(false);
     expect(result.message).toContain(UPGRADE_CELLS[0].name);
+  });
+});
+
+describe("the GitLab credential", () => {
+  // A followed redirect would hand the token's header to whichever host it names.
+  // Every real lookup runs, so a new one that asks GitLab is held to this too.
+  it.each([["preview", "slow-gates-green"], ["main", "upgrade-proof"]])("is never sent on a request that would follow a redirect: --target %s", async (target, gitlabCheck) => {
+    const state = world();
+    // What slow-gates-green looks for, on dev's own pipeline.
+    ["screens_chromium", "smoke", "fast_coverage"].forEach((name, at) => state.job(94_000 + at, name, PIPELINE - 1));
+    const calls = [];
+    vi.stubGlobal("fetch", async (input, init) => {
+      const url = new URL(String(input));
+      const gitlab = url.href.startsWith(`${ENV.CI_API_V4_URL}/`);
+      if (gitlab) calls.push({ path: url.pathname, redirect: init?.redirect });
+      return gitlab ? answer(state, url) : refusal(404);
+    });
+    // The registry lookups call docker: the stand-in, never the network.
+    vi.stubEnv("PATH", `${join(root, "bin")}:${process.env.PATH}`);
+    const lookups = realLookups({ repoDir: state.repoDir, target, remote: "origin" });
+    const { results } = await runReadiness({ target, repoDir: state.repoDir, lookups });
+    // It passes, so it made every one of its requests.
+    const asked = results.find(({ id }) => id === gitlabCheck);
+    expect(asked?.ok, asked?.message).toBe(true);
+    expect(calls.length).toBeGreaterThan(0);
+    expect(calls.filter(({ redirect }) => redirect !== "error")).toEqual([]);
   });
 });
