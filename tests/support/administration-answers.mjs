@@ -172,7 +172,7 @@ export const SCENES = {
   keylost: { rotation: { inProgress: true, startedAt: at(3 * 1440), secondKeyLoaded: false } },
   locked: {
     metadata: { ...FINE, locked: true, lockedItems: 14, lockedReceipts: 3 },
-    users: FIVE().map((one) => ({ ...one, email: null, metadataStatus: { email: "metadata_key_unavailable" } })),
+    users: FIVE().map((one) => ({ ...one, email: null, metadataStatus: { email: "metadata_locked" } })),
   },
   damaged: {
     metadata: { ...FINE, damagedValues: 6, damagedItems: 4, damagedReceipts: 1, damagedDocuments: 1 },

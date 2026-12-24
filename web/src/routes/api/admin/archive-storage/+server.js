@@ -63,7 +63,7 @@ const defaults = () => {
           maxTotalGigabytes: [ARCHIVE_TOTAL_GIB_MIN, ARCHIVE_TOTAL_GIB_MAX],
         },
         version: 1,
-        updatedAt: null,
+        updatedAt: "2026-08-13T12:00:00.000Z",
       },
     },
     { headers: { "cache-control": "no-store" } },

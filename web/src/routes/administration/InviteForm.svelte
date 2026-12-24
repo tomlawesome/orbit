@@ -23,7 +23,7 @@
   };
 </script>
 
-<ActForm id="invite" go="send the invite" onsubmit={send} intro={unsent ? "" : "They get an email with a link to set up their account."}>
+<ActForm id="invite" go="send the invite" going="sending…" onsubmit={send} intro={unsent ? "" : "They get an email with a link to set up their account."}>
   {#if unsent}
     <p class="ad-tellit"><span class="ad-dot ad-warn"></span><span>Sending isn’t set up, so the email won’t go out yet. <button class="ad-link" type="button" onclick={() => s.go("mail")}>Set up mail first</button></span></p>
   {/if}

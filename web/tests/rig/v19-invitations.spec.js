@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 
 import { bodyClassAdds, bodyClassSeen, witnessBodyClasses } from "../../../tests/e2e/support/arrival";
 import { door } from "./a11y-support.js";
-import { installClock, waitFor } from "./clock-support.js";
+import { installClock, playFor, waitFor } from "./clock-support.js";
 
 /** The arrival film is FILM_MS of page time, played in real navigations beyond the rig's RIG_TEST_MS. */
 const INVITED_ARRIVAL_TEST_MS = 120_000;
@@ -27,13 +27,13 @@ const INVITED_ARRIVAL_TEST_MS = 120_000;
  * lets the move land on the fixture's real home (a later route that continues
  * to the server), answers the tour record "never taken" as `/home` / `tour-due`
  * does, and so reads the rest of the stack test's journey: the arrival ending
- * on /home, no second climb there, and the first-run film running for the
- * invited reader (#871 criterion 3).
+ * on /home, no second climb there, and, since the tour ships off (#1254), no
+ * film for the invited reader either (#871 criterion 3, turned round).
  */
 test.use({ reducedMotion: "no-preference" });
 
 /* The WebGL world hold before `showwarp` (#1962), the climb to the belong beat
-   and the film's start run on the page's own clock: the test installs
+   run on the page's own clock: the test installs
    Playwright's clock before load and lets that time pass in 120 ms steps
    (#1964 step 3, clock-support.js). Bounds are the page's own (faked) ms. */
 const WARP_WAIT_MS = 20_000;
@@ -51,6 +51,11 @@ test("an invited reader's arrival never draws the chooser: the sky moves to the 
      the tour. The climb on `/` lasts longer than this takes to set up. */
   await page.route((url) => url.pathname === "/home", (route) =>
     route.request().resourceType() === "document" ? route.continue() : route.fallback());
+  /** @type {string[]} */
+  const tourRecordAsked = [];
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname === "/api/settings/tour") tourRecordAsked.push(request.method());
+  });
   await page.route("**/api/settings/tour", (route) => route.request().method() === "GET"
     ? route.fulfill({ status: 200, contentType: "application/json", body: '{"tour":{"tourSeenAt":null}}' })
     : route.fallback());
@@ -90,23 +95,22 @@ test("an invited reader's arrival never draws the chooser: the sky moves to the 
   await expect(page).toHaveURL(/\/home$/);
   await expect(page.locator(".nf .belong")).toHaveCount(0);
 
-  /* AND THE TOUR STILL RUNS (#871 criterion 3). The invited landing skips the
-     chooser, not the welcome: this reader has never seen /home before, so the
-     first-run film is exactly as due to them as to any newcomer (#864 is why
-     this is asserted rather than assumed). The transport pill is the film's
-     own handle, and `window.__reading()` is read for the chapter index:
-     chapter 0 is where a fresh film always opens. The pocket dialect takes the
-     same path as the desk (#1083). */
-  const transport = page.locator("#orbit-tour-transport");
-  await waitFor(page, () => Boolean(document.querySelector("#orbit-tour-transport")?.getClientRects().length), undefined, { timeout: FILM_MS });
-  await expect(transport).toBeVisible();
-  await expect
-    .poll(() => page.evaluate(() => /** @type {any} */ (window).__reading?.().chapter))
-    .toBe(0);
+  /* AND NO TOUR (#871 criterion 3, turned round by #1254). The tour ships off,
+     so the invited reader, who has never seen /home and whose record still
+     answers "never taken" (the route above), is not given the film. Home is
+     settled first (its own ready marker, on the page's clock), then the page's
+     time is run on, so the absence is read after a film would have begun and
+     not before it could. */
+  await waitFor(page, () => document.body.hasAttribute("data-home-ready"), undefined, { timeout: FILM_MS });
+  await playFor(page, 3_000);
+  await expect(page.locator("#orbit-tour-transport")).toHaveCount(0);
+  await expect(page.locator("#orbit-tour-veil")).toHaveCount(0);
+  expect(tourRecordAsked, "home never asks for the tour record").toEqual([]);
 
   /* ...and no second climb on /home (#1263): toHousehold() writes no launch
-     marker. Asked once the tour is up, well past the 200ms a climb's warp would
-     have started at. The witness is per document, so this reads /home's own. */
+     marker. Asked once home has settled and three seconds of page time have
+     passed, well past the 200ms a climb's warp would have started at. The
+     witness is per document, so this reads /home's own. */
   expect(await bodyClassSeen(page, "showwarp"), "showwarp seen on /home").toBe(false);
   expect(await bodyClassSeen(page, "showdawn"), "showdawn seen on /home").toBe(false);
 });

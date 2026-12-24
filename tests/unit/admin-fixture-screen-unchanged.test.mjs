@@ -117,7 +117,7 @@ describe("administration screen model in fixture mode (#1697)", () => {
       keepPerHousehold: 2,
       overrides: { retentionHours: null, keepPerHousehold: null, maxTotalBytes: null },
       version: 1,
-      updatedAt: null,
+      updatedAt: "2026-08-13T12:00:00.000Z",
     });
     expect(failing.failed.archiveStorage, "fixture mode flags no card as failed").toBe(false);
   });
