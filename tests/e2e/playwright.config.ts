@@ -64,7 +64,7 @@ const reuseKeptStack = process.env.ORBIT_E2E_REUSE === "true" || process.env.ORB
 //
 // #1192: WebKit has neither switch, and Playwright exposes no third way to
 // do this from inside a browser's own launch options. Its redirect happens
-// outside this file instead, in CI: smoke_webkit/smoke_webkit_mobile add
+// outside this file instead, in CI: smoke_webkit adds
 // orbit-oidc to the job container's /etc/hosts (.gitlab-ci.yml,
 // `.webkit_oidc_hosts`), which is where that job's Playwright process and
 // the stack's published ports already live. See the desktop-webkit/
@@ -83,9 +83,8 @@ const firefoxLaunchOptions = process.env.ORBIT_ACCEPTANCE_OIDC === "true"
 // local run is the whole suite; CI splits it across jobs because Firefox
 // inside `smoke` took that job to 29.9 of its 30 minutes (pipeline 1926):
 // `smoke` sets chromium, `smoke_firefox` sets firefox (.gitlab-ci.yml). #1192
-// adds webkit the same way; webkit's own two jobs (smoke_webkit,
-// smoke_webkit_mobile) split further by device -- see ORBIT_E2E_WEBKIT_DEVICES
-// below -- because desktop and phone together ran close to the same 30m limit.
+// adds webkit the same way, in `smoke_webkit`, which runs desktop and phone on
+// one stack (#2165).
 // "unclaimed" and "setup" are not per engine and are always present.
 const ENGINES = ["chromium", "firefox", "webkit"] as const;
 const selectedEngines = (process.env.ORBIT_E2E_ENGINES || ENGINES.join(","))
@@ -98,9 +97,8 @@ for (const engine of selectedEngines) {
 const runs = (engine: (typeof ENGINES)[number]) => selectedEngines.includes(engine);
 
 // #1192: within the webkit engine, which device class(es) this run has. Both
-// by default (a local run is the whole engine); smoke_webkit sets desktop,
-// smoke_webkit_mobile sets mobile (.gitlab-ci.yml). No equivalent split
-// exists for chromium/firefox because neither needed one yet.
+// by default, in CI too (#2165); set by hand to run one device alone. No
+// equivalent exists for chromium/firefox because neither needed one yet.
 const WEBKIT_DEVICES = ["desktop", "mobile"] as const;
 const selectedWebkitDevices = (process.env.ORBIT_E2E_WEBKIT_DEVICES || WEBKIT_DEVICES.join(","))
   .split(",").map((device) => device.trim()).filter(Boolean);
@@ -172,8 +170,8 @@ const deviceProjects: Project[] = [
   // WebKit still needs orbit-oidc redirected somewhere it can reach -- it
   // has no --host-resolver-rules and no Firefox-style user-pref equivalent
   // (no documented one exists). That redirect happens one layer out, in CI:
-  // smoke_webkit/smoke_webkit_mobile (.gitlab-ci.yml, `.webkit_oidc_hosts`)
-  // add orbit-oidc to the job container's own /etc/hosts, which is the
+  // smoke_webkit (.gitlab-ci.yml, `.webkit_oidc_hosts`)
+  // adds orbit-oidc to the job container's own /etc/hosts, which is the
   // mechanism a `use.launchOptions` in this file cannot express at all (no
   // browser flag involved). A local `--project desktop-webkit`/`mobile-webkit`
   // run has no equivalent yet -- see that CI comment for why.

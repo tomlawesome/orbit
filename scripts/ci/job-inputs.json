@@ -139,13 +139,6 @@
       ],
       "definitionCoversPipeline": true
     },
-    "smoke_webkit_mobile": {
-      "artefact": "image",
-      "deny": [
-        "@image"
-      ],
-      "definitionCoversPipeline": true
-    },
     "smoke_local_only": {
       "artefact": "image",
       "deny": [

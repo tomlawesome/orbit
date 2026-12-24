@@ -282,7 +282,7 @@ record names each one's evidence:
   then merged back into `dev`. Its push, and the merge request into it, run a
   short gate (owner decision 48, #1636): the fast, policy, integration, image,
   image-scan, local-smoke and launcher jobs and, on the push, the publish
-  jobs; both skip `smoke`, `smoke_webkit`, `smoke_webkit_mobile`,
+  jobs; both skip `smoke`, `smoke_webkit`,
   `rig_chromium`, `rig_firefox`, `rig_webkit`, `rig_webkit_phone`, `film_webkit`, `screens_chromium`, `acceptance` and
   `repair_journeys`.
 - After every promotion, back-merge (`preview` into `dev`, `main` into
@@ -353,7 +353,7 @@ gate and it signs the evidence; the steps after it only avoid repeating that.
    `record_image` job. A hotfix branch is deleted when it merges, and the newest
    `preview` pipeline has no manifest after an empty back-merge.
 5. **Back-merge `preview` into `dev`.** If it changes any file it runs `smoke`,
-   `smoke_webkit`, `smoke_webkit_mobile`, `acceptance`, `repair_journeys` and
+   `smoke_webkit`, `acceptance`, `repair_journeys` and
    `screens_chromium`, the suites the hotfix skipped. A failure files the same
    issue, titled for the back-merge and naming its merge request and head commit (`nightly_report`, the existing token); it never touches the nightly issue. An
    empty back-merge still runs only `backmerge-check`.

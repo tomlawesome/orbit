@@ -238,7 +238,8 @@ workflow:
 
 # The nightly browser run (#1412, owner ruling 2026-10-22). Browsers are slow
 # and a merge request into `dev` no longer starts any of them: the ten browser jobs
-# (`smoke`, `smoke_webkit`, `smoke_webkit_mobile`, `smoke_local_only`, and the
+# of #2089 less the second WebKit smoke job, folded into the first by #2165
+# (`smoke`, `smoke_webkit`, `smoke_local_only`, and the
 # rig's `rig_chromium`, `rig_firefox`, `rig_webkit`, `rig_webkit_phone`, `film_webkit`, `screens_chromium`;
 # ADR-0039, #1615, #1692, #1546, #2089; all six run as `parallel:` shards; #2163)
 # run here, every night on `dev`, and all but the five rig jobs other than `screens_chromium` also at
@@ -251,7 +252,7 @@ workflow:
 # ones the browsers need: `classify`, the tests (`chunks:plan`, `chunks:run`,
 # `fast_coverage`), `fast_checks` (it builds the web
 # application the rig serves) and `build_image` (the image the smoke jobs test), then
-# the ten, `pocket_measure`, `backup_drill` (#1927) and `browser_report` (#1546), and `nightly_report` last. Nothing else lists
+# those nine, `pocket_measure`, `backup_drill` (#1927) and `browser_report` (#1546), and `nightly_report` last. Nothing else lists
 # it, so no other job starts.
 #
 # The owner creates the schedule (Settings > CI/CD > Schedules); nothing here
@@ -294,7 +295,7 @@ workflow:
 # issue (`nightly_report`). An empty back-merge never gets here: the
 # back-merge rule above it in each job runs `backmerge-check` alone. Put after
 # `*not_on_hotfix` and before `*no_browsers_on_dev`, in the two lists that hold
-# `smoke`, `smoke_webkit`, `smoke_webkit_mobile` and `screens_chromium`
+# `smoke`, `smoke_webkit` and `screens_chromium`
 # (`acceptance` and `repair_journeys` already run on every merge request).
 .backmerge_to_dev_browsers: &backmerge_to_dev_browsers
   if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME == "preview" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "dev"
@@ -332,9 +333,10 @@ workflow:
 # `hotfix/*` and on the merge request into it alike: the fast, policy,
 # integration, image, image-scan and local-smoke jobs only, plus the launcher
 # build and install check and, on the push, the publish jobs. Put after
-# `*not_scheduled` in the eleven jobs it stops: the ten browser jobs but
-# `smoke_local_only`, and `acceptance` and `repair_journeys` (`smoke`,
-# `smoke_webkit`, `smoke_webkit_mobile`, `rig_chromium`, `rig_firefox`,
+# `*not_scheduled` in the ten jobs it stops: the ten browser jobs of #2089
+# less the second WebKit smoke job (#2165) and `smoke_local_only`, and
+# `acceptance` and `repair_journeys` (`smoke`,
+# `smoke_webkit`, `rig_chromium`, `rig_firefox`,
 # `rig_webkit`, `rig_webkit_phone`, `film_webkit`, `screens_chromium`, `acceptance`, `repair_journeys`); `record_image` needs
 # them as optional, the five nightly-only sharded rig jobs aside (#1763). One variable is set per event, so the two tests never
 # both match, and neither matches a schedule or a push elsewhere.
@@ -345,7 +347,7 @@ workflow:
 # The browser jobs' rules, one list per tail, each the whole `rules:` value of
 # the jobs that use it (#1362; GitLab takes no list nested in a list, like
 # `.launcher_release_rules`). Order matters: the first rule that matches decides.
-# The three smoke jobs (`smoke`, `smoke_webkit`, `smoke_webkit_mobile`): no
+# The stack smoke jobs (`smoke` and `smoke_webkit`): no
 # browser job on a merge request into `dev` or its push; at promotion and
 # nightly (#1412, `.nightly_browsers`). `smoke_local_only` also runs on a
 # hotfix, so it keeps its own list. `smoke` runs on the release landing too
@@ -374,7 +376,7 @@ workflow:
 
 # `smoke`'s rules (#2122, interim until #2128): `.browser_suite_rules` with
 # `*release_landing_browsers` before `*no_browsers_on_dev`, so the WebKit
-# smoke jobs do not start on the release landing. A second written copy, as
+# smoke job does not start on the release landing. A second written copy, as
 # GitLab takes no list nested in a list; scripts/gitlab-ci-lanes.test.mjs holds
 # the two equal but for that rule. The comments on the shared list hold here.
 .smoke_rules: &smoke_rules
@@ -3932,10 +3934,10 @@ supply_chain_image:
     expire_in: 14 days
     when: always
 
-# What the four browser-suite jobs (`smoke`, `smoke_webkit`, `smoke_webkit_mobile`,
+# What the three browser-suite jobs (`smoke`, `smoke_webkit`,
 # `smoke_local_only`) share (#1362), used as `extends: [.privileged_runner,
 # .browser_suite]`. `extends` merges maps and replaces lists, so only keys
-# every one of the four sets to the same value can be here. The other shared
+# every one of the three sets to the same value can be here. The other shared
 # keys (stage, needs, after_script, the artifacts paths, ORBIT_IMAGE) stay in
 # each job: the script tests read those from the job's own text.
 .browser_suite:
@@ -3978,7 +3980,7 @@ smoke:
     COMPOSE_FILES: -f docker-compose.yml -f docker-compose.mail.yml -f compose/docker-compose.acceptance.yml -f compose/docker-compose.ci-cap.yml
   # No browser job on a merge request into `dev` or its push; at promotion and
   # nightly (#1412, `.nightly_browsers`); and on the release landing (#2122,
-  # `.release_landing_browsers`), which the WebKit smoke jobs do not take.
+  # `.release_landing_browsers`), which the WebKit smoke job does not take.
   rules: *smoke_rules
   script:
     - *hotfix_promoted_skip
@@ -4060,13 +4062,13 @@ smoke:
 # #1192: WebKit has no Chromium `--host-resolver-rules` switch and no
 # Firefox `network.dns.localDomains`/`network.socket.forcePort` prefs (see
 # firefoxLaunchOptions's #1183 comment in tests/e2e/playwright.config.ts) to
-# send the orbit-oidc redirect anywhere else, so these two jobs resolve it
+# send the orbit-oidc redirect anywhere else, so `smoke_webkit` resolves it
 # the one way left: the job container's own hosts file. The Playwright
-# process they run lives in that same container, alongside the Compose
+# process it runs lives in that same container, alongside the Compose
 # stack's published ports (`.docker_in_job` above runs the daemon IN the job
 # container for exactly this reason -- its own comment), so a browser there
-# that is told orbit-oidc is 127.0.0.1 reaches the real sidecar. Both jobs
-# below pin TEST_OIDC_PORT=4443 so the port in the fixed
+# that is told orbit-oidc is 127.0.0.1 reaches the real sidecar. The job
+# below pins TEST_OIDC_PORT=4443 so the port in the fixed
 # https://orbit-oidc:4443/ issuer URL (compose/docker-compose.acceptance.yml)
 # is always the one Compose actually publishes to -- no port rewrite needed,
 # just the hostname. Writing /etc/hosts needs root, which this job container
@@ -4080,24 +4082,23 @@ smoke:
 .webkit_oidc_hosts: &webkit_oidc_hosts |
   grep -q '[[:space:]]orbit-oidc$' /etc/hosts || echo "127.0.0.1 orbit-oidc" >> /etc/hosts
 
-# #1192: the same suite on WebKit, desktop and phone, each in its own job
+# #1192: the same suite on WebKit, desktop and phone, in a job of its own
 # beside `smoke` -- not inside it. Since #1614 and #1615 (ADR-0039 section 4)
-# both run only the sign-in sliver (tests/e2e/webkit-sliver-specs.txt, chosen
+# it runs only the sign-in sliver (tests/e2e/webkit-sliver-specs.txt, chosen
 # by scripts/test-frontend.sh from ORBIT_E2E_ENGINES=webkit); the rest of
-# WebKit runs on the rig (`rig_webkit`, `rig_webkit_phone`). Desktop and phone
-# together ran close to the same 30m limit that Firefox hit inside `smoke`
-# (#1183), so WebKit splits by device too (ORBIT_E2E_WEBKIT_DEVICES,
-# tests/e2e/playwright.config.ts) rather than sharing one job across both.
+# WebKit runs on the rig (`rig_webkit`, `rig_webkit_phone`). Both
+# device projects share this job's one stack, as Chromium's two do in `smoke`
+# (#2165): the sliver is a few minutes of tests, and a job per device paid for
+# a whole stack to run each half. ORBIT_E2E_WEBKIT_DEVICES
+# (tests/e2e/playwright.config.ts) still picks one device for a run by hand.
 # Everything else is `smoke` exactly -- same gates, `needs`, stack, image,
 # reuse key (scripts/ci/job-inputs.json) and artefacts -- so a red here means
 # the same as a red there.
-# Desktop alone now runs 28-31 minutes (pipelines 2640 and 2643, two jobs cut
-# off at 30m before the suite finished), so its suite is capped at 40m, and
-# the job gets 48m: that cap + the 8m quarantine run (#1943 D-F3, owner 83a).
 smoke_webkit:
   stage: acceptance
   extends: [.privileged_runner, .browser_suite]
-  timeout: 48m
+  # The suite's own 25m cap + the 8m quarantine run (#1943 D-F3, owner 83a).
+  timeout: 33m
   needs: *needs_gated_image_checked
   # One heavy pipeline at a time (#1546, owner 1c): a later pipeline's smoke_webkit
   # queues behind an earlier one's instead of the two slowing each other.
@@ -4105,11 +4106,9 @@ smoke_webkit:
   variables:
     ORBIT_IMAGE: $ORBIT_IMAGE_TAG
     ORBIT_ACCEPTANCE_OIDC: "true"
-    # desktop-webkit, plus the unclaimed/setup pair every run needs
-    # (tests/e2e/playwright.config.ts). smoke_webkit_mobile below runs
-    # mobile-webkit instead.
+    # desktop-webkit and mobile-webkit, plus the unclaimed/setup pair every
+    # run needs (tests/e2e/playwright.config.ts).
     ORBIT_E2E_ENGINES: webkit
-    ORBIT_E2E_WEBKIT_DEVICES: desktop
     # Pinned, not left to default to the same value, so the /etc/hosts
     # mapping below (.webkit_oidc_hosts) never has to rewrite a port: see its
     # comment.
@@ -4162,7 +4161,7 @@ smoke_webkit:
         exit 0
       fi
     - |
-      timeout -k 30s 40m bash scripts/test-frontend.sh || { rc=$?; if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then echo "smoke_webkit: suite exceeded 40m; the runner is starved (#1921)"; fi; exit "$rc"; }
+      timeout -k 30s 25m bash scripts/test-frontend.sh || { rc=$?; if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then echo "smoke_webkit: suite exceeded 25m; the runner is starved (#1921)"; fi; exit "$rc"; }
     # Quarantined tests (agent-infra#30): run and reported, never failing the job.
     - |
       timeout -k 30s 8m bash scripts/test-frontend.sh --quarantine || { echo "smoke_webkit: a quarantined test failed (non-blocking, capped at 8 minutes; see the issue named in the test)"; touch .quarantine-failed; }
@@ -4186,107 +4185,6 @@ smoke_webkit:
     - *docker_in_job_teardown
   artifacts:
     name: orbit-playwright-report-webkit
-    paths:
-      - playwright-report/
-      - ci-evidence/
-    expire_in: 7 days
-    when: always
-
-# #1192: the phone half of smoke_webkit above -- see its comment for why
-# WebKit splits by device. Identical in every other respect.
-smoke_webkit_mobile:
-  stage: acceptance
-  extends: [.privileged_runner, .browser_suite]
-  # The suite's own 25m cap + the 8m quarantine run (#1943 D-F3, owner 83a).
-  timeout: 33m
-  needs: *needs_gated_image_checked
-  # One heavy pipeline at a time (#1546, owner 1c): a later pipeline's smoke_webkit_mobile
-  # queues behind an earlier one's instead of the two slowing each other.
-  resource_group: heavy-smoke_webkit_mobile
-  variables:
-    ORBIT_IMAGE: $ORBIT_IMAGE_TAG
-    ORBIT_ACCEPTANCE_OIDC: "true"
-    # mobile-webkit, plus the unclaimed/setup pair every run needs
-    # (tests/e2e/playwright.config.ts). smoke_webkit above runs
-    # desktop-webkit instead.
-    ORBIT_E2E_ENGINES: webkit
-    ORBIT_E2E_WEBKIT_DEVICES: mobile
-    # Pinned, not left to default to the same value, so the /etc/hosts
-    # mapping below (.webkit_oidc_hosts) never has to rewrite a port: see its
-    # comment.
-    TEST_OIDC_PORT: "4443"
-    COMPOSE_FILES: -f docker-compose.yml -f docker-compose.mail.yml -f compose/docker-compose.acceptance.yml -f compose/docker-compose.ci-cap.yml
-  # No browser job on a merge request into `dev` or its push; at promotion and
-  # nightly (#1412, `.nightly_browsers`).
-  rules: *browser_suite_rules
-  script:
-    - *hotfix_promoted_skip
-    - *reach_helpers
-    - orbit_lane_admits smoke_webkit_mobile || exit 0
-    - *system_lane_gate
-    - *reuse_gate
-    - *docker_in_job
-    - *resource_peak
-    - *webkit_oidc_hosts
-    - env -u GHCR_PUBLISH_TOKEN -u GITLAB_RELEASE_TOKEN pnpm install --frozen-lockfile
-    - docker load --input image.tar
-    # configure.sh runs inside the image under test (#1210), so the
-    # configuration is created from ORBIT_IMAGE, the image just loaded.
-    - bash scripts/ci/create-test-configuration.sh
-    - *stack_diagnostics_on_failure
-    # The old workflow builds the disposable OIDC provider as a step of its own,
-    # before the stack starts. Not extracted, because it is one command.
-    - docker compose --env-file .env-orbit $COMPOSE_FILES build orbit-oidc orbit-dkim-dns orbit-greenmail
-    - bash scripts/ci/start-acceptance-stack.sh
-    - bash scripts/ci/verify-health-endpoint.sh
-    - |
-      set -eu
-      TESTED_IMAGE_VERSION="$ORBIT_IMAGE_VERSION" \
-      PUBLICATION_CHANNEL="$ORBIT_RELEASE_STAGE" \
-      ORBIT_REVISION="${ORBIT_IMAGE_REVISION:-$CI_COMMIT_SHA}" \
-        bash scripts/ci/verify-startup-banner.sh
-    - bash scripts/ci/verify-nonroot-runtime.sh
-    - bash scripts/ci/verify-privacy-boundary.sh
-    # The image ships the browser build that matches its Playwright version, so
-    # nothing is downloaded here: the image's WebKit build is the one this
-    # Playwright version expects. Gated on ORBIT_E2E alone, as `smoke` is
-    # (#1078, #1181): the four verify-*.sh calls above prove runtime
-    # properties of the image that any change can break and stay
-    # unconditional, but the click-through suite is what this axis answers for.
-    #
-    # A skip ends the job here, before *reuse_evidence (#1187): evidence from a
-    # run that never clicked through would let a later pipeline with the same
-    # key -- the promotion among them -- stand on it and skip the suite too.
-    - |
-      if [ "${ORBIT_E2E:-true}" != "true" ]; then
-        echo "skipped: no change to the v19 front end or the browser suite; no reuse evidence recorded"
-        exit 0
-      fi
-    - |
-      timeout -k 30s 25m bash scripts/test-frontend.sh || { rc=$?; if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then echo "smoke_webkit_mobile: suite exceeded 25m; the runner is starved (#1921)"; fi; exit "$rc"; }
-    # Quarantined tests (agent-infra#30): run and reported, never failing the job.
-    - |
-      timeout -k 30s 8m bash scripts/test-frontend.sh --quarantine || { echo "smoke_webkit_mobile: a quarantined test failed (non-blocking, capped at 8 minutes; see the issue named in the test)"; touch .quarantine-failed; }
-    - *reuse_evidence
-    # #1447 (owner 13a): a failed quarantined test shows as "passed with
-    # warnings", after the gate passed and its evidence was written.
-    - if [ -f .quarantine-failed ]; then exit 3; fi
-  # Only the exit above; every other failure still fails the job.
-  allow_failure:
-    exit_codes:
-      - 3
-  after_script:
-    # No diagnostics here: this shell has no daemon to ask (#1100), so the
-    # stack's logs are captured by *stack_diagnostics_on_failure above. The
-    # teardown call stays because it costs nothing and reads plainly; what
-    # actually disposes of the stack either way is *docker_in_job_teardown,
-    # which kills the daemon and removes its store. It reads COMPOSE_FILES and
-    # ORBIT_IMAGE, which are job variables and so are still set in this second
-    # shell.
-    - bash scripts/ci/stop-acceptance-stack.sh || true
-    - *docker_in_job_teardown
-  artifacts:
-    name: orbit-playwright-report-webkit-mobile
     paths:
       - playwright-report/
       - ci-evidence/
@@ -5600,17 +5498,15 @@ record_image:
   needs:
     - job: build_image_release
       artifacts: true
-    # Owner decision 48 (#1636): a `hotfix/*` push skips the ten browser and
+    # Owner decision 48 (#1636): a `hotfix/*` push skips the five browser and
     # acceptance jobs marked `optional: true` below (`*not_on_hotfix`).
     # GitLab refuses a pipeline whose job needs a job its rules excluded,
-    # unless the need is optional; on a `preview` push all ten still run
+    # unless the need is optional; on a `preview` push all five still run
     # and still gate this job.
     - job: smoke
       optional: true
     # #1192: WebKit, desktop and phone, gates publication the same way.
     - job: smoke_webkit
-      optional: true
-    - job: smoke_webkit_mobile
       optional: true
     - job: acceptance
       optional: true
