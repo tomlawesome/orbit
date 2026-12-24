@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { APP, settle } from "./pocket-states.js";
 import { settled } from "./settled.js";
-import { AVAILABILITY_FIXTURES, HEALTH_FIXTURES } from "../../src/lib/data/fixtures/sign-in.js";
+import { AVAILABILITY_FIXTURES, HEALTH_FIXTURES, SIGNED_OUT_FIXTURE } from "../../src/lib/data/fixtures/sign-in.js";
 
 /* Same app the fidelity gate photographs (playwright.config.js webServer). */
 
@@ -35,7 +35,7 @@ function intersects(a, b) {
 for (const height of HEIGHTS) {
   test(`the ring, the sign-back-in button and the farewell do not collide at ${WIDTH}x${height}`, async ({ page }) => {
     await page.route("**/api/auth/session", (route) =>
-      route.fulfill({ status: 401, contentType: "application/json", body: '{"error":"unauthenticated"}' }),
+      route.fulfill({ status: 401, contentType: "application/json", body: JSON.stringify(SIGNED_OUT_FIXTURE) }),
     );
     await page.route("**/api/health", (route) =>
       route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(HEALTH_FIXTURES.ready) }),
@@ -97,7 +97,7 @@ for (const [width, height] of [[390, 844], [390, 664], [360, 640], [320, 568]]) 
 
     test("the heading and its line lie inside the viewport, centred on the ring", async ({ page }) => {
       await page.route("**/api/auth/session", (route) =>
-        route.fulfill({ status: 401, contentType: "application/json", body: '{"error":"unauthenticated"}' }),
+        route.fulfill({ status: 401, contentType: "application/json", body: JSON.stringify(SIGNED_OUT_FIXTURE) }),
       );
       await page.route("**/api/health", (route) =>
         route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(HEALTH_FIXTURES.ready) }),

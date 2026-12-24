@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { APP } from "./pocket-states.js";
-import { AVAILABILITY_FIXTURES, HEALTH_FIXTURES } from "../../src/lib/data/fixtures/sign-in.js";
+import { AVAILABILITY_FIXTURES, HEALTH_FIXTURES, SIGNED_OUT_FIXTURE } from "../../src/lib/data/fixtures/sign-in.js";
 
 /*
  * THE DOOR'S FIRST LIGHT: ITS ORDER AND OFFSETS (#1253, #1515). Since the
@@ -111,7 +111,7 @@ for (const size of SIZES) {
     await page.setViewportSize(size.viewport);
     await page.route("**/api/health", (r) => answer(r, 200, HEALTH_FIXTURES.ready));
     await page.route("**/api/auth/availability", (r) => answer(r, 200, DOOR));
-    await page.route("**/api/auth/session", (r) => answer(r, 401, { error: "unauthenticated" }));
+    await page.route("**/api/auth/session", (r) => answer(r, 401, SIGNED_OUT_FIXTURE));
     await page.addInitScript(installReveal);
 
     await page.goto(`${APP}/login`, { waitUntil: "load" });

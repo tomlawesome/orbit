@@ -13,7 +13,7 @@ import pixelmatch from "pixelmatch";
 // @ts-expect-error -- pngjs ships no declaration file and none is vendored for this project;
 // there is no `@type`/`@typedef` spelling that fixes a missing module declaration.
 import { PNG } from "pngjs";
-import { AVAILABILITY_FIXTURES, HEALTH_FIXTURES } from "../../src/lib/data/fixtures/sign-in.js";
+import { AVAILABILITY_FIXTURES, HEALTH_FIXTURES, SIGNED_OUT_FIXTURE } from "../../src/lib/data/fixtures/sign-in.js";
 import { settled } from "./settled.js";
 import { APP } from "./pocket-states.js";
 import { turnTourOn } from "./tour-switch.js";
@@ -1131,7 +1131,7 @@ async function capture(
    */
   if (signedOut) {
     await page.route("**/api/auth/session", (/** @type {import("@playwright/test").Route} */ route) =>
-      route.fulfill({ status: 401, contentType: "application/json", body: '{"error":"unauthenticated"}' }),
+      route.fulfill({ status: 401, contentType: "application/json", body: JSON.stringify(SIGNED_OUT_FIXTURE) }),
     );
   }
 

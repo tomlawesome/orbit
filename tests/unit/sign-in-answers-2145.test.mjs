@@ -13,7 +13,8 @@ import { describe, expect, it } from "vitest";
  *
  * What counts as a hand-written answer, line by line:
  *  - a `csrfToken` or `authenticated` key (object literal, or JSON in a string);
- *  - a `configured` key beside `phase`, `claimed` or `methods` on the same line.
+ *  - a `configured` key beside `phase`, `claimed` or `methods` on the same line;
+ *  - `error: "unauthenticated"`, a signed-out answer the engine never sends.
  * Not matched: `x-csrf-token`, `.csrfToken` read off a response, a function
  * named csrfTokenFor..., a type annotation (`{ csrfToken: string }`), a comment,
  * a change asked of a stored answer (`answerWith(` on the line), and an expectation (`expect(`, `.toEqual(` ... on the line or the one above)
@@ -25,6 +26,7 @@ const SELF = new Set(["tests/unit/sign-in-answers-2145.test.mjs", "tests/unit/an
 const KEY = /(?:^|[^\w.$-])\\?["']?(?:csrfToken|authenticated)\\?["']?\s*:/;
 const DOOR = /(?:^|[^\w.$-])\\?["']?configured\\?["']?\s*:/;
 const DOOR_BESIDE = /(?:^|[^\w.$-])\\?["']?(?:phase|claimed|methods)\\?["']?\s*:/;
+const NOT_SIGNED_IN = /\berror\\?["']?\s*:\s*\\?["']unauthenticated\b/;
 const EXPECTATION = /\bexpect\(|\.(?:toEqual|toStrictEqual|toMatchObject|toBe|toHaveBeenCalledWith)\(/;
 const TYPE_ONLY = /(?:csrfToken|authenticated)\??\s*:\s*(?:string|boolean)\b/;
 const MARKER = /^\s*\/\/\s*own-answer:\s*(\S.*)$/;
@@ -36,7 +38,7 @@ function handWritten(text) {
   const found = [];
   lines.forEach((source, index) => {
     if (/^\s*(?:\/\/|\*|\/\*)/.test(source) || /\banswerWith\(/.test(source) || EXPECTATION.test(source) || EXPECTATION.test(lines[index - 1] ?? "")) return;
-    const matches = (KEY.test(source) && !TYPE_ONLY.test(source)) || (DOOR.test(source) && DOOR_BESIDE.test(source));
+    const matches = (KEY.test(source) && !TYPE_ONLY.test(source)) || (DOOR.test(source) && DOOR_BESIDE.test(source)) || NOT_SIGNED_IN.test(source);
     if (!matches) return;
     const above = lines[index - 1] ?? "";
     if (MARKER.test(above)) return;
@@ -60,6 +62,7 @@ describe("the scan for hand-written sign-in answers (#2145)", () => {
   it("finds an authenticated literal and an availability answer", () => {
     expect(hits("json({ authenticated: false })")).toEqual([1]);
     expect(hits("const body = '{\"authenticated\":false}';")).toEqual([1]);
+    expect(hits('route.fulfill({ status: 401, json: { error: "unauthenticated" } })')).toEqual([1]);
     expect(hits('json({ phase: "running", configured: true })')).toEqual([1]);
     expect(hits("{ configured: true, claimed: false, methods: { local: true } }")).toEqual([1]);
   });
