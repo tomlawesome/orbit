@@ -1,5 +1,6 @@
 import { requireRecentAuthentication } from "@/lib/auth/recent-auth";
 import { unlinkIdentity } from "@/server/local-credentials";
+import { readLenientJson } from "@/server/http/body";
 import { json } from "@/server/http/json";
 import { write } from "@/server/http/wrap";
 
@@ -14,13 +15,7 @@ import { write } from "@/server/http/wrap";
  * another identity while the provider is switched on, survives it.
  */
 export const DELETE = write(async (event, session) => {
-  let body: Record<string, unknown> = {};
-  try {
-    const parsed = await event.request.json();
-    if (parsed && typeof parsed === "object") body = parsed as Record<string, unknown>;
-  } catch {
-    // No body, or an unparseable one: the guard below refuses it either way.
-  }
+  const body = await readLenientJson(event.request);
 
   const recentAuthentication = await requireRecentAuthentication(event, session, body, "unlink_method");
   const identityId = event.params.identityId;
