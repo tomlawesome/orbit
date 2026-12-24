@@ -49,7 +49,8 @@ import { realLookups, runReadiness } from "./release-readiness.mjs";
  *    and beside it the proof, .json. The promotion's own job may show:
  *      PASS   the cell script's line, for this cell's shape and the release in
  *             its slot (see 7). Enough by itself.
- *      SKIP   upgrade-cell-verdict.sh's line (but see 6). The job it names must be
+ *      SKIP   upgrade-cell-verdict.sh's line (but see 6), for the release in its
+ *             slot, as a PASS is (see 7). The job it names must be
  *             `success`, have this cell's name, belong to the pipeline and
  *             commit the line names, and hold a PASS line for the same release
  *             and shape and a proof with that job, pipeline, commit and line
@@ -587,6 +588,35 @@ describe("upgrade-proof: the job a SKIP names", () => {
 
   it("fails when it ran on another commit than the SKIP says", async () => {
     await failsAfter(ownLine(MAIL, lines.skip.get(MAIL).replace(EARLIER_COMMIT.slice(0, 12), "777777777777")), { cell: MAIL, why: [named] });
+  });
+});
+
+describe("upgrade-proof: the release a SKIP is about", () => {
+  const options = { own: [], earlierTarget: "preview" };
+
+  it("fails when any one of the eighteen skipped for a release that is not in its slot, naming it", async () => {
+    await expectPass(world(options));
+    for (const cell of UPGRADE_CELLS) {
+      // The SKIP, the pass it names and that pass's proof all agree on the release.
+      const state = world(options);
+      const other = (text) => text.replace(SLOTS[cell.slot], cell.slot === "latest-1" ? SLOTS["latest-2"] : SLOTS["latest-1"]);
+      ownLine(cell, other(lines.skip.get(cell)))(state);
+      const { files } = state.jobs.get(earlierJob(cell));
+      files[lineOf(cell)] = other(files[lineOf(cell)]);
+      files[proofOf(cell)] = other(files[proofOf(cell)]);
+      const result = await check(state);
+      expect(result.ok, cell.name).toBe(false);
+      expect(blamed(result)).toEqual([cell.name]);
+      expect(result.message).toContain(String(ownJob(cell)));
+    }
+  });
+
+  it.each([
+    ["newer releases have moved every slot since", () => tagRepo(LATER_SLOTS)],
+    ["the release tags cannot be read", () => root],
+  ])("fails for all eighteen when %s", async (_name, repoDir) => {
+    const result = await failsAfter((state) => { state.repoDir = repoDir(); }, { options });
+    expect(blamed(result)).toHaveLength(UPGRADE_CELLS.length);
   });
 });
 
