@@ -1379,6 +1379,7 @@ describe("the routes slice 6 adds outside /api/auth (#1326)", () => {
     ["/api/maintenance", "GET"],
     ["/api/invitations/begin", "POST"],
     ["/api/invitations/redeem", "POST"],
+    ["/api/release-notes", "GET"],
   ])("%s %s has no fixture, so the real handler runs", (id, method) => {
     expect(Object.keys(fixtureRoutes)).not.toContain(id);
     expect(harness({ id, method }, eventFor("/").event)).toBeUndefined();

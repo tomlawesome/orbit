@@ -179,6 +179,9 @@ const EXPECTED_ROUTES = [
   "/api/preferences",
   "/api/push/config",
   "/api/push/subscriptions",
+  // #1326 slice 6: every release's notes, for the About page. Unlike
+  // /api/whats-new it does not look at, or store, what the reader last saw.
+  "/api/release-notes",
   "/api/reviewed-intake/approve",
   "/api/settings/mail-relay",
   "/api/settings/mail-relay/senders",

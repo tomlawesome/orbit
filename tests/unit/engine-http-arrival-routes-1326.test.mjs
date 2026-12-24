@@ -1,4 +1,4 @@
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ask, context, engineHttp } from "../support/engine-http.mjs";
 
@@ -12,7 +12,8 @@ import { ask, context, engineHttp } from "../support/engine-http.mjs";
  * (`/invite/[token]`, `/approve/[token]`) the answers are compared with.
  * Stood in for: whatever asks the database. The same routes against real rows
  * are in tests/integration (household-invitations, sign-in-second-factor,
- * auth-session-contracts, maintenance-guard, mail-relay-sender-addresses-1650).
+ * auth-session-contracts, maintenance-guard, mail-relay-sender-addresses-1650,
+ * about-release-notes).
  */
 const COLD_IMPORT_TIMEOUT_MS = 30_000;
 
@@ -27,6 +28,7 @@ const mocks = vi.hoisted(() => {
     contact: ["readPublicContactAddress"],
     reading: ["documentReadingEnabled"],
     senders: ["listSenderAddresses"],
+    notes: ["readReleaseNotes", "readWhatsNew"],
     db: ["getDb"],
   };
   const groups = Object.fromEntries(Object.entries(by).map(([group, names]) => [group, Object.fromEntries(names.map((name) => [name, vi.fn()]))]));
@@ -46,6 +48,7 @@ vi.mock("orbit/server/sign-in-approvals", async (original) => ({ ...(await origi
 vi.mock("orbit/server/instance-contact", async (original) => ({ ...(await original()), ...mocks.groups.contact }));
 vi.mock("orbit/server/documents/tika", async (original) => ({ ...(await original()), ...mocks.groups.reading }));
 vi.mock("orbit/server/mail-in/sender-addresses", async (original) => ({ ...(await original()), ...mocks.groups.senders }));
+vi.mock("orbit/server/whats-new", async (original) => ({ ...(await original()), ...mocks.groups.notes }));
 vi.mock("orbit/db", async (original) => ({ ...(await original()), ...mocks.groups.db }));
 vi.mock("orbit/lib/env", async (original) => ({ ...(await original()), getAuthConfig: mocks.getAuthConfig }));
 vi.mock("orbit/lib/logger", async (original) => ({ ...(await original()), log: mocks.log }));
@@ -83,6 +86,7 @@ const BEGIN = "/api/invitations/begin";
 const REDEEM = "/api/invitations/redeem";
 const VIEW = "/api/auth/approve/view";
 const SENDERS = "/api/settings/mail-relay/senders";
+const NOTES = "/api/release-notes";
 
 let router;
 let errors;
@@ -231,10 +235,10 @@ describe("hasHousehold on the session answer (#1326 slice 6a)", () => {
     expect((await read()).hasHousehold).toBe(answer);
   });
 
-  it("is false when the question fails, and the rest of the answer stands", async () => {
+  it("is null when the question fails, which is not \"no household\", and the rest of the answer stands", async () => {
     mocks.hasOnwardHousehold.mockRejectedValue(new Error("the database is away"));
     const body = await read();
-    expect(body.hasHousehold).toBe(false);
+    expect(body.hasHousehold).toBeNull();
     expect(body).toMatchObject({ authenticated: true, user: { id: "u1" }, activeHouseholdId: null, csrfToken: csrf["x-csrf-token"], limits: {}, retention: {} });
   });
 });
@@ -642,5 +646,45 @@ describe("GET /api/settings/mail-relay/senders (#1326 slice 6a, note 92638)", ()
     const response = await send(SENDERS, { method: "PUT", json: {} });
     expect(response.status).toBe(405);
     expect(response.headers.get("allow")).toBe("GET, POST, HEAD");
+  });
+});
+
+describe("GET /api/release-notes (#1326 slice 6a)", () => {
+  const ANSWER = { version: "v9.9.9", releases: [{ version: "v9.9.9", forEveryone: [{ lead: "E9", text: "E9 text." }] }, { version: "v0.0.1", forEveryone: [{ lead: "E1", text: "E1 text." }] }] };
+  afterEach(() => { vi.unstubAllEnvs(); });
+
+  it("answers what the engine reads for the session's own user and the running version, whatever the query says, with no ETag", async () => {
+    vi.stubEnv("ORBIT_VERSION", "v9.9.9");
+    mocks.readReleaseNotes.mockResolvedValue(ANSWER);
+    const response = await send(`${NOTES}?userId=u2&runningVersion=v0.0.1`);
+    expect(response.headers.get("etag")).toBeNull();
+    await expectAnswer(response, ANSWER);
+    expect(mocks.readReleaseNotes.mock.calls).toEqual([["u1", { runningVersion: "v9.9.9" }]]);
+    expect(mocks.readWhatsNew, "the what's-new read stores a version").not.toHaveBeenCalled();
+  });
+
+  it("passes no version on a build that has none, and still answers", async () => {
+    vi.stubEnv("ORBIT_VERSION", undefined);
+    mocks.readReleaseNotes.mockResolvedValue({ ...ANSWER, version: null });
+    await expectAnswer(await send(NOTES), { ...ANSWER, version: null });
+    expect(mocks.readReleaseNotes.mock.calls[0][1].runningVersion ?? null).toBeNull();
+  });
+
+  it.each([
+    ["signed out", 401, "session_required", signedOut],
+    ["in maintenance", 503, "maintenance_active", () => maintenanceOn()],
+    ["with an unusable key", 503, "encryption_key_unavailable", () => setKeyStateForTests(UNUSABLE)],
+  ])("is refused %s, no-store, and nothing is read", async (_what, status, code, given) => {
+    given();
+    await expectRefused(await send(NOTES), status, code);
+    expect(mocks.readReleaseNotes).not.toHaveBeenCalled();
+  });
+
+  it("a failed read is an error answer that does not carry the error's text", async () => {
+    mocks.readReleaseNotes.mockRejectedValue(new Error("no route to database-host.example"));
+    const response = await send(NOTES);
+    expect(response.status).toBe(500);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(await response.text()).not.toContain("database-host");
   });
 });

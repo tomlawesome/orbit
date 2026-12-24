@@ -95,6 +95,7 @@ const METHODS = {
   "/api/preferences": ["PUT"],
   "/api/push/config": ["GET"],
   "/api/push/subscriptions": ["DELETE", "POST"],
+  "/api/release-notes": ["GET"],
   "/api/reviewed-intake/approve": ["POST"],
   "/api/settings/mail-relay": ["GET", "PUT"],
   "/api/settings/mail-relay/senders": ["GET", "POST"],
