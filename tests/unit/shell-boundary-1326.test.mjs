@@ -1,14 +1,18 @@
-import { readFileSync, readdirSync } from "node:fs";
-import { posix } from "node:path";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, join, posix } from "node:path";
 import { ESLint } from "eslint";
 import ts from "typescript";
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { engineTypePaths } from "../support/engine-type-paths.mjs";
 
 /*
  * #1326 slice 6b, part 4 (ADR-0035): the web shell reaches the engine over
  * its API. One file imports it, the hook, and only its mount; the fixture
- * files load engine modules when ORBIT_FIXTURES is on. Types leave nothing
- * behind at run time, so they stay allowed until slice 7.
+ * files load engine modules when ORBIT_FIXTURES is on. Slice 7: types cross
+ * from `orbit/lib/contract` alone, in every file, the hook and the fixture
+ * files included (the scan is tests/support/engine-type-paths.mjs, shared with
+ * contract-types-1357); and no +server file may stand under web/src/routes.
  */
 const COLD_IMPORT_TIMEOUT_MS = 30_000;
 // chunk-inputs: web/src/**
@@ -47,9 +51,10 @@ const isEngine = (file, name) => name === null || /^(?:orbit|@)(?:\/|$)/u.test(n
 
 /** What the boundary refuses in one file. */
 function refused(file, source) {
+  const types = engineTypePaths(source, file);
   const engine = loadedBy(file, source).filter((name) => isEngine(file, name));
-  if (file === HOOK) return engine.filter((name) => name !== MOUNT);
-  return FIXTURE_FILES.includes(file) ? engine.filter((name) => name === MOUNT) : engine;
+  if (file === HOOK) return [...types, ...engine.filter((name) => name !== MOUNT)];
+  return [...types, ...(FIXTURE_FILES.includes(file) ? engine.filter((name) => name === MOUNT) : engine)];
 }
 
 const LOAD = "web/src/routes/home/+page.server.js";
@@ -79,6 +84,18 @@ describe("no file of web/src loads the engine, but the hook its mount (#1326)", 
     ["another engine module in the hook", HOOK, 'const { x } = await import("orbit/server/key-state");'],
     ["a second import of the mount, in a load", LOAD, `const { log } = await import("${MOUNT}");`],
     ["a second import of the mount, in a fixture file", FIXTURE_FILES[0], `import { handle } from "${MOUNT}";`],
+    ["a type import", LOAD, 'import type { A } from "orbit/lib/a";'],
+    ["a type specifier import", LOAD, 'import { type B } from "orbit/lib/b";'],
+    ["a type re-export", LOAD, 'export type { C } from "orbit/lib/c";'],
+    ["an inline import type", LOAD, '/** @type {import("orbit/lib/c").C} */ let c;'],
+    ["a JSDoc @import", LOAD, '/** @import { D } from "orbit/lib/d" */'],
+    ["a type in a screen's script", "web/src/routes/home/+page.svelte", '<script lang="ts">import type { A } from "orbit/lib/a";</script>'],
+    ["a type in the hook", HOOK, 'import type { A } from "orbit/server/a";'],
+    ["a type in app.d.ts", "web/src/app.d.ts", 'type A = import("orbit/server/a").A;'],
+    ["a type in a server helper", "web/src/lib/server/new-helper.js", '/** @type {import("orbit/server/a").A} */ let a;'],
+    ["a type in a fixture file", FIXTURE_FILES[0], 'import type { A } from "orbit/lib/a";'],
+    ["a type from the root alias", LOAD, 'import type { A } from "@/db";'],
+    ["a type from a path out of web/", LOAD, 'import type { A } from "../../../../src/db/index";'],
   ])("refuses %s", (_name, file, source) => {
     expect(refused(file, source)).toHaveLength(1);
   });
@@ -86,7 +103,9 @@ describe("no file of web/src loads the engine, but the hook its mount (#1326)", 
   it.each([
     ["the hook's mount", HOOK, `const mount = await import("${MOUNT}");`],
     ["a fixture file's engine module", FIXTURE_FILES[0], 'import { AppError } from "orbit/lib/app-error";'],
-    ["types, in every form", LOAD, 'import type { A } from "orbit/lib/a";\nimport { type B } from "orbit/lib/b";\n/** @type {import("orbit/lib/c").C} */ let c;'],
+    ["types, from the contract, in every form", LOAD, 'import type { A } from "orbit/lib/contract";\nimport { type B } from "orbit/lib/contract";\nexport type { C } from "orbit/lib/contract";\n/** @type {import("orbit/lib/contract").D} */ let d;\n/** @import { E } from "orbit/lib/contract" */'],
+    ["types from the contract, in the hook and a fixture file", HOOK, 'import type { A } from "orbit/lib/contract";'],
+    ["types from the contract, in a screen", "web/src/routes/home/+page.svelte", '<script lang="ts">import type { A } from "orbit/lib/contract";</script>'],
     ["a comment", LOAD, '/* import { x } from "orbit/lib/x"; */ // import("orbit/lib/x")\nexport const x = "/** orbit/lib/x";'],
     ["the shell's own modules", LOAD, 'import { x } from "$lib/x.js";\nimport y from "../../lib/y.js";'],
   ])("allows %s", (_name, file, source) => {
@@ -110,5 +129,46 @@ describe("the lint says so as it is written (#1326)", () => {
   ])("%s importing %s: %i", async (file, name, count) => {
     const code = `import { x } from "${name}";\nexport const y = x;\n`;
     expect(await complaints(file, file.endsWith(".svelte") ? `<script>\n${code}</script>\n` : code)).toBe(count);
+  });
+});
+
+describe("the lint refuses a type import but from the contract (#1326)", () => {
+  const eslint = new ESLint();
+  const complaints = async (file, code) => (await eslint.lintText(code, { filePath: file }))[0].messages.filter(({ ruleId }) => /no-restricted-/u.test(ruleId ?? "")).length;
+  beforeAll(() => complaints("web/src/lib/format.js", ""), COLD_IMPORT_TIMEOUT_MS);
+
+  it.each([
+    [LOAD, "import type { x } from", "orbit/server/x", 1],
+    [LOAD, "import { type x } from", "orbit/server/x", 1],
+    [LOAD, "import type { x } from", "orbit/lib/contract", 0],
+    ["web/src/routes/home/+page.svelte", "import type { x } from", "orbit/server/x", 1],
+    ["web/src/lib/server/new-helper.js", "import type { x } from", "orbit/lib/x", 1],
+    [HOOK, "import type { x } from", "orbit/server/key-state", 1],
+    [HOOK, "import type { x } from", "orbit/lib/contract", 0],
+    [FIXTURE_FILES[0], "import type { x } from", "orbit/lib/app-error", 1],
+    [FIXTURE_FILES[0], "import type { x } from", "orbit/lib/contract", 0],
+  ])("%s: %s %s: %i", async (file, head, name, count) => {
+    const code = `${head} "${name}";\nexport const y = null;\n`;
+    expect(await complaints(file, file.endsWith(".svelte") ? `<script lang="ts">\n${code}</script>\n` : code)).toBe(count);
+  });
+});
+
+describe("no +server file under web/src/routes (#1326)", () => {
+  /** Every `+server.js` or `+server.ts` under a folder, as a path from it. */
+  const serverFilesUnder = (folder) => readdirSync(folder, { recursive: true }).map(String).filter((path) => /^\+server\.[jt]s$/u.test(basename(path)));
+  const planted = mkdtempSync(join(tmpdir(), "routes-1326-"));
+  afterAll(() => rmSync(planted, { recursive: true, force: true }));
+
+  it("holds today", () => {
+    expect(serverFilesUnder(new URL("routes/", SHELL).pathname)).toEqual([]);
+  });
+
+  it("finds a planted one, nested and in a (group) or [param] folder, and only that", () => {
+    const names = ["+server.js", "api/a/+server.ts", "(group)/b/+server.js", "[param]/+server.ts", "c/[id]/(g)/+server.js"];
+    for (const name of [...names, "+page.server.js", "d/+layout.server.ts", "e/server.js"]) {
+      mkdirSync(join(planted, posix.dirname(name)), { recursive: true });
+      writeFileSync(join(planted, name), "export {};\n");
+    }
+    expect(serverFilesUnder(planted).sort()).toEqual([...names].sort());
   });
 });
