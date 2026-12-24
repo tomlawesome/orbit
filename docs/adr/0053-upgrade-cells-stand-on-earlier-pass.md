@@ -119,12 +119,15 @@ a check of the recorded result against the system that ran it.
    fails `classify`. The cell scripts also refuse their `UPGRADE_CELL_*` test
    overrides when `CI` is set.
 10. **Readiness checks it.** `release-readiness.mjs --target main` has a
-    check, `upgrade-proof`. In the merged `dev` -> `preview` promotion's
-    pipeline, every cell's latest job must be `success` and show its own PASS
-    line, or a SKIP whose named job is itself `success`, has the cell's name,
-    the named pipeline and commit, a PASS line for the same release and shape,
-    and a proof with the same key. For the four in decision 6 that job must
-    also be from a merge request into `preview`. The one SKIP that names no
+    check, `upgrade-proof`. The promotion is the merged merge request, from any
+    branch, whose merge commit is `preview`'s tip. In its pipeline, every
+    cell's latest job must be `success` and show its own PASS line, or a SKIP
+    whose named job is itself `success` in a merge-request pipeline, has the
+    cell's name, the named pipeline and commit, a PASS line for the same
+    release and shape, and a proof with the same key. The release in either
+    line must be the one in the cell's slot when readiness runs. For the four
+    in decision 6 the named job must also be from a merge request into
+    `preview`. The one SKIP that names no
     job is `upgrade_cell_rollback: [latest-3, rollback]` when latest-3 is not a
     blocked starting release (#2113), and readiness confirms that itself.
     Anything missing or unreadable fails, naming the cell and the job at

@@ -202,22 +202,25 @@ For a promotion into `main` (`--target main`): `tag-free`, `changelog`,
   variable.
 - `evidence-window`: the `preview` tip's validation evidence is no more than
   7 days old (`scripts/ci/verify-validation-evidence.sh`).
-- `upgrade-proof`: every upgrade cell of the merged `dev` -> `preview`
-  promotion shows a real pass (#2152, [ADR-0053](adr/0053-upgrade-cells-stand-on-earlier-pass.md)).
-  The promotion is the merged merge request from `dev` into `preview` whose
-  merge commit is the `preview` tip; an older promotion never stands in for
+- `upgrade-proof`: every upgrade cell of the merged promotion into
+  `preview` shows a real pass (#2152, [ADR-0053](adr/0053-upgrade-cells-stand-on-earlier-pass.md)).
+  The promotion is the merged merge request into `preview`, from any branch,
+  whose merge commit is the `preview` tip; an older promotion never stands in for
   it. In its newest pipeline for its final commit, each of the 18 cells'
   latest job must be `success` and show its own PASS line, or a SKIP line whose
   named job is `success`, has that cell's name, the pipeline and commit the
   line names, and holds a PASS line for the same release and shape and a proof
-  with the same key. For the four cells that always run, the named job must
-  also be from a merge request into `preview`. The lines are read from the
+  with the same key. The named job must come from a merge-request pipeline,
+  and for the four cells that always run, from one into `preview`. The release
+  in the line must be the one in the cell's slot now, so a stable release
+  tagged after the promotion fails this check. The lines are read from the
   jobs' `upgrade-cells/` artefacts, not the logs. One SKIP names no job and
   is accepted: `upgrade_cell_rollback: [latest-3, rollback]` when latest-3 is
   not a blocked starting release. Anything missing, unreadable or an API error
   fails, naming each cell at fault and its job. There is no age limit. The fix
-  is to run the cell again on the promotion merge request (label `ci: rerun`)
-  and re-run the check.
+  is to retry the cell's job in the promotion's pipeline, which the message
+  names, and re-run the check. If the job only skips again, make a new
+  promotion.
 
 ### The signed release record
 
