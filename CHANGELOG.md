@@ -6,7 +6,7 @@ and Orbit uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [0.3.14] - 2026-12-25
 
-Nothing to do before or after this update: there is no new setting, no database change, no Compose change and no change of ports. Proof: no file under `compose/`, `docker-compose*.yml` or `drizzle/` differs from the last release, and `.env-orbit.example` is unchanged.
+Nothing to do before or after this update: there is no new setting, no database change, no Compose change and no change of ports.
 
 ### Changed
 
