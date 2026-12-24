@@ -1166,12 +1166,12 @@ if [ "\${FAKE_RM_RECORD_FAIL:-}" = 1 ]; then
   done
 fi
 # #1990 (D2): FAKE_RM_STAGING_HOOK, a bash command run once, in the folder, right after an rm that removed a staging
-# entry (not the guard) has finished: a staging entry that appears the moment the take-over's settle is done.
+# entry (not the guard; under its own name or the tombstone's, #2023) has finished: a staging entry that appears the moment the take-over's settle is done.
 if [ -n "\${FAKE_RM_STAGING_HOOK:-}" ] && [ -n "\${FAKE_STATE_DIR:-}" ] && [ ! -e "$FAKE_STATE_DIR/rm-staging-hook-ran" ]; then
   for a in "$@"; do
     case "$a" in
       .orbit-install-staging.rollback | */.orbit-install-staging.rollback) ;;
-      .orbit-install-staging* | */.orbit-install-staging*)
+      .orbit-install-staging* | */.orbit-install-staging* | .orbit-repair-discard.* | */.orbit-repair-discard.*)
         /usr/bin/rm "$@"; status=$?
         : > "$FAKE_STATE_DIR/rm-staging-hook-ran"
         bash -c "$FAKE_RM_STAGING_HOOK"
