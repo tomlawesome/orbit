@@ -551,19 +551,82 @@ describe("the image jobs' keys", () => {
     expect(lines()).toContain("ORBIT_IMAGE_CONTENT_ID is unset");
   });
 
-  // #2165 point 9: the second WebKit job is gone, so the lookup offers no candidate for it, even where a
-  // source key for it is still published (classify's file from a pipeline of the old definition).
-  it("offers a key and a verdict for smoke_webkit and none for the retired smoke_webkit_mobile (#2165)", async () => {
+  // #2165 points 1 and 6: smoke_webkit is two chunks, `smoke_webkit 1/2` (desktop) and `smoke_webkit 2/2` (phone),
+  // each the unit of evidence under its own name; the second WebKit job of the old plan stays retired.
+  describe("smoke_webkit in two chunks (#2165)", () => {
     const retired = ["smoke_webkit", "mobile"].join("_");
-    writeFileSync(envFile, `ORBIT_SOURCE_SMOKE_WEBKIT=${SOURCE}\nORBIT_SOURCE_${retired.toUpperCase()}=${SOURCE}\n`);
-    await start({ pipelines: [] });
+    const webkitKey = () => compositeKey("smoke_webkit", SOURCE, CONTENT_ID);
+    const withSource = () => writeFileSync(envFile, `ORBIT_SOURCE_SMOKE_WEBKIT=${SOURCE}\nORBIT_SOURCE_${retired.toUpperCase()}=${SOURCE}\n`);
 
-    await run({ env: environmentWithImage(), envFile, artefact: "image", outFile, now: NOW, log });
+    it("writes one key per chunk, none under the bare name and none for the retired job", async () => {
+      withSource();
+      await start({ pipelines: [] });
 
-    expect(emittedImage()).toContain(`ORBIT_INPUTS_SMOKE_WEBKIT=${compositeKey("smoke_webkit", SOURCE, CONTENT_ID)}`);
-    expect(emittedImage()).not.toContain(retired.toUpperCase());
-    expect(lines()).toContain("smoke_webkit: runs");
-    expect(lines()).not.toContain(retired);
+      await run({ env: environmentWithImage(), envFile, artefact: "image", outFile, now: NOW, log });
+
+      expect(emittedImage()).toContain(`ORBIT_INPUTS_SMOKE_WEBKIT_1_2=${webkitKey()}`);
+      expect(emittedImage()).toContain(`ORBIT_INPUTS_SMOKE_WEBKIT_2_2=${webkitKey()}`);
+      expect(emittedImage()).not.toMatch(/^ORBIT_INPUTS_SMOKE_WEBKIT=/mu);
+      expect(emittedImage()).not.toContain(retired.toUpperCase());
+      expect(lines()).toContain("smoke_webkit 1/2: runs");
+      expect(lines()).toContain("smoke_webkit 2/2: runs");
+      expect(lines()).not.toContain(retired);
+    });
+
+    it("stands on a chunk that passed with its own evidence, and runs the other", async () => {
+      withSource();
+      await start({
+        pipelines: [{ id: 299, ref: "dev", jobs: [passed(9001, "smoke_webkit 1/2")] }],
+        evidence: { 9001: { "smoke-webkit-1-2": { inputs: webkitKey(), job_id: 9001 } } },
+      });
+
+      await run({ env: environmentWithImage(), envFile, artefact: "image", outFile, now: NOW, log });
+
+      expect(emittedImage()).toContain("ORBIT_REUSE_SMOKE_WEBKIT_1_2=9001");
+      expect(emittedImage()).not.toMatch(/ORBIT_REUSE_SMOKE_WEBKIT_2_2|ORBIT_REUSE_SMOKE_WEBKIT=/u);
+      expect(lines()).toContain("smoke_webkit 2/2: runs");
+    });
+
+    it("stands on both chunks when each passed with its own evidence", async () => {
+      withSource();
+      await start({
+        pipelines: [{ id: 299, ref: "dev", jobs: [passed(9001, "smoke_webkit 1/2"), passed(9002, "smoke_webkit 2/2")] }],
+        evidence: {
+          9001: { "smoke-webkit-1-2": { inputs: webkitKey(), job_id: 9001 } },
+          9002: { "smoke-webkit-2-2": { inputs: webkitKey(), job_id: 9002 } },
+        },
+      });
+
+      await run({ env: environmentWithImage(), envFile, artefact: "image", outFile, now: NOW, log });
+
+      expect(emittedImage()).toContain("ORBIT_REUSE_SMOKE_WEBKIT_1_2=9001");
+      expect(emittedImage()).toContain("ORBIT_REUSE_SMOKE_WEBKIT_2_2=9002");
+    });
+
+    it("runs chunk 2 when only chunk 1 passed, and when chunk 2's job carries chunk 1's evidence file (a pass by one never stands in for the other)", async () => {
+      withSource();
+      await start({
+        pipelines: [{ id: 299, ref: "dev", jobs: [passed(9002, "smoke_webkit 2/2")] }],
+        evidence: { 9002: { "smoke-webkit-1-2": { inputs: webkitKey(), job_id: 9002 } } },
+      });
+
+      await run({ env: environmentWithImage(), envFile, artefact: "image", outFile, now: NOW, log });
+
+      expect(emittedImage()).not.toMatch(/ORBIT_REUSE_SMOKE_WEBKIT/u);
+    });
+
+    it("does not stand on the old single smoke_webkit job's pass for either chunk", async () => {
+      withSource();
+      await start({
+        pipelines: [{ id: 299, ref: "dev", jobs: [passed(9001, "smoke_webkit")] }],
+        evidence: { 9001: { "smoke-webkit": { inputs: webkitKey(), job_id: 9001 } } },
+      });
+
+      await run({ env: environmentWithImage(), envFile, artefact: "image", outFile, now: NOW, log });
+
+      expect(emittedImage()).not.toMatch(/ORBIT_REUSE_SMOKE_WEBKIT/u);
+      expect(seen.paths.filter((path) => path.endsWith("/ci-evidence/smoke-webkit.json")), "no read of an evidence file named smoke_webkit").toEqual([]);
+    });
   });
 
   it("leaves a job out when classify published no source key for it", async () => {

@@ -2403,7 +2403,8 @@ exit 0
   // #1933 (103a): `fast` was Vitest shards, its blobs going to fast_coverage, not browser_report.
   // #2128: the node chunks replace those shards and chunks use no `parallel:` (see the next test).
   // #2166: `smoke` is two chunks (`parallel: 2`), each with its own stack; its artefact is the Playwright report, not a blob.
-  const SHARDED = { ...BROWSER_SHARDED, smoke: 2 };
+  // #2165: `smoke_webkit` is two chunks, one per device, each on its own stack.
+  const SHARDED = { ...BROWSER_SHARDED, smoke: 2, smoke_webkit: 2 };
   const inputsJson = () => JSON.parse(readFileSync(new URL("./ci/job-inputs.json", import.meta.url), "utf8"));
   const parallelOf = (name) => allBlocks.get(name).match(/^ {2}parallel: (\S+)\s*(?:#.*)?$/mu)?.[1];
 
@@ -3909,7 +3910,8 @@ describe("nightly browser slots and starved-run messages (#1921)", () => {
 
   // #2166: each `smoke` chunk has its own group, so chunk 1 queues behind an earlier pipeline's chunk 1 only.
   it.each(STACK_JOBS)("%s keeps its own resource_group", (name) => {
-    expect(groupOf(name)).toBe(name === "smoke" ? "heavy-smoke-$CI_NODE_INDEX" : `heavy-${name}`);
+    // #2166, #2165: the two chunked jobs have one group per chunk.
+    expect(groupOf(name)).toBe(name === "smoke" ? "heavy-smoke-$CI_NODE_INDEX" : name === "smoke_webkit" ? "heavy-smoke_webkit-$CI_NODE_INDEX" : `heavy-${name}`);
   });
 
   it.each(STACK_JOBS)("%s caps the suite under its own timeout and names #1921", (name) => {
@@ -3984,11 +3986,11 @@ describe("smoke job timeouts (#1943, owner decision 83a)", () => {
     }
   });
 
-  // #2165: smoke_webkit runs both devices and keeps the pair it had (40m suite, 48m job): a slow night takes about 40 minutes.
+  // #2165: smoke_webkit is two chunks, one per device; its suite cap is 12m, so its job limit 20m (the general rule, suite + 8, is kept).
   // #2166: smoke is two chunks and its suite cap goes from 35m to 25m, so its job limit from 43m to 33m.
-  it("pins the smoke timeout to 33m and the smoke_webkit timeout to 48m (#1943, owner decision 83a; #2165, #2166)", () => {
+  it("pins the smoke timeout to 33m and the smoke_webkit timeout to 20m (#1943, owner decision 83a; #2165, #2166)", () => {
     expect(timeoutText("smoke")).toBe("33m");
-    expect(timeoutText("smoke_webkit")).toBe("48m");
+    expect(timeoutText("smoke_webkit")).toBe("20m");
   });
 
   it("does not describe the smoke timeout as 30m plus the quarantine run (#1943)", () => {

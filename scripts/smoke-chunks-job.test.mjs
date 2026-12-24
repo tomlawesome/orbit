@@ -50,9 +50,9 @@ describe("the job (#2166 points 12 to 16)", () => {
 
   it("has a resource group per chunk, heavy-smoke-$CI_NODE_INDEX, and leaves the other stack jobs' groups alone (point 13)", () => {
     expect(smoke).toMatch(/^ {2}resource_group: heavy-smoke-\$CI_NODE_INDEX\s*$/mu);
-    for (const name of ["smoke_webkit", "smoke_local_only"]) {
-      expect(blocks.get(name), name).toMatch(new RegExp(`^ {2}resource_group: heavy-${name}\\s*$`, "mu"));
-    }
+    expect(blocks.get("smoke_local_only"), "smoke_local_only").toMatch(/^ {2}resource_group: heavy-smoke_local_only\s*$/mu);
+    // #2165: smoke_webkit is chunked the same way.
+    expect(blocks.get("smoke_webkit"), "smoke_webkit").toMatch(/^ {2}resource_group: heavy-smoke_webkit-\$CI_NODE_INDEX\s*$/mu);
   });
 
   it("starts its own stack and runs the four verify checks in each chunk (point 14)", () => {
@@ -71,8 +71,8 @@ describe("the job (#2166 points 12 to 16)", () => {
     // The comment above the timeout no longer states the old pair.
     const comment = smoke.slice(0, smoke.indexOf("  timeout:")).split("\n").filter((line) => /^ {2}#/u.test(line)).join("\n");
     expect(comment).not.toMatch(/\b(35|43)m\b/u);
-    // The pairs of the other jobs are the ones #2165 set; smoke_webkit keeps its 48m limit.
-    expect(blocks.get("smoke_webkit")).toMatch(/^ {2}timeout: 48m\s*$/mu);
+    // #2165: smoke_webkit's pair is 12m and 20m.
+    expect(blocks.get("smoke_webkit")).toMatch(/^ {2}timeout: 20m\s*$/mu);
   });
 
   it("names each chunk's artefact differently, so a job that downloads both keeps both reports (point 16)", () => {
