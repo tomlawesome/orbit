@@ -12,6 +12,7 @@ import {
   setActiveClaimForTests,
   setBootstrapClockForTests,
 } from "@/lib/auth/bootstrap";
+import { VERIFICATION_MAX_CONCURRENT, VERIFICATION_MAX_QUEUED, verificationGate } from "@/lib/auth/verification-gate";
 import { provisionIdentity } from "@/lib/auth/provision";
 import type { VerifiedIdentity } from "@/lib/auth/oidc";
 import { sealProof } from "@/lib/auth/crypto";
@@ -369,5 +370,60 @@ describe("the notice at start-up", () => {
     await printClaimNotice({ write: (line) => afterClaim.push(line) });
     expect(afterClaim).toEqual([]);
     expect(hasActiveClaim()).toBe(false);
+  });
+});
+
+describe("the claim while the verification gate is full", () => {
+  /** Fills the application gate: 2 running and 16 waiting, each held until released. */
+  function fillGate() {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const tasks = Array.from({ length: VERIFICATION_MAX_CONCURRENT + VERIFICATION_MAX_QUEUED }, async () =>
+      verificationGate.run(async () => held),
+    );
+    return {
+      done: async () => {
+        release();
+        await Promise.allSettled(tasks);
+      },
+    };
+  }
+
+  let gate: ReturnType<typeof fillGate> | undefined;
+  afterEach(async () => {
+    await gate?.done();
+    gate = undefined;
+  });
+
+  it("answers the right code with 200 and the claim cookie, and a wrong code as bootstrap_invalid", async () => {
+    const claim = generateClaim();
+    setActiveClaimForTests(claim);
+    gate = fillGate();
+    expect(verificationGate.waiting).toBe(VERIFICATION_MAX_QUEUED);
+
+    const wrong = await claimRequest("AAAA-BBBB-CCCC");
+    expect(wrong.status).toBe(403);
+    expect(await errorCode(wrong)).toBe("bootstrap_invalid");
+
+    const accepted = await claimRequest(claim.display);
+    expect(accepted.status).toBe(200);
+    expect(readSetCookie(accepted, "orbit-claim")).toBeDefined();
+  });
+
+  it("answers the first-administrator request with 429 too_many_attempts, then 201 once the gate is free", async () => {
+    const cookie = await claimCookieAged(0);
+    const body = { email: "first@bootstrap.invalid", displayName: "First", password: "a-long-enough-bootstrap-password" };
+    gate = fillGate();
+
+    const refused = await createFirstAdministratorRequest(body, cookie);
+    expect(refused.status).toBe(429);
+    expect(await errorCode(refused)).toBe("too_many_attempts");
+
+    await gate.done();
+    gate = undefined;
+    const created = await createFirstAdministratorRequest(body, cookie);
+    expect(created.status).toBe(201);
   });
 });

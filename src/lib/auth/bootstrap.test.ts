@@ -16,8 +16,9 @@ import {
   verifyClaim,
 } from "./bootstrap";
 import { sealProof } from "./crypto";
-import { verificationGate } from "./verification-gate";
+import { VERIFICATION_MAX_CONCURRENT, VERIFICATION_MAX_QUEUED, verificationGate } from "./verification-gate";
 import { log } from "../logger";
+import { lockoutMs } from "../../server/local-credentials";
 
 const config: AuthConfig = {
   appUrl: new URL("https://orbit.example.org"),
@@ -178,19 +179,118 @@ describe("the claim backoff", () => {
     expect(await verifyClaim(claim.display)).toEqual({ accepted: true });
   });
 
-  it("compares through the verification gate on the normalised input, also while locked", async () => {
+  it("does not use the verification gate: right code, wrong code, and wrong code while locked", async () => {
+    const { claim, clock } = startBackoff();
+    const gated = vi.spyOn(verificationGate, "run");
+    try {
+      expect(await verifyClaim(claim.display)).toEqual({ accepted: true });
+      expect(await verifyClaim("WRONG")).toEqual({ accepted: false, refusal: "mismatch" });
+      for (let attempt = 0; attempt < 5; attempt += 1) await verifyClaim("WRONG");
+      clock.now += 500;
+      expect(await verifyClaim("WRONG")).toEqual({ accepted: false, refusal: "throttled" });
+      expect(gated).not.toHaveBeenCalled();
+    } finally {
+      gated.mockRestore();
+    }
+  });
+
+  it("accepts the code typed in lower case with spaces and hyphens while locked", async () => {
     const { claim, clock } = startBackoff();
     for (let attempt = 0; attempt < 6; attempt += 1) await verifyClaim("WRONG");
     clock.now += 500;
+    expect(await verifyClaim("WRONG")).toEqual({ accepted: false, refusal: "throttled" });
 
-    const gated = vi.spyOn(verificationGate, "run");
-    try {
-      expect(await verifyClaim(claim.display.toLowerCase())).toEqual({ accepted: true });
-      expect(gated).toHaveBeenCalledTimes(1);
-      // The task the gate runs is the comparison itself: it reports a match for this input.
-      await expect(gated.mock.calls[0]![0]()).resolves.toBe(true);
-    } finally {
-      gated.mockRestore();
+    const typed = claim.normalised.toLowerCase().match(/.{1,3}/gu)!.join(" - ");
+    expect(await verifyClaim(typed)).toEqual({ accepted: true });
+  });
+
+  it("counts twenty wrong codes started together one by one in call order, and the lock end never goes down", async () => {
+    startBackoff();
+    // A clock that moves 10 ms per call, so each call's lock end is distinguishable.
+    let ticks = 0;
+    setBootstrapClockForTests(() => 1_000_000 + 10 * ticks++);
+
+    const verdicts = await Promise.all(Array.from({ length: 20 }, async () => verifyClaim("WRONG")));
+    // Calls 1-6 are the free five and the sixth failure, which sets a one-second lock at call 6's time.
+    expect(verdicts.slice(0, 6)).toEqual(Array(6).fill({ accepted: false, refusal: "mismatch" }));
+    expect(verdicts.slice(6)).toEqual(Array(14).fill({ accepted: false, refusal: "throttled" }));
+
+    // The lock still ends one second after the sixth call (at 1_000_050), not later or earlier.
+    setBootstrapClockForTests(() => 1_001_049);
+    expect(await verifyClaim("WRONG")).toEqual({ accepted: false, refusal: "throttled" });
+    setBootstrapClockForTests(() => 1_001_051);
+    expect(await verifyClaim("WRONG")).toEqual({ accepted: false, refusal: "mismatch" });
+  });
+});
+
+describe("verifying a code while the verification gate is full", () => {
+  /** Fills the application gate: 2 running and 16 waiting, each held until `release`. */
+  function fillGate() {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const tasks = Array.from({ length: VERIFICATION_MAX_CONCURRENT + VERIFICATION_MAX_QUEUED }, async () =>
+      verificationGate.run(async () => held),
+    );
+    return {
+      release,
+      done: async () => {
+        release();
+        await Promise.allSettled(tasks);
+      },
+    };
+  }
+
+  /** The verdict if it is already there, else a marker, so a blocked call cannot hold the test for the queue wait. */
+  async function promptly<T>(call: Promise<T>): Promise<T | "still waiting"> {
+    call.catch(() => undefined);
+    return Promise.race([call, new Promise<"still waiting">((resolve) => setImmediate(() => resolve("still waiting")))]);
+  }
+
+  let gate: ReturnType<typeof fillGate> | undefined;
+  afterEach(async () => {
+    await gate?.done();
+    gate = undefined;
+  });
+
+  it("accepts the right code at once, without any gate task being released", async () => {
+    const claim = generateClaim();
+    setActiveClaimForTests(claim);
+    gate = fillGate();
+    expect(verificationGate.running).toBe(VERIFICATION_MAX_CONCURRENT);
+    expect(verificationGate.waiting).toBe(VERIFICATION_MAX_QUEUED);
+
+    expect(await promptly(verifyClaim(claim.display))).toEqual({ accepted: true });
+    expect(verificationGate.waiting).toBe(VERIFICATION_MAX_QUEUED);
+  });
+
+  it("answers a wrong code as a mismatch at once and sets the lock from the clock at that moment", async () => {
+    const claim = generateClaim();
+    setActiveClaimForTests(claim);
+    const clock = { now: 1_000_000 };
+    setBootstrapClockForTests(() => clock.now);
+    for (let attempt = 0; attempt < 5; attempt += 1) await verifyClaim("WRONG");
+    gate = fillGate();
+
+    // The sixth failure: its lock is lockoutMs(6) from now.
+    expect(await promptly(verifyClaim("WRONG"))).toEqual({ accepted: false, refusal: "mismatch" });
+    clock.now += lockoutMs(6) - 1;
+    expect(await promptly(verifyClaim("WRONG"))).toEqual({ accepted: false, refusal: "throttled" });
+    clock.now += 2;
+    expect(await promptly(verifyClaim("WRONG"))).toEqual({ accepted: false, refusal: "mismatch" });
+  });
+
+  it("resolves a code of another length, an empty one and a 100 000 character one as mismatch or throttled", async () => {
+    const claim = generateClaim();
+    setActiveClaimForTests(claim);
+    setBootstrapClockForTests(() => 1_000_000);
+    gate = fillGate();
+
+    for (const input of [claim.normalised.slice(0, 10), `${claim.normalised}AAAA`, "", "A".repeat(100_000)]) {
+      const verdict = await promptly(verifyClaim(input));
+      expect(verdict).toMatchObject({ accepted: false });
+      expect(["mismatch", "throttled"]).toContain((verdict as { refusal: string }).refusal);
     }
   });
 });

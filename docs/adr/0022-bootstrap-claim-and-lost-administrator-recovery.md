@@ -103,7 +103,8 @@ unclaimed:
 
 - `POST /api/auth/bootstrap/claim { claim }` compares the normalised input
   with the in-memory value using `constantTimeEqual`, behind the verification
-  gate and the same backoff schedule as sign-in, held **in process memory**
+  gate (no longer: see the amendment of 2026-12-24) and the same backoff
+  schedule as sign-in, held **in process memory**
   beside the code (revised at build, 2026-09-09: the first draft said a
   persisted row keyed on the literal `bootstrap`, but migration 0038 has no
   table that can hold one, and a restart replaces the code the counter
@@ -262,3 +263,7 @@ wrong one is refused as before, on the same schedule. The code is 32 random
 bytes, so the backoff was never what made it safe from guessing, and refusing
 the operator's own code broke the promise that an unclaimed instance can
 always be claimed.
+
+The compare no longer goes through the verification gate either. The gate
+bounds the memory password hashing takes (ADR-0021 §4); a compare takes none,
+and waiting there could refuse the right code when many people sign in at once.

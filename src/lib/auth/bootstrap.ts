@@ -19,7 +19,6 @@ import { sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { instanceAuthority } from "@/db/schema";
 import { constantTimeEqual, openProof, sealProof } from "@/lib/auth/crypto";
-import { verificationGate } from "@/lib/auth/verification-gate";
 import { getAuthConfig, type AuthConfig } from "@/lib/env";
 import type { CookieSink } from "@/lib/http";
 import { getLogFormat, log } from "@/lib/logger";
@@ -218,22 +217,26 @@ export type ClaimRefusal = "unavailable" | "mismatch" | "throttled";
 export type ClaimVerdict = { accepted: true } | { accepted: false; refusal: ClaimRefusal };
 
 /**
- * Compares an entered code with the one this process holds, behind the
- * verification gate and the per-process backoff (ADR-0022 §2). Every refusal
- * is the same generic answer at the route: a caller learns whether they got
- * it right and nothing else. The code is compared even while the backoff is
- * locked, so the right one is always accepted.
+ * Compares an entered code with the one this process holds, under the
+ * per-process backoff (ADR-0022 §2). Every refusal is the same generic answer
+ * at the route: a caller learns whether they got it right and nothing else.
+ * The code is compared even while the backoff is locked, so the right one is
+ * always accepted. The compare does not go through the verification gate: that
+ * bounds the memory password hashing takes, and a compare takes none.
+ *
+ * Nothing is awaited between reading the clock and writing the backoff, so
+ * simultaneous attempts are judged and counted one by one.
  */
 export async function verifyClaim(input: string): Promise<ClaimVerdict> {
   const claim = activeClaim;
   if (!claim) return { accepted: false, refusal: "unavailable" };
 
-  const now = clock();
-  const matched = await verificationGate.run(async () => constantTimeEqual(normaliseClaim(input), claim.normalised));
-  if (matched) {
+  if (constantTimeEqual(normaliseClaim(input), claim.normalised)) {
     backoff = { failures: 0, lockedUntil: 0 };
     return { accepted: true };
   }
+
+  const now = clock();
   if (now < backoff.lockedUntil) return { accepted: false, refusal: "throttled" };
 
   const failures = backoff.failures + 1;
