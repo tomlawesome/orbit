@@ -132,6 +132,7 @@ describe("the lint says so as it is written (#1326)", () => {
   });
 });
 
+/* No Svelte case: web/'s pages are JavaScript, where `import type` does not parse. */
 describe("the lint refuses a type import but from the contract (#1326)", () => {
   const eslint = new ESLint();
   const complaints = async (file, code) => (await eslint.lintText(code, { filePath: file }))[0].messages.filter(({ ruleId }) => /no-restricted-/u.test(ruleId ?? "")).length;
@@ -141,7 +142,6 @@ describe("the lint refuses a type import but from the contract (#1326)", () => {
     [LOAD, "import type { x } from", "orbit/server/x", 1],
     [LOAD, "import { type x } from", "orbit/server/x", 1],
     [LOAD, "import type { x } from", "orbit/lib/contract", 0],
-    ["web/src/routes/home/+page.svelte", "import type { x } from", "orbit/server/x", 1],
     ["web/src/lib/server/new-helper.js", "import type { x } from", "orbit/lib/x", 1],
     [HOOK, "import type { x } from", "orbit/server/key-state", 1],
     [HOOK, "import type { x } from", "orbit/lib/contract", 0],
@@ -149,7 +149,7 @@ describe("the lint refuses a type import but from the contract (#1326)", () => {
     [FIXTURE_FILES[0], "import type { x } from", "orbit/lib/contract", 0],
   ])("%s: %s %s: %i", async (file, head, name, count) => {
     const code = `${head} "${name}";\nexport const y = null;\n`;
-    expect(await complaints(file, file.endsWith(".svelte") ? `<script lang="ts">\n${code}</script>\n` : code)).toBe(count);
+    expect(await complaints(file, code)).toBe(count);
   });
 });
 

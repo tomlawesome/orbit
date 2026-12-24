@@ -290,7 +290,7 @@ const CONTRACTS: Record<string, Contract> = {
     },
   },
 
-  /* Sign-in answers: #2145 (v0.3.15), after #1326. */
+  /* Sign-in answers: #2145 (v0.3.14), after #1326. */
   "workspace.SESSION_FIXTURE": noSchema("a sign-in answer (GET /api/auth/session): #2145, after #1326"),
   "admin.SIGN_IN_METHODS_FIXTURES": noSchema("a sign-in answer (GET /api/auth/methods): #2145, after #1326"),
   "admin.SETUP_LINK_FIXTURES": noSchema("a sign-in answer (POST /api/admin/users/{userId}/setup-link): #2145, after #1326"),
