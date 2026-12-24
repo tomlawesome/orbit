@@ -498,6 +498,21 @@ describe("the image jobs' keys", () => {
     expect(lines()).toContain("ORBIT_IMAGE_CONTENT_ID is unset");
   });
 
+  // #2165 point 9: the second WebKit job is gone, so the lookup offers no candidate for it, even where a
+  // source key for it is still published (classify's file from a pipeline of the old definition).
+  it("offers a key and a verdict for smoke_webkit and none for the retired smoke_webkit_mobile (#2165)", async () => {
+    const retired = ["smoke_webkit", "mobile"].join("_");
+    writeFileSync(envFile, `ORBIT_SOURCE_SMOKE_WEBKIT=${SOURCE}\nORBIT_SOURCE_${retired.toUpperCase()}=${SOURCE}\n`);
+    await start({ pipelines: [] });
+
+    await run({ env: environmentWithImage(), envFile, artefact: "image", outFile, now: NOW, log });
+
+    expect(emittedImage()).toContain(`ORBIT_INPUTS_SMOKE_WEBKIT=${compositeKey("smoke_webkit", SOURCE, CONTENT_ID)}`);
+    expect(emittedImage()).not.toContain(retired.toUpperCase());
+    expect(lines()).toContain("smoke_webkit: runs");
+    expect(lines()).not.toContain(retired);
+  });
+
   it("leaves a job out when classify published no source key for it", async () => {
     writeFileSync(envFile, `ORBIT_INPUTS_FAST_COVERAGE=${KEY}\n`);
     await start({ pipelines: [] });

@@ -278,7 +278,7 @@ describe("the pipeline and the declarations agree", () => {
     }
   });
 
-  it("puts the image-running jobs on the image artefact: ADR-0028's six and the two webkit jobs (#1192); smoke_firefox retired (#1615)", () => {
+  it("puts the image-running jobs on the image artefact: ADR-0028's six and the one webkit job (#1192, #2165); smoke_firefox retired (#1615)", () => {
     expect(jobsOnArtefact(config, "image")).toEqual([
       "acceptance",
       "launcher_install_compat",
@@ -286,7 +286,6 @@ describe("the pipeline and the declarations agree", () => {
       "smoke",
       "smoke_local_only",
       "smoke_webkit",
-      "smoke_webkit_mobile",
       "supply_chain_image",
     ]);
     for (const job of ["fast_checks", "rig_chromium", "rig_firefox", "rig_webkit", "rig_webkit_phone", "film_webkit"]) {
