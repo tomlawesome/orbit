@@ -1,10 +1,9 @@
 import { hasClaimProof, isClaimed } from "@/lib/auth/bootstrap";
 import { AuthError } from "@/lib/auth/errors";
 import { authErrorResponse } from "@/lib/auth/http";
-import { setTransactionCookie } from "@/lib/auth/cookies";
-import { randomUrlSafe, safeReturnPath, sealLoginTransaction } from "@/lib/auth/crypto";
-import { createAuthorizationUrl, discoverProvider } from "@/lib/auth/oidc";
+import { safeReturnPath } from "@/lib/auth/crypto";
 import { getAuthConfig } from "@/lib/env";
+import { startOidc } from "@/server/http/oidc-start";
 import { api } from "@/server/http/wrap";
 
 /**
@@ -36,28 +35,14 @@ export const GET = api(
       throw new AuthError("bootstrap_required", "This Orbit instance has not been claimed yet", 403);
     }
 
-    const metadata = await discoverProvider(config.oidc);
-
-    /* State, nonce and verifier are generated per attempt and sealed into the
-       transaction cookie, so a replayed callback cannot be matched against a
-       transaction the browser never started. */
-    const transaction = {
-      state: randomUrlSafe(),
-      nonce: randomUrlSafe(),
-      codeVerifier: randomUrlSafe(),
+    const location = await startOidc(event, config, {
       returnTo: safeReturnPath(event.url.searchParams.get("returnTo")),
       ...(claimed ? {} : { bootstrap: true }),
-    };
-    const sealedTransaction = await sealLoginTransaction(transaction, config);
-
-    setTransactionCookie(event.cookies, sealedTransaction, config);
+    });
 
     return new Response(null, {
       status: 302,
-      headers: {
-        location: createAuthorizationUrl(config.oidc, metadata, transaction).href,
-        "cache-control": "no-store",
-      },
+      headers: { location, "cache-control": "no-store" },
     });
   },
   { errorResponse: authErrorResponse },

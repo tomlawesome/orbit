@@ -1,5 +1,5 @@
-import { AppError } from "@/lib/app-error";
 import { inspectItemDocument } from "@/server/item-document-inspection";
+import { declaredBytes, documentFilename } from "@/server/http/document-headers";
 import { json } from "@/server/http/json";
 import { write } from "@/server/http/wrap";
 
@@ -14,21 +14,10 @@ import { write } from "@/server/http/wrap";
 export const POST = write(
   async (event, session) => {
     const householdId = event.params.householdId;
-    const encodedFilename = event.request.headers.get("x-orbit-filename");
-    if (!encodedFilename) throw new AppError("document_filename_required", "The document filename is required", 422);
-    let filename: string;
-    try {
-      filename = decodeURIComponent(encodedFilename);
-    } catch {
-      throw new AppError("document_filename_invalid", "The document filename is invalid", 422);
-    }
-    const declaredHeader = event.request.headers.get("x-orbit-declared-bytes");
-    const declaredBytes = declaredHeader ? Number(declaredHeader) : undefined;
-    if (declaredBytes !== undefined && (!Number.isSafeInteger(declaredBytes) || declaredBytes < 0)) {
-      throw new AppError("document_size_invalid", "The document size is invalid", 422);
-    }
+    const filename = documentFilename(event.request.headers);
+    const size = declaredBytes(event.request.headers, "x-orbit-declared-bytes");
     return json(
-      await inspectItemDocument({ userId: session.user.id, householdId, filename, body: event.request.body, declaredBytes }),
+      await inspectItemDocument({ userId: session.user.id, householdId, filename, body: event.request.body, declaredBytes: size }),
       { headers: { "Cache-Control": "no-store" } },
     );
   },

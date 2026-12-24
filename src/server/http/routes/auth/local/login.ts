@@ -14,6 +14,7 @@ import {
   secondFactorConfigured,
   startSignInApproval,
 } from "@/server/sign-in-approvals";
+import { readLenientJson } from "@/server/http/body";
 import { api } from "@/server/http/wrap";
 
 /**
@@ -53,15 +54,10 @@ export const POST = api(
     const config = getAuthConfig();
     assertSameOrigin(event.request.headers, config);
 
-    let body: Record<string, unknown> = {};
-    try {
-      const parsed = await event.request.json();
-      if (parsed && typeof parsed === "object") body = parsed as Record<string, unknown>;
-    } catch {
-      /* A malformed body is a failed sign-in, answered exactly like one: the
-         empty strings below still cost the decoy derivation, so a probe cannot
-         be told apart from a genuine attempt by how long it took. */
-    }
+    /* A malformed body is a failed sign-in, answered exactly like one: the
+       empty strings below still cost the decoy derivation, so a probe cannot
+       be told apart from a genuine attempt by how long it took. */
+    const body = await readLenientJson(event.request);
     const field = (name: string) => (typeof body[name] === "string" ? String(body[name]) : "");
 
     const verdict = await verifyCredential(field("email"), field("password"));

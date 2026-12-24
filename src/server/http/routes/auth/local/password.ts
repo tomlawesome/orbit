@@ -1,13 +1,12 @@
 import { z } from "zod";
 
 import { setSessionCookie } from "@/lib/auth/cookies";
-import { AuthError, PasswordChangeRequiredError } from "@/lib/auth/errors";
+import { PasswordChangeRequiredError } from "@/lib/auth/errors";
 import { authErrorResponse } from "@/lib/auth/http";
 import { issuePasswordChangeHold } from "@/lib/auth/password-change-hold";
-import { checkPasswordBounds, hashPassword, MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from "@/lib/auth/password";
+import { assertPasswordBounds, hashNewPassword } from "@/lib/auth/password";
 import { requireRecentAuthentication } from "@/lib/auth/recent-auth";
 import { createSession } from "@/lib/auth/session";
-import { VerificationGateRefusedError } from "@/lib/auth/verification-gate";
 import { getAuthConfig } from "@/lib/env";
 import { assertNotRefusedPassword, hasLocalCredential, setPassword } from "@/server/local-credentials";
 import { json } from "@/server/http/json";
@@ -40,30 +39,13 @@ export const POST = write(async (event, session) => {
 
   await requireRecentAuthentication(event, session, submitted, alreadySet ? "password_change" : "password_set");
 
-  const rejection = checkPasswordBounds(submitted.password);
-  if (rejection) {
-    throw new AuthError(
-      "password_rejected",
-      rejection === "too_short"
-        ? `Use a password of at least ${MIN_PASSWORD_LENGTH} characters`
-        : `Use a password of at most ${MAX_PASSWORD_LENGTH} characters`,
-      400,
-    );
-  }
+  assertPasswordBounds(submitted.password);
 
   /* A signed-in change clears a refused sign-in's mark too (#1881), so it is
      held to the same rule: not the refused password. */
   await assertNotRefusedPassword(session.user.id, submitted.password);
 
-  let passwordHash;
-  try {
-    passwordHash = await hashPassword(submitted.password);
-  } catch (error) {
-    if (error instanceof VerificationGateRefusedError) {
-      throw new AuthError("too_many_attempts", "Too many attempts at once; try again shortly", 429);
-    }
-    throw error;
-  }
+  const passwordHash = await hashNewPassword(submitted.password);
 
   const outcome = await setPassword(session.user.id, passwordHash, session.user.id);
 

@@ -44,7 +44,7 @@ import {
  * is an account-enumeration oracle wearing a household screen.
  */
 
-export { INVITATION_LIFETIME_DAYS } from "@/server/invitations/token";
+export { INVITATION_ADDRESS_MAX, INVITATION_ADDRESS_MIN, INVITATION_LIFETIME_DAYS } from "@/server/invitations/token";
 export type { InvitationSendError } from "@/server/invitations/send";
 
 /** Past this many open invitations a household is asked to tidy up first. */
