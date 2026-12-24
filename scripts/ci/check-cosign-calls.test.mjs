@@ -856,7 +856,7 @@ describe("includes from other projects are never fetched or scanned (#1843, owne
         ["01b40b582aafd54aac334fa009f1affc6e9c9a39", "scripts/backmerge-skip/ci-template.yml"],
         ["1dca70057bd93f68ded22c6b159f315c987c1663", "scripts/dev-landing/ci-template.yml"],
         ["7392eef3ae8e613e642aa42b60f7de07bfbb7a74", "scripts/chunks/ci-template.yml"],
-        ["f1562302d231378e6d11187ae096b95a150cfda4", "scripts/release-record/ci-template.yml"],
+        ["351f757fd207c086d6ef6545a78aa1e1fc44f207", "scripts/release-record/ci-template.yml"],
       ];
       const chunkFileHas = (file) => file === "scripts/chunks/ci-template.yml";
       for (const [ref, file] of expected) {

@@ -29,6 +29,18 @@ NL='
 '
 TAB=$(printf '\t')
 GUIDE=docs/releasing.md
+# The blank characters of SPEC.md section 3, point 8, as UTF-8 bytes in the
+# order they stand there: awk compares bytes under LC_ALL=C. RECORD_AWK checks
+# that all 44 arrive.
+BLANKS=$(printf '%b' \
+    '\0040,\0011,\0302\0240,\0302\0255,\0315\0217,\0330\0234,' \
+    '\0341\0205\0237,\0341\0205\0240,\0341\0232\0200,\0341\0240\0216,\0342\0200\0200,\0342\0200\0201,' \
+    '\0342\0200\0202,\0342\0200\0203,\0342\0200\0204,\0342\0200\0205,\0342\0200\0206,\0342\0200\0207,' \
+    '\0342\0200\0210,\0342\0200\0211,\0342\0200\0212,\0342\0200\0213,\0342\0200\0214,\0342\0200\0215,' \
+    '\0342\0200\0216,\0342\0200\0217,\0342\0200\0250,\0342\0200\0251,\0342\0200\0252,\0342\0200\0253,' \
+    '\0342\0200\0254,\0342\0200\0255,\0342\0200\0256,\0342\0200\0257,\0342\0201\0237,\0342\0201\0240,' \
+    '\0342\0201\0241,\0342\0201\0242,\0342\0201\0243,\0342\0201\0244,\0342\0240\0200,\0343\0200\0200,' \
+    '\0343\0205\0244,\0357\0273\0277')
 PROBS=''
 TMPD=''
 SENT='release-record-awk: finished'
@@ -243,18 +255,56 @@ END {
 # ---- the record --------------------------------------------------------------
 RECORD_AWK='
 function trim(s) { sub("^" ws "+", "", s); sub(ws "+$", "", s); return s }
-function trimn(s) {
-    while (1) {
-        if (substr(s, 1, 1) == " " || substr(s, 1, 1) == TAB) s = substr(s, 2)
-        else if (nb != "" && substr(s, 1, length(nb)) == nb) s = substr(s, length(nb) + 1)
-        else break
+# blank(s, p): the length in bytes of the blank character at byte p, 0 if none.
+function blank(s, p,   k) {
+    for (k = 1; k <= 3; k++) if (substr(s, p, k) in isbl) return k
+    return 0
+}
+# trimn(s): s without the blank characters at both ends.
+function trimn(s,   p, e, k) {
+    p = 1
+    while ((k = blank(s, p)) > 0) p += k
+    e = length(s)
+    while (e >= p) {
+        for (k = 1; k <= 3; k++) if (e - k + 1 >= p && (substr(s, e - k + 1, k) in isbl)) break
+        if (k > 3) break
+        e -= k
     }
+    return substr(s, p, e - p + 1)
+}
+# hidden(s): 1 if s is "step <n>:" behind blanks and list, quote, heading or
+# emphasis marks, or with other blanks than the plain form has.
+function hidden(s,   p, k, c, r) {
+    p = 1
     while (1) {
-        if (substr(s, length(s)) == " " || substr(s, length(s)) == TAB) s = substr(s, 1, length(s) - 1)
-        else if (nb != "" && length(s) >= length(nb) && substr(s, length(s) - length(nb) + 1) == nb) s = substr(s, 1, length(s) - length(nb))
-        else break
+        k = blank(s, p)
+        c = substr(s, p, 1)
+        if (k == 0 && c != "" && index("-*+>#_`", c) > 0) k = 1
+        if (k == 0 && c ~ /[0-9]/) {
+            r = p
+            while (substr(s, r, 1) ~ /[0-9]/) r++
+            c = substr(s, r, 1)
+            if (c == "." || c == ")") k = r - p + 1
+        }
+        if (k == 0) break
+        p += k
     }
-    return s
+    if (tolower(substr(s, p, 4)) != "step") return 0
+    p += 4
+    r = p
+    while ((k = blank(s, p)) > 0) p += k
+    if (p == r) return 0
+    r = p
+    while (substr(s, p, 1) ~ /[0-9]/) p++
+    if (p == r) return 0
+    while (1) {
+        k = blank(s, p)
+        c = substr(s, p, 1)
+        if (k == 0 && c != "" && index("*_`", c) > 0) k = 1
+        if (k == 0) break
+        p += k
+    }
+    return substr(s, p, 1) == ":"
 }
 function q(s) { return substr(s, 1, 80) }
 function say(m) { print "release-record: " m; np++ }
@@ -315,7 +365,8 @@ BEGIN {
     n = 0
     for (i = 1; i <= 31; i++) if (i != 9 && i != 10) ctl[++n] = sprintf("%c", i)
     ctl[++n] = sprintf("%c", 127); nctl = n
-    nb = ENVIRON["RR_NBSP"]
+    nbl = split(ENVIRON["RR_BLANKS"], bls, ",")
+    for (i = 1; i <= nbl; i++) isbl[bls[i]] = 1
     ver = ENVIRON["RR_VER"]; blob = ENVIRON["RR_BLOB"]; nsteps = ENVIRON["RR_STEPS"] + 0
     gok = ENVIRON["RR_GUIDE_OK"]; author = ENVIRON["RR_AUTHOR"]; msg = ENVIRON["RR_MSG"]
     gcom = ENVIRON["RR_GCOM"]; if (gcom == "") gcom = "<the commit that last changed docs/releasing.md>"
@@ -334,8 +385,10 @@ BEGIN {
         if (line ~ /^step [0-9]+:/) stepline(line)
         else say("a line starting with step must be step <n>: done: <evidence>, step <n>: not-needed: <decision> or step <n>: after-merge, not " q(line))
     }
+    else if (hidden(line)) say(rname " line " NR ": write step lines in the first column, without a list mark, not " q(line))
 }
 END {
+    if (nbl != 44) exit 3  # the list of blank characters did not arrive whole
     if (nver != 1) say("version: must appear once at the start of a line (found " nver + 0 "): write version: v" ver)
     else if (vval != ver && vval != "v" ver) say("version: " q(vval) " is not this release: write version: v" ver)
     if (nblob != 1) say("guide-blob: must appear once at the start of a line (found " nblob + 0 "): write guide-blob: " blob)
@@ -470,8 +523,7 @@ cmd_check() {
     fi
 
     fetch_blob "$rec_id" "$TMPD/record"
-    nbsp=$(printf '\302\240')
-    bout=$(RR_VER=$VER RR_BLOB=$bid RR_STEPS=$nsteps RR_GUIDE_OK=$guide_ok RR_REC=$rec RR_NBSP=$nbsp \
+    bout=$(RR_VER=$VER RR_BLOB=$bid RR_STEPS=$nsteps RR_GUIDE_OK=$guide_ok RR_REC=$rec RR_BLANKS=$BLANKS \
         RR_AUTHOR=$author RR_MSG=$message RR_GCOM=$gcommit awk "$RECORD_AWK" "$TMPD/record")
     brc=$?
     awk_done "$brc" "$bout"

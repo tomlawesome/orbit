@@ -89,13 +89,13 @@ include:
   # `sha` and RELEASE_RECORD_COMMIT in scripts/release-readiness.mjs, which runs
   # the same script, are one commit and move together. What is Orbit's is set at
   # the job below. The version command fetches the tags first: the clone has
-  # none, and without them the version is wrong. `policy` stays off: that job
-  # always fetches without file contents into a checkout the runner reuses.
+  # none, and without them the version is wrong. `policy` stays off: its rules
+  # are not yet checked against Orbit's release branches (#2160).
   - project: ai/agent-infra
-    ref: f1562302d231378e6d11187ae096b95a150cfda4
+    ref: 351f757fd207c086d6ef6545a78aa1e1fc44f207
     file: scripts/release-record/ci-template.yml
     inputs:
-      sha: f1562302d231378e6d11187ae096b95a150cfda4
+      sha: 351f757fd207c086d6ef6545a78aa1e1fc44f207
       steps: 'What you do, in short'
       policy: 'off'
       version_command: 'git fetch --quiet --tags origin && node scripts/calculate-version.mjs --channel preview'

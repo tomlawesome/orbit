@@ -94,8 +94,8 @@ export const PIPELINE_LIST_CAP = 200;
  * fetched at and the git blob id its script must have. The include in
  * .gitlab-ci.yml names the same commit: move all of them together.
  */
-export const RELEASE_RECORD_COMMIT = "f1562302d231378e6d11187ae096b95a150cfda4";
-export const RELEASE_RECORD_BLOB = "00b689bdd03047febc6215cabe4d126c3d509fb1";
+export const RELEASE_RECORD_COMMIT = "351f757fd207c086d6ef6545a78aa1e1fc44f207";
+export const RELEASE_RECORD_BLOB = "38ee6adafd153bfe61859e7700389a828976395f";
 const SHARED_PROJECT = "ai/agent-infra";
 const SHARED_SCRIPT_PATH = "scripts/release-record/release-record.sh";
 // The heading of docs/releasing.md that holds the steps a record must answer.

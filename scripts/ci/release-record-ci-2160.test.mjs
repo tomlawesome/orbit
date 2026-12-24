@@ -124,7 +124,7 @@ describe("what this file sets on the release-record job (#2160)", () => {
   it("T31: waits for nothing, has the full history, and runs on the pinned image that holds git and node", () => {
     const block = jobBlock("release-record", ci);
     expect(block).toMatch(/^ {2}needs: \[\]\s*$/mu);
-    // Anything less makes the template fetch without file contents into a checkout the runner reuses.
+    // Orbit's choice, kept from the first pin: the job sees the full history of the clone.
     expect(block).toMatch(/^ {2}variables:\n(?: {4}.*\n)*? {4}GIT_DEPTH: "?0"?\s*$/mu);
     expect(block).toMatch(/^ {2}image:\n(?: {4}.*\n)*? {4}name: \$NODE_IMAGE\s*$/mu);
     // The full Debian image: the slim and alpine ones have no git.

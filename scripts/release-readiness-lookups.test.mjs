@@ -185,14 +185,14 @@ async function couldNotCheck(dir, sharedCheck) {
 
 describe("the shared release-record check's pin (#2160)", () => {
   it("names the reviewed commit and blob, and the test copy of the script is that blob", () => {
-    expect(readiness.RELEASE_RECORD_COMMIT).toBe("f1562302d231378e6d11187ae096b95a150cfda4");
-    expect(readiness.RELEASE_RECORD_BLOB).toBe("00b689bdd03047febc6215cabe4d126c3d509fb1");
+    expect(readiness.RELEASE_RECORD_COMMIT).toBe("351f757fd207c086d6ef6545a78aa1e1fc44f207");
+    expect(readiness.RELEASE_RECORD_BLOB).toBe("38ee6adafd153bfe61859e7700389a828976395f");
     expect(blobIdOf(SHARED_SCRIPT)).toBe(readiness.RELEASE_RECORD_BLOB);
   });
 
   it("writes each value once in release-readiness.mjs, so a pin cannot move in one place only", () => {
     const text = readFileSync(new URL("./release-readiness.mjs", import.meta.url), "utf8");
-    for (const value of ["f1562302d231378e6d11187ae096b95a150cfda4", "00b689bdd03047febc6215cabe4d126c3d509fb1"]) {
+    for (const value of ["351f757fd207c086d6ef6545a78aa1e1fc44f207", "38ee6adafd153bfe61859e7700389a828976395f"]) {
       expect(text.split(value).length - 1, value).toBe(1);
     }
   });
