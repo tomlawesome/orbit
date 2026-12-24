@@ -2404,6 +2404,33 @@ exit 0
     expect(commandsOf("pocket_measure")).not.toMatch(/reuse_gate|reuse-gate|reuse_evidence|reuse-evidence/u);
   });
 
+  // #2168 (review): a chunk that really failed ends in a failed stage, and a plain rule would then
+  // leave the filing job unrun and lose the other chunk's misses.
+  it("runs the filing job on the nightly even when a chunk failed (`when: always`), and on no other event (#2168 review)", () => {
+    const whenOf = (name, env) => {
+      for (const rule of rulesOf(name)) {
+        if (rule.if !== undefined && !evaluate(rule.if, env)) continue;
+        return rule.when ?? "on_success";
+      }
+      return undefined;
+    };
+    expect(whenOf("pocket_measure_filing", events.nightly)).toBe("always");
+    expect(whenOf("pocket_measure", events.nightly), "the chunks themselves stop on a failure").toBe("on_success");
+    for (const [event, environment] of Object.entries({
+      ...events,
+      hotfixPush: { CI_PIPELINE_SOURCE: "push", CI_COMMIT_BRANCH: "hotfix/x" },
+      mainMergeRequest: { CI_PIPELINE_SOURCE: "merge_request_event", CI_MERGE_REQUEST_TARGET_BRANCH_NAME: "main" },
+      byHand: { CI_PIPELINE_SOURCE: "web", CI_COMMIT_BRANCH: "dev" },
+    })) {
+      if (event === "nightly") continue;
+      expect(jobVerdict("pocket_measure_filing", environment), event).toBe("never");
+      expect(whenOf("pocket_measure_filing", environment), event).not.toBe("always");
+    }
+    const block = allBlocks.get("pocket_measure_filing");
+    expect(block).toMatch(/- job: pocket_measure\n {6}artifacts: true/u);
+    expect(block).toMatch(/- job: classify\n {6}artifacts: true/u);
+  });
+
   it("holds the filing token in the filing job alone, and the filing job installs nothing (#2168 point 12)", () => {
     // The job's lines without comments (the next job's comment sits at the end of this block).
     const measuring = commandsOf("pocket_measure");

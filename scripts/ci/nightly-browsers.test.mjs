@@ -992,8 +992,8 @@ describe("pocket_measure_filing over two chunks' files (#2168 points 8 to 11)", 
   });
 
   // `files` maps an artifact's name to its text; the job runs beside them.
-  async function file(files, { open = [], lane = "full" } = {}) {
-    const api = await start({ milestones: [{ id: 2, title: "v0.5.1 — Now" }], issues: open });
+  async function file(files, { open = [], lane = "full", fail = {} } = {}) {
+    const api = await start({ milestones: [{ id: 2, title: "v0.5.1 — Now" }], issues: open, fail });
     const dir = mkdtempSync(join(tmpdir(), "orbit-pocket-filing-"));
     dirs.push(dir);
     for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text);
@@ -1122,6 +1122,104 @@ describe("pocket_measure_filing over two chunks' files (#2168 points 8 to 11)", 
     });
   });
 
+  describe("an incomplete set still files what the chunks that did report found (#2168 review)", () => {
+    const NOT_COMPLETE = /not a complete set/u;
+
+    it("a marked chunk that names screens is filed, then the job fails with exit 1 and says the set is incomplete", async () => {
+      const result = await file({ [log(1, 2)]: chunkLog([A, B]), [marker(1, 2)]: `${URL1}\n` });
+      expect(result.code).toBe(1);
+      expect(result.stderr).toMatch(NOT_COMPLETE);
+      expect(created(), "the screens are not lost").toHaveLength(1);
+      expect(created()[0].description).toContain(`- ${A}\n`);
+      expect(created()[0].description).toContain(`- ${B}`);
+      expect(created()[0].description).toContain(URL1);
+    });
+
+    it("comments on the open issue instead, and still fails with exit 1", async () => {
+      const result = await file({ [log(2, 2)]: chunkLog([C]), [marker(2, 2)]: `${URL2}\n` }, { open: [{ iid: 9, title: TAP_FLOOR_TITLE }] });
+      expect(result.code).toBe(1);
+      expect(result.stderr).toMatch(NOT_COMPLETE);
+      expect(created()).toEqual([]);
+      expect(seen.notedAll.map((note) => note.iid)).toEqual([9]);
+      expect(seen.noted.body).toContain("/create · extra-large");
+    });
+
+    it("files the marked chunks' screens from three chunks of which one left nothing", async () => {
+      const result = await file({ [log(1, 3)]: chunkLog([A]), [log(3, 3)]: chunkLog([C]), [marker(1, 3)]: `${URL1}\n`, [marker(3, 3)]: `${URL2}\n` });
+      expect(result.code).toBe(1);
+      expect(created()).toHaveLength(1);
+      expect(created()[0].description).toContain("/inbox · empty");
+      expect(created()[0].description).toContain("/create · extra-large");
+    });
+
+    it("files nothing and exits 1 when no marked chunk names a screen: an unmarked log is not a miss", async () => {
+      const result = await file({ [log(1, 2)]: chunkLog([A, B]) });
+      expect(result.code).toBe(1);
+      expect(result.stderr).toMatch(NOT_COMPLETE);
+      expect(created()).toEqual([]);
+      expect(seen.notedAll).toEqual([]);
+    });
+
+    it("files nothing and exits 1 when the only marked chunk's log names no screen", async () => {
+      const result = await file({ [log(1, 2)]: noScreenLog, [marker(1, 2)]: `${URL1}\n`, ...{} });
+      expect(result.code).toBe(1);
+      expect(created()).toEqual([]);
+    });
+
+    it("exits non-zero and says so when filing itself fails", async () => {
+      const result = await file({ [log(1, 2)]: chunkLog([A]), [marker(1, 2)]: `${URL1}\n` }, { fail: { "/issues": 403 } });
+      expect(result.code).not.toBe(0);
+      expect(result.stderr).toMatch(/could not file the issue/u);
+    });
+
+    it("files nothing and exits 1 when the chunks disagree on how many there are, however marked", async () => {
+      const result = await file({ [log(1, 2)]: chunkLog([A]), [log(2, 3)]: chunkLog([C]), [marker(1, 2)]: `${URL1}\n`, [marker(2, 3)]: `${URL2}\n` });
+      expect(result.code).toBe(1);
+      expect(created()).toEqual([]);
+      expect(seen.requests).toEqual([]);
+    });
+
+    it("files nothing and exits 1 when no log exists at all, even with a marker", async () => {
+      const result = await file({ [marker(1, 2)]: `${URL1}\n` });
+      expect(result.code).toBe(1);
+      expect(seen.requests).toEqual([]);
+    });
+  });
+
+  describe("a marker becomes a Job: line only when it is one https:// address (#2168 review)", () => {
+    it("keeps a single https address", async () => {
+      const result = await file({ [log(1, 2)]: chunkLog([A]), [log(2, 2)]: chunkLog([]), [marker(1, 2)]: `${URL1}\n` });
+      expect(result.code, result.stderr).toBe(0);
+      expect(created()[0].description).toContain(`Job: ${URL1}`);
+    });
+
+    it.each([
+      ["an http address", "http://plain.example.test/job/1"],
+      ["a script address", "javascript:alert(1)"],
+      ["words", "zzjunkwords <b>zzinjected</b>"],
+      ["two addresses on one line", "https://one.example.test/1 https://two.example.test/2"],
+      ["two addresses on two lines", "https://one.example.test/1\nhttps://two.example.test/2"],
+      ["an address with trailing text", "https://one.example.test/1 zztrailing"],
+    ])("leaves out %s, and still files the screens and the other chunk's address", async (_name, text) => {
+      const result = await file({ [log(1, 2)]: chunkLog([A]), [log(2, 2)]: chunkLog([C]), [marker(1, 2)]: `${text}\n`, [marker(2, 2)]: `${URL2}\n` });
+      expect(result.code, result.stderr).toBe(0);
+      expect(created()).toHaveLength(1);
+      const body = created()[0].description;
+      expect(body, "the screens are still filed").toContain("/inbox · empty");
+      expect(body).toContain("/create · extra-large");
+      expect(body, "the good address stays").toContain(`Job: ${URL2}`);
+      for (const piece of text.split(/\s+/u).filter((word) => /^zz|:|</u.test(word))) expect(body, `left out: ${piece}`).not.toContain(piece);
+    });
+
+    it("leaves out an empty marker and still files the screens", async () => {
+      const result = await file({ [log(1, 2)]: chunkLog([A]), [log(2, 2)]: chunkLog([]), [marker(1, 2)]: "" });
+      expect(result.code, result.stderr).toBe(0);
+      expect(created()).toHaveLength(1);
+      expect(created()[0].description).toContain("/inbox · empty");
+      expect(created()[0].description).not.toMatch(/^Job: *$/mu);
+    });
+  });
+
   describe("fails rather than read a missing chunk as no miss (point 8)", () => {
     it("a log of one chunk only, no marker: the other chunk's artifacts never arrived", async () => {
       const result = await file({ [log(1, 2)]: chunkLog([]) });
@@ -1174,14 +1272,28 @@ describe("pocket_measure_filing over two chunks' files (#2168 points 8 to 11)", 
       expect(created(), "nothing to file").toEqual([]);
     });
 
-    it("one of two markers, the other chunk having a real miss", async () => {
+    // #2168 (review): the chunk that missed is still filed, and the chunk that broke still fails the job (exit 4).
+    it("one of two markers, the other chunk having a real miss: the miss is filed, then the job fails with exit 4", async () => {
       const result = await file({
         [log(1, 2)]: noScreenLog,
         [log(2, 2)]: chunkLog([C]),
         [marker(1, 2)]: `${URL1}\n`,
         [marker(2, 2)]: `${URL2}\n`,
       });
-      expect(result.code, "the chunk that broke is not hidden by the chunk that missed").not.toBe(0);
+      expect(result.code, "the chunk that broke is not hidden by the chunk that missed").toBe(4);
+      expect(created(), "the miss is filed first").toHaveLength(1);
+      expect(created()[0].description).toContain("/create · extra-large");
+      expect(created()[0].description).toContain(URL2);
+      expect(result.stderr).toMatch(/names no failing screen/u);
+    });
+
+    it("the same, when filing the miss fails: non-zero, and it says the issue could not be filed", async () => {
+      const result = await file(
+        { [log(1, 2)]: noScreenLog, [log(2, 2)]: chunkLog([C]), [marker(1, 2)]: `${URL1}\n`, [marker(2, 2)]: `${URL2}\n` },
+        { fail: { "/issues": 403 } },
+      );
+      expect(result.code).not.toBe(0);
+      expect(result.stderr).toMatch(/could not file the issue/u);
     });
 
     it("a chunk's log with no screen and no marker is not a miss, and passes", async () => {
