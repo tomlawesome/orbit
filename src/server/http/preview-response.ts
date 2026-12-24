@@ -1,6 +1,17 @@
 import { DOCUMENT_PREVIEW_PAGE_COUNT_HEADER } from "@/server/documents/preview-page";
 
 /**
+ * The headers of the dropped file's preview, which is streamed as NDJSON
+ * (src/server/http/routes/households/[householdId]/item-document-preview.ts).
+ * Its fixture sends the same ones (#1326).
+ */
+export const PREVIEW_STREAM_HEADERS = {
+  "Cache-Control": "private, no-store",
+  "Content-Type": "application/x-ndjson; charset=utf-8",
+  "X-Content-Type-Options": "nosniff",
+};
+
+/**
  * The page preview response, shared by every route that answers one
  * (#1155): the accepted-document route
  * (`/api/documents/[documentId]/preview`) and the staged-attachment route

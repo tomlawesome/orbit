@@ -1,30 +1,22 @@
-import { json } from "@sveltejs/kit";
 import { z } from "zod";
 
-import { AppError } from "orbit/lib/app-error";
-import { listItemDocuments, requestDocumentDeletion, uploadItemDocument } from "orbit/server/document-repository";
+import { AppError } from "@/lib/app-error";
+import { listItemDocuments, requestDocumentDeletion, uploadItemDocument } from "@/server/document-repository";
 import {
   authorizeDirectReviewedUpload,
   completeDirectReviewedUpload,
   markDirectReviewedUploadRecoverable,
   recordDirectReviewedUploadPending,
-} from "orbit/server/reviewed-intake";
-
-import { read, write } from "$lib/server/api.js";
-import { documentsOf } from "$lib/server/fixture-scenes.js";
+} from "@/server/reviewed-intake";
+import { json } from "@/server/http/json";
+import { read, write } from "@/server/http/wrap";
 
 export const GET = read(
   async (event, session) => {
-    const householdId = /** @type {string} */ (event.params.householdId);
-    const itemId = /** @type {string} */ (event.params.itemId);
+    const householdId = event.params.householdId;
+    const itemId = event.params.itemId;
     const documents = await listItemDocuments(session.user.id, householdId, itemId);
     return json({ documents }, { headers: { "cache-control": "no-store" } });
-  },
-  {
-    fixture: (event) => json(
-      { documents: documentsOf(/** @type {string} */ (event.params.itemId), event.cookies) },
-      { headers: { "cache-control": "no-store" } },
-    ),
   },
 );
 
@@ -38,12 +30,12 @@ export const GET = read(
  * recoverable would misreport an operation that never started.
  */
 export const POST = write(async (event, session) => {
-  let reviewedOperationId;
-  let reviewedOperationUserId;
+  let reviewedOperationId: string | undefined;
+  let reviewedOperationUserId: string | undefined;
   let uploadAttempted = false;
   try {
-    const householdId = /** @type {string} */ (event.params.householdId);
-    const itemId = /** @type {string} */ (event.params.itemId);
+    const householdId = event.params.householdId;
+    const itemId = event.params.itemId;
     const operationIdHeader = event.request.headers.get("x-orbit-review-operation");
     const documentIdHeader = event.request.headers.get("x-orbit-document-id");
     const documentIdResult = documentIdHeader ? z.uuid().safeParse(documentIdHeader) : undefined;
@@ -84,7 +76,7 @@ export const POST = write(async (event, session) => {
     }
     const encodedFilename = event.request.headers.get("x-orbit-filename");
     if (!encodedFilename) throw new AppError("document_filename_required", "The document filename is required", 422);
-    let filename;
+    let filename: string;
     try {
       filename = decodeURIComponent(encodedFilename);
     } catch {

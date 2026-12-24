@@ -1,9 +1,5 @@
 import { DOCUMENT_PREVIEW_PAGE_COUNT_HEADER, documentPreviewPageNotFound } from "orbit/server/documents/preview-page";
 
-/* The real answer is the engine's (#1326). The document preview route, still in
-   web/, takes both from here. */
-export { previewResponse } from "orbit/server/http/preview-response";
-
 /**
  * The fixture harness's placeholder page, under the same headers as a real
  * preview (#1141: a route that answered differently under fixtures once made

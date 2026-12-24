@@ -1,13 +1,15 @@
 /* The engine's router (#1326, ADR-0035 F): a static table of route ids, each
  * with a handler module loaded on its first request, and for every matched
- * request the same steps in the same order: the trailing slash, the body
- * limit, the method, the handler, a drain of what was not read, the cookies.
+ * request the same steps in the same order: the trailing slash, the archive
+ * body's watchdog, the body limit, the method, the handler, a drain of what
+ * was not read, the cookies.
  *
  * It answers as SvelteKit did, to the header, because no answer may change by
  * a handler moving (tests/integration/api-answers-1326.test.ts holds that).
  */
 import type { ApiContext, ApiEvent, ApiHarnessAnswer } from "@/lib/contract";
 import { DOCUMENT_MAX_BYTES_CEILING } from "@/server/documents/config";
+import { isArchiveSlotRequest, watchArchiveBody } from "@/server/http/archive-slot";
 import { bodyLimitFor, discardBody, limitRequestBody } from "@/server/http/body-limit";
 import { cookieJar } from "@/server/http/cookies";
 
@@ -116,7 +118,39 @@ async function readUploadLimit(): Promise<number> {
 }
 
 /**
- * Per-route request body limits (#1285), ahead of every other step: the image
+ * Whether the caller has a session, for the watchdog below. `readSession`
+ * rather than `requireSession`, and any failure (no auth configured, no
+ * database) counts as none: the route then gives its own answer.
+ */
+async function hasSession(request: Request): Promise<boolean> {
+  try {
+    const { readSession } = await import("@/lib/auth/session");
+    const { getAuthConfig } = await import("@/lib/env");
+    return Boolean(await readSession(cookieJar(request.headers), getAuthConfig()));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * ONE ARCHIVE AT A TIME (#1316). The slot itself is claimed by the preview
+ * or import route, once its household role check has passed (#1390
+ * review, ruling 4), and by the document worker's export job, never by the
+ * export POST, which only records the job (#1774, ADR-0047); so a
+ * signed-in person with no right to the household never holds it; a
+ * preview or import claims it only once its file is spooled to disk
+ * (#1792), so the watchdog here now bounds the spool phase, not a held
+ * slot. Here a signed-in caller's archive body is only put under the stall
+ * watchdog, before the body limit; without a session the route's
+ * own write() answers 401 unread. ./archive-slot.ts has the routes and the
+ * reasons. No session is read for any other route or method.
+ */
+async function watchUpload(request: Request, pattern: string): Promise<Request> {
+  return isArchiveSlotRequest(pattern, request) && (await hasSession(request)) ? watchArchiveBody(request) : request;
+}
+
+/**
+ * Per-route request body limits (#1285), ahead of every later step: the image
  * turns adapter-node's own limit off (BODY_SIZE_LIMIT=Infinity, #1390), so
  * this is the one gate and holds each route to its own. ./body-limit.ts has
  * the routes and limits. A Response is the refusal; a Request is the one to
@@ -225,7 +259,9 @@ export function createRouter(routes: readonly ApiRoute[]) {
         let held: Request | Response = request;
         try {
           if (slash && pageData === null) return withoutSlash(url);
-          held = await holdBody(request, route.id, context);
+          const watched = await watchUpload(request, route.id);
+          held = watched;
+          held = await holdBody(watched, route.id, context);
           if (held instanceof Response) return request.method === "HEAD" ? withoutBody(held) : held;
           /* A route with no page has no page data, whatever the method: empty, as SvelteKit's. */
           if (pageData !== null) return new Response(null, { status: 404 });

@@ -100,7 +100,7 @@ async function uploadLimit() {
   );
 }
 
-/* The household-data fixtures below load what reaches the engine when they are
+/* The household-data and document fixtures below load what reaches the engine when they are
    asked for, for the same reason: fixture-scenes.js, preview-response.js and
    document-content-fixture.js import engine modules themselves. */
 
@@ -187,10 +187,154 @@ async function stagedAttachmentPreview(event) {
 }
 
 /**
+ * #1141: a small generated sample file, as an attachment under its own name,
+ * rather than a reach into the (absent) engine.
+ *
+ * @param {ApiEvent} event
+ */
+async function documentDownload(event) {
+  const { contentDisposition } = await import("orbit/server/http/content-disposition");
+  const { placeholderDownloadBytes, requireFixtureDocument } = await import("$lib/server/document-content-fixture.js");
+  const doc = requireFixtureDocument(event.params.documentId);
+  const body = Uint8Array.from(placeholderDownloadBytes(doc));
+  return new Response(body, {
+    status: 200,
+    headers: {
+      "Cache-Control": "private, no-store",
+      "Content-Disposition": contentDisposition(doc.displayName),
+      "Content-Length": String(body.length),
+      "Content-Security-Policy": "default-src 'none'; sandbox",
+      "Content-Type": "application/octet-stream",
+      "X-Content-Type-Options": "nosniff",
+    },
+  });
+}
+
+/**
+ * #1141: with no engine behind ORBIT_FIXTURES=1, this answered every
+ * request with a 500 — the item page's reading card then said Orbit
+ * could not draw a picture at all, whatever the document. A generated
+ * placeholder page keeps the same headers the real route carries.
+ *
+ * @param {ApiEvent} event
+ */
+async function documentPreview(event) {
+  const { parseDocumentPreviewPage } = await import("orbit/server/documents/preview-page");
+  const { fixturePageCount, placeholderPageSvg, requireFixtureDocument } = await import("$lib/server/document-content-fixture.js");
+  const { placeholderResponse } = await import("$lib/server/preview-response.js");
+  const page = parseDocumentPreviewPage(event.url.searchParams);
+  const doc = requireFixtureDocument(event.params.documentId);
+  const count = fixturePageCount(doc.id);
+  /* #1610: a document the fixture gives several pages says which one it
+     drew, so the pages can be told apart. */
+  const title = count > 1 ? `${doc.displayName} (page ${page} of ${count})` : doc.displayName;
+  return placeholderResponse(placeholderPageSvg(title), page, count);
+}
+
+/**
+ * #1437: the Add form stages its file at the pick, to learn whether the
+ * household already holds it, so the fixture app answers the stage too
+ * rather than bouncing a 401 into the login flow. Nothing is kept, and the
+ * fixture household holds no file.
+ *
+ * @param {ApiEvent} event
+ */
+function stageDocument(event) {
+  const filename = event.request.headers.get("x-orbit-filename") ?? "";
+  let displayName = filename;
+  try { displayName = decodeURIComponent(filename); } catch { /* the header as sent */ }
+  return json({
+    document: {
+      id: event.request.headers.get("x-orbit-document-id") ?? "",
+      itemId: event.request.headers.get("x-orbit-item-id"),
+      displayName,
+      mediaType: event.request.headers.get("content-type") ?? "application/octet-stream",
+      sizeBytes: Number(event.request.headers.get("content-length") ?? 0),
+      lifecycle: "available",
+      scanStatus: "clean",
+      availableAt: new Date().toISOString(),
+      deleteAfter: null,
+      ready: true,
+      failureCode: null,
+      recoverable: false,
+      recoveryExpiresAt: null,
+      recoveryStatus: null,
+      alreadyHeld: null,
+    },
+  }, { status: 201, ...NO_STORE });
+}
+
+/**
+ * No engine behind ORBIT_FIXTURES=1 (#1141's rule): the shape of the
+ * answer the engine gives when document reading is off (#1459: no
+ * message), so the create form's reading lane (#1245) settles in the
+ * fixture harness rather than bouncing a 401 into the login flow. With
+ * reading off the engine still offers the file name's title (#1789
+ * G8-FR1), so a dropped file named here gets it too.
+ *
+ * @param {ApiEvent} event
+ */
+async function inspectDroppedFile(event) {
+  return json({
+    extracted: false,
+    suggestions: await filenameSuggestions(event.request.headers.get("x-orbit-filename")),
+    attachmentDisposition: "attachable",
+    reason: "supported_structure",
+  }, NO_STORE);
+}
+
+/**
+ * The engine's filename-only answer: the title read from the file's name
+ * (buildDocumentSuggestions' first line), none when no usable name was sent.
+ * @param {string | null} encodedFilename
+ */
+async function filenameSuggestions(encodedFilename) {
+  if (!encodedFilename) return [];
+  const { safeDocumentFilenameTitle } = await import("orbit/server/documents/suggestions");
+  try {
+    return [{ field: "title", value: safeDocumentFilenameTitle(decodeURIComponent(encodedFilename)), source: "filename", confidence: "high" }];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * No engine behind ORBIT_FIXTURES=1 (#1141's rule for the sibling
+ * preview routes): a placeholder page in the same NDJSON shape, so the
+ * fixture harness's lane lands a sheet rather than a 500. Nothing was
+ * scanned, so the first line says so.
+ *
+ * @param {ApiEvent} event
+ */
+async function previewDroppedFile(event) {
+  const { documentPreviewPageNotFound, parseDocumentPreviewPage } = await import("orbit/server/documents/preview-page");
+  const { PREVIEW_STREAM_HEADERS } = await import("orbit/server/http/preview-response");
+  const { placeholderPageSvg } = await import("$lib/server/document-content-fixture.js");
+  if (parseDocumentPreviewPage(event.url.searchParams) !== 1) throw documentPreviewPageNotFound();
+  let name = "document";
+  try {
+    name = decodeURIComponent(event.request.headers.get("x-orbit-filename") ?? "document");
+  } catch {
+    /* an undecodable name is still a page */
+  }
+  const svg = Buffer.from(placeholderPageSvg(name), "utf8").toString("base64");
+  const text = `${JSON.stringify({ stage: "scanned", scanned: false })}\n`
+    + `${JSON.stringify({ stage: "preview", mediaType: "image/svg+xml", pageCount: 1, bytes: svg })}\n`;
+  return new Response(text, { status: 200, headers: PREVIEW_STREAM_HEADERS });
+}
+
+/** @param {ApiEvent} event */
+async function itemDocuments(event) {
+  const { documentsOf } = await import("$lib/server/fixture-scenes.js");
+  return json({ documents: documentsOf(event.params.itemId, event.cookies) }, NO_STORE);
+}
+
+/**
  * By route id, then by method. A route answers from the fixture or from the
- * engine, never half of each. Two writes have one, and neither stores
- * anything: only a browser that asked for keep-saves has its save held, in
- * its own cookie. No other write has one: the gate reads a screen, it never
+ * engine, never half of each. Five writes have one (the workspace's commands,
+ * the preferences, and the three that take a file before its item exists),
+ * and none stores anything: only a browser that asked for keep-saves has its
+ * save held, in its own cookie. No other write has one: the gate reads a screen, it never
  * saves it, and a proxy that pretended to write would make the gate agree
  * with a state nothing is holding.
  *
@@ -219,9 +363,15 @@ export const fixtureRoutes = {
   "/api/admin/sending": { GET: () => json({ sending: null }, NO_STORE) },
   "/api/admin/upload-limit": { GET: uploadLimit },
   "/api/admin/users": { GET: () => json(ADMIN_USERS_FIXTURE, NO_STORE) },
+  "/api/documents/[documentId]/download": { GET: documentDownload },
+  "/api/documents/[documentId]/preview": { GET: documentPreview },
+  "/api/households/[householdId]/documents": { POST: stageDocument },
   "/api/households/[householdId]/invitations": {
     GET: (event) => json({ invitations: INVITATIONS_FIXTURE[/** @type {string} */ (event.params.householdId)] ?? [] }, NO_STORE),
   },
+  "/api/households/[householdId]/item-document-inspection": { POST: inspectDroppedFile },
+  "/api/households/[householdId]/item-document-preview": { POST: previewDroppedFile },
+  "/api/households/[householdId]/items/[itemId]/documents": { GET: itemDocuments },
   /* A household with no entry answers an empty roster rather than 404: the
      real route 404s on a household the caller cannot see, and the fixture is
      not claiming that authorization decision. */

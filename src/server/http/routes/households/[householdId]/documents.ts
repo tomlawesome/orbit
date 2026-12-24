@@ -1,10 +1,9 @@
-import { json } from "@sveltejs/kit";
 import { z } from "zod";
 
-import { AppError } from "orbit/lib/app-error";
-import { uploadItemDocument } from "orbit/server/document-repository";
-
-import { write } from "$lib/server/api.js";
+import { AppError } from "@/lib/app-error";
+import { uploadItemDocument } from "@/server/document-repository";
+import { json } from "@/server/http/json";
+import { write } from "@/server/http/wrap";
 
 /**
  * Stages a document for an item that is about to be created (#1316): the
@@ -19,7 +18,7 @@ import { write } from "$lib/server/api.js";
  * (DOCUMENT_SCAN_RECOVERY_RETENTION_HOURS).
  */
 export const POST = write(async (event, session) => {
-  const householdId = /** @type {string} */ (event.params.householdId);
+  const householdId = event.params.householdId;
   const documentIdResult = z.uuid().safeParse(event.request.headers.get("x-orbit-document-id") ?? "");
   if (!documentIdResult.success) {
     throw new AppError("document_id_invalid", "The document identity is invalid", 422);
@@ -30,7 +29,7 @@ export const POST = write(async (event, session) => {
   }
   const encodedFilename = event.request.headers.get("x-orbit-filename");
   if (!encodedFilename) throw new AppError("document_filename_required", "The document filename is required", 422);
-  let filename;
+  let filename: string;
   try {
     filename = decodeURIComponent(encodedFilename);
   } catch {
@@ -53,33 +52,4 @@ export const POST = write(async (event, session) => {
     documentId: documentIdResult.data.toLowerCase(),
   });
   return json({ document }, { status: document.recoverable ? 202 : 201, headers: { "cache-control": "no-store" } });
-}, {
-  /* #1437: the Add form stages its file at the pick, to learn whether the
-     household already holds it, so the fixture app answers the stage too
-     rather than bouncing a 401 into the login flow. Nothing is kept, and the
-     fixture household holds no file. */
-  fixture: (event) => {
-    const filename = event.request.headers.get("x-orbit-filename") ?? "";
-    let displayName = filename;
-    try { displayName = decodeURIComponent(filename); } catch { /* the header as sent */ }
-    return json({
-      document: {
-        id: event.request.headers.get("x-orbit-document-id") ?? "",
-        itemId: event.request.headers.get("x-orbit-item-id"),
-        displayName,
-        mediaType: event.request.headers.get("content-type") ?? "application/octet-stream",
-        sizeBytes: Number(event.request.headers.get("content-length") ?? 0),
-        lifecycle: "available",
-        scanStatus: "clean",
-        availableAt: new Date().toISOString(),
-        deleteAfter: null,
-        ready: true,
-        failureCode: null,
-        recoverable: false,
-        recoveryExpiresAt: null,
-        recoveryStatus: null,
-        alreadyHeld: null,
-      },
-    }, { status: 201, headers: { "cache-control": "no-store" } });
-  },
 });

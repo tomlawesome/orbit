@@ -37,7 +37,7 @@
  *
  * The slot is the standard one-slot bulkhead; a request refused with a 429
  * never has its body buffered: it is read and thrown away after the answer,
- * so the browser still sending it sees the 429 (body-limit.js's
+ * so the browser still sending it sees the 429 (body-limit.ts's
  * `discardBody`). The route that claimed the slot or the lane frees it
  * however its request ends.
  *
@@ -45,7 +45,7 @@
  * once the household role check has passed, and the lane likewise (after the
  * import's step-up too): a signed-in person with no right to the household
  * never holds either, so their unfinished request cannot make the owner's a
- * 429. The hook (hooks.server.js) only watches the body.
+ * 429. The router (router.ts) only watches the body.
  *
  * A sender that stops would hold its spool for good, so the body is watched
  * as it streams, as nginx's client_body_timeout does: it fails with a 408
@@ -66,25 +66,25 @@
  * connection down before that answer went out) but read away to its end,
  * like a refused body.
  */
-import { env } from "$env/dynamic/private";
-import { AppError } from "orbit/lib/app-error";
+import { AppError } from "@/lib/app-error";
 import {
   ARCHIVE_SLOT_WAIT_MS,
   archiveSlotHeld as coreSlotHeld,
   awaitArchiveSlot as coreAwaitSlot,
   claimArchiveSlot as coreClaimSlot,
-} from "orbit/server/archive-slot";
-import { discardBody } from "./body-limit.js";
+  type ArchiveSlotClaim,
+} from "@/server/archive-slot";
+import { discardBody } from "@/server/http/body-limit";
 
 /**
- * Route ids, not pathnames, as body-limit.js's sets are. POST only: a download
- * stays out. These are the routes whose body the hook puts under the stall
+ * Route ids, not pathnames, as body-limit.ts's sets are. POST only: a download
+ * stays out. These are the routes whose body the router puts under the stall
  * watchdog. The export POST stays listed for that alone (#1774): it claims no
  * slot now, but a body that stalls would still hold its request open, and its
  * small JSON body costs the watchdog nothing. Preview and import also claim
  * the slot, once spooled.
  */
-export const ARCHIVE_SLOT_ROUTES = new Set([
+export const ARCHIVE_SLOT_ROUTES = new Set<string>([
   "/api/portable-archives/preview",
   "/api/portable-archives/import",
   "/api/households/[householdId]/portable-archives",
@@ -106,24 +106,18 @@ export { ARCHIVE_SLOT_WAIT_MS };
 export const ARCHIVE_BUSY_MESSAGE = "Orbit’s processing another request right now, please try again in a few minutes.";
 export const ARCHIVE_BODY_TIMED_OUT_MESSAGE = "The archive failed to upload, please try again.";
 
-/**
- * Requests whose slot holdArchiveSlot took, mapped to that claim.
- * @type {WeakMap<Request, import("orbit/server/archive-slot").ArchiveSlotClaim>}
- */
-const heldRequests = new WeakMap();
-/**
- * Each account's upload in flight, by user id, to its lane token (#1792).
- * @type {Map<string, object>}
- */
-const lanes = new Map();
+/** Requests whose slot holdArchiveSlot took, mapped to that claim. */
+const heldRequests = new WeakMap<Request, ArchiveSlotClaim>();
+/** Each account's upload in flight, by user id, to its lane token (#1792). */
+const lanes = new Map<string, object>();
 
 /** Whether the slot is taken (for tests). */
-export function archiveSlotHeld() {
+export function archiveSlotHeld(): boolean {
   return coreSlotHeld();
 }
 
 /** Whether this account has a preview or import upload in flight (for tests). */
-export function uploadLaneHeld(/** @type {string} */ userId) {
+export function uploadLaneHeld(userId: string): boolean {
   return lanes.has(userId);
 }
 
@@ -132,11 +126,8 @@ export function uploadLaneHeld(/** @type {string} */ userId) {
  * import spooling or processing (#1792). The route takes it after its access
  * checks and before it reads a byte of the file, and must call `release`
  * however it ends; releasing twice is harmless.
- *
- * @param {string} userId
- * @returns {null | { release(): void }}
  */
-export function claimUploadLane(userId) {
+export function claimUploadLane(userId: string): { release(): void } | null {
   if (lanes.has(userId)) return null;
   const token = {};
   lanes.set(userId, token);
@@ -148,11 +139,11 @@ export function claimUploadLane(userId) {
 }
 
 /**
- * The refusal. Like body-limit.js's 413 it is sent before the body is read;
+ * The refusal. Like body-limit.ts's 413 it is sent before the body is read;
  * holdArchiveSlot then reads the body away, so the connection stays usable
  * and no `Connection: close` is needed.
  */
-export function archiveBusy() {
+export function archiveBusy(): Response {
   return Response.json(
     { error: { code: ARCHIVE_BUSY_CODE, message: ARCHIVE_BUSY_MESSAGE } },
     {
@@ -162,8 +153,7 @@ export function archiveBusy() {
   );
 }
 
-/** @param {number | undefined} given @param {string | undefined} configured @param {number} fallback */
-function milliseconds(given, configured, fallback) {
+function milliseconds(given: number | undefined, configured: string | undefined, fallback: number): number {
   if (given !== undefined) return given;
   const parsed = Number(configured);
   return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
@@ -172,11 +162,8 @@ function milliseconds(given, configured, fallback) {
 /**
  * Whether this is an archive request the slot governs: one of the three
  * routes, a POST, with a body.
- *
- * @param {string | null} routeId
- * @param {Request} request
  */
-export function isArchiveSlotRequest(routeId, request) {
+export function isArchiveSlotRequest(routeId: string | null, request: Request): boolean {
   return routeId !== null && ARCHIVE_SLOT_ROUTES.has(routeId) && request.method === "POST" && request.body !== null;
 }
 
@@ -187,11 +174,8 @@ export function isArchiveSlotRequest(routeId, request) {
  * whose slot `holdArchiveSlot` already took (a caller that claims before the
  * route, as the tests do) keeps that claim: its release stays with the
  * holder, so the route's own release does nothing.
- *
- * @param {Request} [request]
- * @returns {null | { release(): void }}
  */
-export function claimArchiveSlot(request) {
+export function claimArchiveSlot(request?: Request): { release(): void } | null {
   if (request !== undefined && heldRequests.get(request)?.held()) {
     return { release() {} };
   }
@@ -209,16 +193,15 @@ export function claimArchiveSlot(request) {
  * `until` is a second way out, wired as the request's own signal is: when it
  * aborts the waiter leaves the queue and resolves null (#1797); already
  * aborted, the answer is null at once, even if the slot is free.
- *
- * @param {Request} [request]
- * @param {{ waitMs?: number, until?: AbortSignal }} [options]
- * @returns {Promise<null | { release(): void }>}
  */
-export function awaitArchiveSlot(request, { waitMs, until } = {}) {
+export function awaitArchiveSlot(
+  request?: Request,
+  { waitMs, until }: { waitMs?: number; until?: AbortSignal } = {},
+): Promise<{ release(): void } | null> {
   if (request !== undefined && heldRequests.get(request)?.held()) {
     return Promise.resolve({ release() {} });
   }
-  return coreAwaitSlot({ waitMs: milliseconds(waitMs, env.ORBIT_ARCHIVE_SLOT_WAIT_MS, ARCHIVE_SLOT_WAIT_MS), until, signal: request?.signal });
+  return coreAwaitSlot({ waitMs: milliseconds(waitMs, process.env.ORBIT_ARCHIVE_SLOT_WAIT_MS, ARCHIVE_SLOT_WAIT_MS), until, signal: request?.signal });
 }
 
 /**
@@ -228,19 +211,14 @@ export function awaitArchiveSlot(request, { waitMs, until } = {}) {
  * file). The watched body is pulled on demand (high-water mark 0), so nothing
  * is read ahead of the route and a read is outstanding only while the route
  * itself is waiting. Throws if the body is already being read.
- *
- * @param {Request} request
- * @param {{ stallMs?: number }} [options]
- * @returns {Request}
  */
-export function watchArchiveBody(request, { stallMs } = {}) {
+export function watchArchiveBody(request: Request, { stallMs }: { stallMs?: number } = {}): Request {
   if (request.body === null) return request;
   if (request.body.locked) throw new TypeError("The archive request's body is already being read");
-  const stall = milliseconds(stallMs, env.ORBIT_ARCHIVE_BODY_STALL_MS, ARCHIVE_BODY_STALL_MS);
+  const stall = milliseconds(stallMs, process.env.ORBIT_ARCHIVE_BODY_STALL_MS, ARCHIVE_BODY_STALL_MS);
   const source = request.body.getReader();
 
-  /** @type {ReturnType<typeof setTimeout> | undefined} */
-  let stallTimer;
+  let stallTimer: ReturnType<typeof setTimeout> | undefined;
   /* Set once the watched copy has ended, failed or been let go. */
   let finished = false;
   /* The route is done with the copy (a 408, a cancel): what is left of the
@@ -258,7 +236,7 @@ export function watchArchiveBody(request, { stallMs } = {}) {
     discardBody(request);
   };
 
-  const watched = new ReadableStream({
+  const watched = new ReadableStream<Uint8Array>({
     async pull(controller) {
       /* The route is waiting for the client: only now does the clock run. */
       stallTimer = setTimeout(() => {
@@ -268,8 +246,7 @@ export function watchArchiveBody(request, { stallMs } = {}) {
       }, stall);
       /* unref: a watchdog must never be what keeps the process alive. */
       stallTimer.unref?.();
-      /** @type {ReadableStreamReadResult<Uint8Array>} */
-      let next;
+      let next: ReadableStreamReadResult<Uint8Array>;
       try {
         next = await source.read();
       } catch (error) {
@@ -316,13 +293,12 @@ export function watchArchiveBody(request, { stallMs } = {}) {
  * away unbuffered), or the watched request and the release the caller must
  * call however the request ends. Releasing twice is harmless. Throws, leaving the slot free, if the body cannot be watched
  * (already read).
- *
- * @param {string | null} routeId
- * @param {Request} request
- * @param {{ stallMs?: number }} [options]
- * @returns {null | Response | { request: Request, release(): void }}
  */
-export function holdArchiveSlot(routeId, request, options = {}) {
+export function holdArchiveSlot(
+  routeId: string | null,
+  request: Request,
+  options: { stallMs?: number } = {},
+): Response | { request: Request; release(): void } | null {
   if (!isArchiveSlotRequest(routeId, request)) return null;
   if (coreSlotHeld()) {
     discardBody(request);
@@ -330,7 +306,7 @@ export function holdArchiveSlot(routeId, request, options = {}) {
   }
   const watched = watchArchiveBody(request, options);
   /* Last, so anything above that throws leaves the slot free. */
-  const claim = /** @type {import("orbit/server/archive-slot").ArchiveSlotClaim} */ (coreClaimSlot());
+  const claim = coreClaimSlot() as ArchiveSlotClaim;
   heldRequests.set(watched, claim);
   return {
     request: watched,

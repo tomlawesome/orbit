@@ -1,13 +1,12 @@
-import { json } from "@sveltejs/kit";
 import { z } from "zod";
 
-import { requireRecentAuthentication } from "orbit/lib/auth/recent-auth";
-import { importPortableArchive, inspectPortableArchiveUpload, requirePortableArchiveAccess } from "orbit/server/portable-archive-repository";
-import { ARCHIVE_PASSPHRASE_MAX, ARCHIVE_PASSPHRASE_MIN } from "orbit/server/portable-archive-limits";
-
-import { write } from "$lib/server/api.js";
-import { awaitArchiveSlot } from "$lib/server/archive-slot.js";
-import { jsonField, readArchiveUpload, spoolThenProcess } from "$lib/server/archive-upload.js";
+import { requireRecentAuthentication } from "@/lib/auth/recent-auth";
+import { importPortableArchive, inspectPortableArchiveUpload, requirePortableArchiveAccess } from "@/server/portable-archive-repository";
+import { ARCHIVE_PASSPHRASE_MAX, ARCHIVE_PASSPHRASE_MIN } from "@/server/portable-archive-limits";
+import { json } from "@/server/http/json";
+import { write } from "@/server/http/wrap";
+import { awaitArchiveSlot } from "@/server/http/archive-slot";
+import { jsonField, readArchiveUpload, spoolThenProcess } from "@/server/http/archive-upload";
 
 const fieldsSchema = z.object({
   householdId: z.uuid(),
@@ -23,7 +22,7 @@ const fieldsSchema = z.object({
  * port).
  *
  * The archive travels as a multipart upload (#1566,
- * $lib/server/archive-upload.js): `householdId`, `passphrase`,
+ * src/server/http/archive-upload.ts): `householdId`, `passphrase`,
  * `currentPassword` when given and `conflictItemIds` (one field holding a
  * JSON array) first, then the archive file as it sits on disk, last, read in
  * pieces as it arrives and never held whole.

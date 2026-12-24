@@ -6,22 +6,23 @@
  * is paused at the file part, and only then lets the file flow, in pieces,
  * into the repository; nothing of it is held whole. Anything but the
  * client's own shape is refused as `request_malformed`
- * (orbit/server/multipart-reader).
+ * (src/server/multipart-reader.ts).
  *
  * Whatever the outcome, what is left of the body is read away after the
  * answer, so a refusal goes out before the file is read and the connection
  * can still answer the client's next request (the body is locked, so
- * hooks.server.js's drainUnread leaves it to this).
+ * router.ts's drainUnread leaves it to this).
  *
  * Since #1792 the file is taken in whole to a spool file before anything
  * processes it (`spoolThenProcess`), so the one archive slot is held only
- * while the server works, never while the client sends (archive-slot.js).
+ * while the server works, never while the client sends (archive-slot.ts).
  */
-import { MultipartReader, multipartBoundary, requestMalformed } from "orbit/server/multipart-reader";
-import { spoolPortableArchiveUpload } from "orbit/server/portable-archive-repository";
+import { MultipartReader, multipartBoundary, requestMalformed } from "@/server/multipart-reader";
+import { spoolPortableArchiveUpload } from "@/server/portable-archive-repository";
+import type { SpooledUpload, SpoolInFlight } from "@/server/portable-archive-storage";
 
-import { archiveBusy, awaitArchiveSlot, claimUploadLane } from "./archive-slot.js";
-import { archiveBodyLimit, SMALL_BODY_LIMIT } from "./body-limit.js";
+import { archiveBusy, awaitArchiveSlot, claimUploadLane } from "@/server/http/archive-slot";
+import { archiveBodyLimit, SMALL_BODY_LIMIT } from "@/server/http/body-limit";
 
 /** The file part's name. */
 const ARCHIVE_PART = "archive";
@@ -33,13 +34,11 @@ const ARCHIVE_PART = "archive";
  * refuses it as it refuses any bad value (422 `validation_failed`); the
  * body's structure (no file part, a file part named otherwise, a field after
  * the file) is refused as malformed.
- *
- * @template T
- * @param {Request} request
- * @param {(fields: Record<string, string>, archiveFile: () => Promise<ReadableStream<Uint8Array>>) => Promise<T>} handle
- * @returns {Promise<T>}
  */
-export async function readArchiveUpload(request, handle) {
+export async function readArchiveUpload<T>(
+  request: Request,
+  handle: (fields: Record<string, string>, archiveFile: () => Promise<ReadableStream<Uint8Array>>) => Promise<T>,
+): Promise<T> {
   const boundary = multipartBoundary(request.headers.get("content-type")) ?? "";
   const upload = new MultipartReader(request.body, boundary, { maxFieldBytes: SMALL_BODY_LIMIT });
   try {
@@ -60,11 +59,8 @@ export async function readArchiveUpload(request, handle) {
  * A field that carries JSON (the import's `conflictItemIds`), parsed; text
  * that is not JSON is left as it is, so the route's schema refuses it as it
  * refuses any other value of the wrong type.
- *
- * @param {string | undefined} text
- * @returns {unknown}
  */
-export function jsonField(text) {
+export function jsonField(text: string | undefined): unknown {
   if (text === undefined) return undefined;
   try {
     return JSON.parse(text);
@@ -77,11 +73,8 @@ export function jsonField(text) {
  * How much the client says it is sending: its Content-Length when that is a
  * non-negative whole number, the archive body limit when it says nothing (or
  * nonsense), so the spool's disk check never assumes a small file.
- *
- * @param {Request} request
- * @returns {number}
  */
-export function declaredBytes(request) {
+export function declaredBytes(request: Request): number {
   const header = request.headers.get("content-length");
   const length = header === null || header.trim() === "" ? Number.NaN : Number(header);
   return Number.isSafeInteger(length) && length >= 0 ? length : archiveBodyLimit();
@@ -94,16 +87,17 @@ export function declaredBytes(request) {
  * `process` the spooled file as a stream, then release the slot, remove the
  * spool file and release the lane, in that order, however it ends.
  *
- * @param {Request} request
- * @param {string} userId
- * @param {() => Promise<ReadableStream<Uint8Array>>} archiveFile
- * @param {(archive: ReadableStream<Uint8Array>) => Promise<Response>} process
- * @param {(spool: import("orbit/server/portable-archive-storage").SpoolInFlight, until: AbortSignal) => Promise<void>} [inspect]
- *   the early check (#1797), run beside the spool; a refusal aborts the spool
- *   and so is the answer. `until` aborts when the spool ends, either way.
- * @returns {Promise<Response>}
+ * `inspect` is the early check (#1797), run beside the spool; a refusal aborts
+ * the spool and so is the answer. `until` aborts when the spool ends, either
+ * way.
  */
-export async function spoolThenProcess(request, userId, archiveFile, process, inspect) {
+export async function spoolThenProcess(
+  request: Request,
+  userId: string,
+  archiveFile: () => Promise<ReadableStream<Uint8Array>>,
+  process: (archive: ReadableStream<Uint8Array>) => Promise<Response>,
+  inspect?: (spool: SpoolInFlight, until: AbortSignal) => Promise<void>,
+): Promise<Response> {
   const lane = claimUploadLane(userId);
   if (lane === null) return archiveBusy();
   try {
@@ -111,8 +105,7 @@ export async function spoolThenProcess(request, userId, archiveFile, process, in
     const over = new AbortController();
     // Best effort: whatever the early check does, the final check is the judge.
     const checking = inspect ? Promise.resolve().then(() => inspect(spool, over.signal)).catch(() => undefined) : Promise.resolve();
-    /** @type {import("orbit/server/portable-archive-storage").SpooledUpload} */
-    let spooled;
+    let spooled: SpooledUpload;
     try {
       spooled = await spool.done;
     } finally {

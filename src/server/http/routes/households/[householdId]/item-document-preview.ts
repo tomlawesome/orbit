@@ -1,9 +1,29 @@
-import { AppError, appErrorResponse } from "orbit/lib/app-error";
-import { previewItemDocument } from "orbit/server/item-document-preview";
-import { documentPreviewPageNotFound, parseDocumentPreviewPage } from "orbit/server/documents/preview-page";
+import { AppError, appErrorResponse } from "@/lib/app-error";
+import { previewItemDocument } from "@/server/item-document-preview";
+import { parseDocumentPreviewPage } from "@/server/documents/preview-page";
+import { PREVIEW_STREAM_HEADERS } from "@/server/http/preview-response";
+import { write } from "@/server/http/wrap";
 
-import { placeholderPageSvg } from "$lib/server/document-content-fixture.js";
-import { write } from "$lib/server/api.js";
+const encoder = new TextEncoder();
+
+const line = (value: unknown) => encoder.encode(`${JSON.stringify(value)}\n`);
+
+/**
+ * A failure after the stream has started, as its last line: an AppError's
+ * own code and words, anything else the shared envelope's generic ones
+ * (which also logs it), never internal error text.
+ */
+async function errorLine(error: unknown) {
+  if (error instanceof AppError) return { error: { code: error.code, message: error.message } };
+  const body = await appErrorResponse(error).json().catch(() => null);
+  const envelope = body?.error;
+  if (envelope && typeof envelope.code === "string" && typeof envelope.message === "string") {
+    return { error: { code: envelope.code, message: envelope.message } };
+  }
+  return { error: { code: "internal_error", message: "Orbit could not complete the request" } };
+}
+
+const base64 = (bytes: Uint8Array) => Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64");
 
 /**
  * One page of a file the create form has just been given, before it belongs
@@ -32,39 +52,9 @@ import { write } from "$lib/server/api.js";
  * yet. The stream is private, never cached and never sniffed, since the
  * bytes on its last line are derived from private document content.
  */
-const STREAM_HEADERS = {
-  "Cache-Control": "private, no-store",
-  "Content-Type": "application/x-ndjson; charset=utf-8",
-  "X-Content-Type-Options": "nosniff",
-};
-
-const encoder = new TextEncoder();
-
-/** @param {unknown} value */
-const line = (value) => encoder.encode(`${JSON.stringify(value)}\n`);
-
-/**
- * A failure after the stream has started, as its last line: an AppError's
- * own code and words, anything else the shared envelope's generic ones
- * (which also logs it), never internal error text.
- * @param {unknown} error
- */
-async function errorLine(error) {
-  if (error instanceof AppError) return { error: { code: error.code, message: error.message } };
-  const body = await appErrorResponse(error).json().catch(() => null);
-  const envelope = body?.error;
-  if (envelope && typeof envelope.code === "string" && typeof envelope.message === "string") {
-    return { error: { code: envelope.code, message: envelope.message } };
-  }
-  return { error: { code: "internal_error", message: "Orbit could not complete the request" } };
-}
-
-/** @param {Uint8Array} bytes */
-const base64 = (bytes) => Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64");
-
 export const POST = write(
   async (event, session) => {
-    const householdId = /** @type {string} */ (event.params.householdId);
+    const householdId = event.params.householdId;
     const page = parseDocumentPreviewPage(event.url.searchParams);
     const encodedFilename = event.request.headers.get("x-orbit-filename");
     if (!encodedFilename) throw new AppError("document_filename_required", "The document filename is required", 422);
@@ -79,10 +69,8 @@ export const POST = write(
       throw new AppError("document_size_invalid", "The document size is invalid", 422);
     }
 
-    /** @type {(scanned: boolean) => void} */
-    let markScanned = () => {};
-    /** @type {Promise<boolean>} */
-    const scannedOnce = new Promise((resolve) => {
+    let markScanned: (scanned: boolean) => void = () => {};
+    const scannedOnce = new Promise<boolean>((resolve) => {
       markScanned = resolve;
     });
     const preview = previewItemDocument({
@@ -102,7 +90,7 @@ export const POST = write(
     let cancelled = false;
     const body = new ReadableStream({
       start(controller) {
-        const send = (/** @type {unknown} */ value) => {
+        const send = (value: unknown) => {
           if (!cancelled) controller.enqueue(line(value));
         };
         send({ stage: "scanned", scanned });
@@ -128,25 +116,6 @@ export const POST = write(
         cancelled = true;
       },
     });
-    return new Response(body, { status: 200, headers: STREAM_HEADERS });
-  },
-  {
-    /* No engine behind ORBIT_FIXTURES=1 (#1141's rule for the sibling
-       preview routes): a placeholder page in the same NDJSON shape, so the
-       fixture harness's lane lands a sheet rather than a 500. Nothing was
-       scanned, so the first line says so. */
-    fixture: (event) => {
-      if (parseDocumentPreviewPage(event.url.searchParams) !== 1) throw documentPreviewPageNotFound();
-      let name = "document";
-      try {
-        name = decodeURIComponent(event.request.headers.get("x-orbit-filename") ?? "document");
-      } catch {
-        /* an undecodable name is still a page */
-      }
-      const svg = Buffer.from(placeholderPageSvg(name), "utf8").toString("base64");
-      const text = `${JSON.stringify({ stage: "scanned", scanned: false })}\n`
-        + `${JSON.stringify({ stage: "preview", mediaType: "image/svg+xml", pageCount: 1, bytes: svg })}\n`;
-      return new Response(text, { status: 200, headers: STREAM_HEADERS });
-    },
+    return new Response(body, { status: 200, headers: PREVIEW_STREAM_HEADERS });
   },
 );

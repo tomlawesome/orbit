@@ -1,11 +1,10 @@
-import { json } from "@sveltejs/kit";
 import { z } from "zod";
 
-import { requireRecentAuthentication } from "orbit/lib/auth/recent-auth";
-import { notifyExportWorker } from "orbit/server/document-maintenance/export-jobs";
-import { requirePortableArchiveAccess, retryPortableArchiveExport } from "orbit/server/portable-archive-repository";
-
-import { write } from "$lib/server/api.js";
+import { requireRecentAuthentication } from "@/lib/auth/recent-auth";
+import { notifyExportWorker } from "@/server/document-maintenance/export-jobs";
+import { requirePortableArchiveAccess, retryPortableArchiveExport } from "@/server/portable-archive-repository";
+import { json } from "@/server/http/json";
+import { write } from "@/server/http/wrap";
 
 const requestSchema = z.object({
   expectedStatus: z.enum(["pending", "processing", "retry", "completed", "failed", "cancelled"]),
@@ -21,8 +20,8 @@ const requestSchema = z.object({
  * archive_export_key_gone and the card offers the form instead.
  */
 export const POST = write(async (event, session) => {
-  const householdId = /** @type {string} */ (event.params.householdId);
-  const jobId = /** @type {string} */ (event.params.jobId);
+  const householdId = event.params.householdId;
+  const jobId = event.params.jobId;
   const { currentPassword, expectedStatus } = requestSchema.parse(await event.request.json());
   await requirePortableArchiveAccess(session.user.id, householdId, "export");
   await requireRecentAuthentication(event, session, { currentPassword }, "archive_export");

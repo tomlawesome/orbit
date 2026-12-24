@@ -1,6 +1,5 @@
-import { openPortableArchiveDownload } from "orbit/server/portable-archive-repository";
-
-import { read } from "$lib/server/api.js";
+import { openPortableArchiveDownload } from "@/server/portable-archive-repository";
+import { read } from "@/server/http/wrap";
 
 /**
  * Streams a portable archive's encrypted bytes to the caller who created it
@@ -12,7 +11,7 @@ import { read } from "$lib/server/api.js";
  * chunks; cancelling the download closes the file.
  */
 export const GET = read(async (event, session) => {
-  const archiveId = /** @type {string} */ (event.params.archiveId);
+  const archiveId = event.params.archiveId;
   const { stream, sizeBytes } = await openPortableArchiveDownload(session.user.id, archiveId);
   return new Response(stream, {
     headers: {

@@ -61,7 +61,7 @@ if (!server || typeof server.prependListener !== "function") {
 // cut any request still arriving at five minutes, body included, so a
 // household archive of a few GiB on a slow link could never finish. The
 // archive routes and every drained body are bounded by a 30 s stall instead
-// (archive-slot.js, src/server/http/body-limit.ts), as nginx's
+// (archive-slot.ts and body-limit.ts in src/server/http/), as nginx's
 // client_body_timeout does. adapter-node 6 exports the http.Server itself as
 // `server`; without the property this cannot be set, so refuse to start.
 if (typeof server.requestTimeout !== "number") {

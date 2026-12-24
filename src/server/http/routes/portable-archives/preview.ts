@@ -1,11 +1,10 @@
-import { json } from "@sveltejs/kit";
 import { z } from "zod";
 
-import { previewPortableImport, requirePortableArchiveAccess } from "orbit/server/portable-archive-repository";
-import { ARCHIVE_PASSPHRASE_MAX, ARCHIVE_PASSPHRASE_MIN } from "orbit/server/portable-archive-limits";
-
-import { write } from "$lib/server/api.js";
-import { readArchiveUpload, spoolThenProcess } from "$lib/server/archive-upload.js";
+import { previewPortableImport, requirePortableArchiveAccess } from "@/server/portable-archive-repository";
+import { ARCHIVE_PASSPHRASE_MAX, ARCHIVE_PASSPHRASE_MIN } from "@/server/portable-archive-limits";
+import { json } from "@/server/http/json";
+import { write } from "@/server/http/wrap";
+import { readArchiveUpload, spoolThenProcess } from "@/server/http/archive-upload";
 
 const fieldsSchema = z.object({
   householdId: z.uuid(),
@@ -17,7 +16,7 @@ const fieldsSchema = z.object({
  * import would do, without writing anything (#735 port).
  *
  * The archive file arrives as the last part of a multipart upload, after
- * `householdId` and `passphrase` (#1566, $lib/server/archive-upload.js), and
+ * `householdId` and `passphrase` (#1566, src/server/http/archive-upload.ts), and
  * is read in pieces as it arrives.
  *
  * Deliberately not re-challenged (#1132). It answers from the uploaded file;

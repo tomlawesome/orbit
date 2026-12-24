@@ -2,7 +2,6 @@ import { building } from "$app/env";
 import { env } from "$env/dynamic/private";
 import { redirect } from "@sveltejs/kit";
 
-import { isArchiveSlotRequest, watchArchiveBody } from "$lib/server/archive-slot.js";
 import { harness } from "$lib/server/fixture-routes.js";
 import { warmUp } from "$lib/server/warm-up.js";
 
@@ -390,20 +389,6 @@ export async function handle({ event, resolve }) {
     if (answer !== null) return answer;
   }
 
-  /* ONE ARCHIVE AT A TIME (#1316). The slot itself is claimed by the preview
-     or import route, once its household role check has passed (#1390
-     review, ruling 4), and by the document worker's export job, never by the
-     export POST, which only records the job (#1774, ADR-0047); so a
-     signed-in person with no right to the household never holds it; a
-     preview or import claims it only once its file is spooled to disk
-     (#1792), so the watchdog here now bounds the spool phase, not a held
-     slot. Here a signed-in caller's archive body is only put under the stall
-     watchdog, before the body limit below; without a session the route's
-     own write() answers 401 unread. web/src/lib/server/archive-slot.js has
-     the routes and the reasons. */
-  if (isArchiveSlotRequest(event.route.id, event.request) && await readSessionQuietly(event.cookies)) {
-    replaceRequest(event, watchArchiveBody(event.request));
-  }
   if (event.request.body === null) return gated(event, resolve);
 
   /* Per-route request body limits (#1285), ahead of every other step and for
@@ -451,8 +436,8 @@ function replaceRequest(event, request) {
 }
 
 /**
- * Everything `handle` does after the building guard, the engine's own routes,
- * the archive body watchdog and the body limit.
+ * Everything `handle` does after the building guard, the engine's own routes
+ * and the body limit.
  *
  * @param {import("@sveltejs/kit").RequestEvent} event
  * @param {Parameters<import("@sveltejs/kit/hooks").Handle>[0]["resolve"]} resolve

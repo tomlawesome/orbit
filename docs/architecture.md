@@ -104,7 +104,7 @@ Worker invariants:
 One piece of state is deliberately in memory, not in PostgreSQL: the archive
 slot (#1316). Its core, the holder and the first-come queue, lives in the
 engine (`src/server/archive-slot.ts`, #1774, ADR-0047), so the document worker's
-export job can hold it; `web/src/lib/server/archive-slot.js` keeps the
+export job can hold it; `src/server/http/archive-slot.ts` keeps the
 request-bound parts (the held-request map, the body watchdog, the upload
 lanes). The archive import check or
 import reads the upload in pieces and never holds it whole (#1566): the memory
