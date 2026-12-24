@@ -1054,33 +1054,14 @@ describe("scripts/repair.sh --check", () => {
     expect(result.stdout).not.toContain("finding class=docker-unavailable target=configuration");
   });
 
-  // #1316 (B): configure.sh runs the image in the ORBIT_IMAGE environment
-  // variable ahead of the one in .env-orbit. The presence check must look at
-  // that same image; checking the file's (present) one lets configure.sh go
-  // on to `docker pull` the exported (absent) one.
-  it("checks the exported ORBIT_IMAGE, not the file's, so an absent exported digest is docker-unavailable and never pulled — #1316", () => {
+  // #1316 (B), as #2106 changed it: configure.sh takes an exported ORBIT_IMAGE
+  // ahead of the one in .env-orbit, so Repair drops the shell's value before it
+  // starts. The check then runs on the file's (present) image, and the exported
+  // (absent) one is neither looked for nor pulled.
+  it("ignores an exported ORBIT_IMAGE: the file's image is checked and the exported one never pulled — #1316, #2106", () => {
     const targetDir = makeFixture();
-    const scratch = scratchDir();
-    const argvLogPath = join(scratch, "docker-argv.log");
-    const wrappedLogPath = join(scratch, "wrapped-docker-argv.log");
-    const engineDir = mkdtempSync(join(tmpdir(), "orbit-repair-engine-"));
-    scratchDirs.push(engineDir);
-    const engineDockerPath = writeEngineDockerShim(engineDir, { imagePresent: true, pullSucceeds: true });
-    const innerPath = join(scratch, "docker-inner");
-    writeFileSync(innerPath, dockerShimScript({ engineDockerPath, argvLogPath }));
-    chmodSync(innerPath, 0o755);
+    const { dockerScript, argvLogPath, wrappedLogPath } = fixtureImageOnlyDocker();
     const exportedDigest = `sha256:${"e".repeat(64)}`;
-    // Only the image .env-orbit names (FIXTURE_IMAGE_DIGEST) is local; every
-    // other `docker image inspect` fails like an image that was never pulled.
-    const dockerScript = [
-      "#!/usr/bin/env bash",
-      `printf '%s\\n' "$*" >> '${wrappedLogPath}'`,
-      'if [ "$1" = image ] && [ "$2" = inspect ]; then',
-      `  case "$*" in *'${FIXTURE_IMAGE_DIGEST}'*) ;; *) exit 1 ;; esac`,
-      "fi",
-      `exec '${innerPath}' "$@"`,
-      "",
-    ].join("\n");
 
     const result = runRepairWithFakeDocker(targetDir, ["--check"], {
       dockerScript,
@@ -1088,9 +1069,11 @@ describe("scripts/repair.sh --check", () => {
       env: { ORBIT_IMAGE: `ghcr.io/tomlawesome/orbit@${exportedDigest}` },
     });
 
-    const wrappedLog = existsSync(wrappedLogPath) ? readFileSync(wrappedLogPath, "utf8") : "";
+    const wrappedLog = wrappedDockerLog(wrappedLogPath);
+    expect(wrappedLog).toMatch(new RegExp(`^image inspect .*${FIXTURE_IMAGE_DIGEST}`, "mu"));
     expect(wrappedLog).not.toMatch(/^pull(\s|$)/m);
-    expect(result.stdout).toContain("finding class=docker-unavailable target=configuration severity=info");
+    expect(wrappedLog).not.toContain(exportedDigest);
+    expect(result.stdout).not.toContain("finding class=docker-unavailable target=configuration");
     expect(result.stdout).not.toContain("configuration-invalid");
     expect(result.status, result.stderr + result.stdout).not.toBe(4);
   });

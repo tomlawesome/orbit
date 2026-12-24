@@ -900,6 +900,7 @@ chunks:kit:
       scripts/repair-rollback-guard-1988.test.mjs
       scripts/repair-root-left-1897.test.mjs
       scripts/repair-run-lock-1849.test.mjs
+      scripts/repair-shell-environment-2106.test.mjs
       scripts/repair-signal-1919.test.mjs
       scripts/repair-staging-discard-1876.test.mjs
       scripts/repair-start-reconcile-2054.test.mjs
