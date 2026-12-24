@@ -479,7 +479,7 @@ describe("install.sh: the engine run", () => {
 
     const result = runInstall(targetDir, environment, ["--update"]);
 
-    expect(result.stderr).toBe("");
+    expect(result.stderr).toBe("Orbit installer: checking the update's backup. A large one can take a few minutes.\n");
     expect(result.status).toBe(0);
     expect(result.calls).toContain("docker volume ls --filter name=^orbit_orbit-db-data$ --format {{.Name}}");
     expect(readFileSync(join(targetDir, ".orbit-secrets", "postgres-password"))).toEqual(passwordBefore);
