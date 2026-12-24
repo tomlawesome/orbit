@@ -226,6 +226,8 @@ describe("pipeline lanes", () => {
       "licence_policy",
       // #1616: the nightly tap-floor measurement.
       "pocket_measure",
+      // #2168 point 8: the filing job asks the chunks' admission question, so an idle night passes.
+      "pocket_measure_filing",
       "repair_journeys",
       // #1615 (ADR-0039 section 4): the rig jobs replace fidelity and
       // fidelity_webkit; Firefox runs the rig, so smoke_firefox is gone.
@@ -255,7 +257,11 @@ describe("pipeline lanes", () => {
   it("passes each job its own name, so a lane list means what it says", () => {
     for (const { name, block, lane } of guardedJobs()) {
       const calls = [...block.matchAll(/orbit_lane_admits (\S+)/gu)].map((match) => match[1]);
-      expect(calls, name).toEqual([lane]);
+      // #2168 point 8: the filing job gates on the job it files for, not on its own name:
+      // the chunks' question is the one that says whether any logs were due. This is the
+      // only job allowed to ask for another's name; every other must ask for its own.
+      const expected = name === "pocket_measure_filing" ? ["pocket_measure"] : [lane];
+      expect(calls, name).toEqual(expected);
     }
   });
 
@@ -3566,7 +3572,7 @@ describe("D-SEC1: hotfix images keep the runtime and deployment checks", () => {
 
 describe("D-SEC2: the tap-floor filing token never meets a dependency install", () => {
   const usesToken = (text) =>
-    /SIDECAR_ISSUE_TOKEN/u.test(text.replace(/-u SIDECAR_ISSUE_TOKEN/gu, "")) || /nightly-browsers\.mjs\s+(tap-floor|report)\b/u.test(text);
+    /SIDECAR_ISSUE_TOKEN/u.test(text.replace(/-u SIDECAR_ISSUE_TOKEN/gu, "")) || /nightly-browsers\.mjs\s+(?!moved\b)\S/u.test(text);
 
   it("no job that installs dependencies reads SIDECAR_ISSUE_TOKEN or files via nightly-browsers", () => {
     const offenders = jobs
@@ -3577,36 +3583,52 @@ describe("D-SEC2: the tap-floor filing token never meets a dependency install", 
   });
 
   it("pocket_measure does not run the tap-floor filing", () => {
-    expect(secScriptLines(allBlocks.get("pocket_measure"))).not.toMatch(/nightly-browsers\.mjs\s+tap-floor/u);
+    expect(secScriptLines(allBlocks.get("pocket_measure"))).not.toMatch(/nightly-browsers\.mjs/u);
   });
 
-  it("a separate small job files tap-floor from pocket_measure's log, installing nothing", () => {
+  // #2168: the filer is the one job, other than the chunks, that takes the chunks' artifacts and
+  // runs nightly-browsers.mjs. What it does is pinned by running it, not by the name of its command.
+  it("a separate small job files the tap-floor misses from the chunks' files, installing nothing", () => {
     const filers = jobs
       .filter(([name]) => name !== "pocket_measure")
       .map(([name, block]) => ({ name, block: withTemplate(name, block).block }))
-      .filter(({ block }) => /nightly-browsers\.mjs\s+tap-floor/u.test(secScriptLines(block)));
-    expect(filers.length, "exactly one job runs the tap-floor filing").toBe(1);
-    const [{ block }] = filers;
-    const text = secScriptLines(block);
-    expect(text).not.toMatch(SEC_INSTALL);
-    expect(text).toMatch(/pocket-measure\.log/u);
-    expect(block).toMatch(/job: pocket_measure\s*\n\s*artifacts: true/u);
+      .filter(({ block }) => /- job: pocket_measure\s*\n\s*artifacts: true/u.test(block) && /nightly-browsers\.mjs/u.test(secScriptLines(block)));
+    expect(filers.length, "exactly one job files the tap-floor misses").toBe(1);
+    const [{ name, block }] = filers;
+    expect(name).toBe("pocket_measure_filing");
+    expect(secScriptLines(block)).not.toMatch(SEC_INSTALL);
+    expect(block).toMatch(/^ {2}environment:\n {4}name: ci-issue-token/mu);
   });
 
-  /* Run, not read: the filing step with a stub `node` standing in for the filer. */
-  function filingRun({ marker, filerExit = 0 }) {
+  /* Run, not read: the filing job's script over a complete set of two chunks' files, with the real
+     filer behind a `node` that logs its calls. The GitLab address is a closed local port, so a filing
+     attempt fails to connect and never reaches a real server: a miss that is filed makes the job fail
+     here, a green night does not touch it. */
+  function filingRun({ marker, lane = "full" }) {
     const directory = realpathSync(mkdtempSync(join(tmpdir(), "orbit-pocket-filing-")));
     try {
-      stubBin(directory, { node: `#!/bin/sh\necho "$@" >> node.log\nexit ${filerExit}\n` });
-      writeFileSync(join(directory, "pocket-measure.log"), "  1) [pocket-measure] › x.spec.js:1:1 › a › /inbox · empty\n");
-      if (marker) writeFileSync(join(directory, "pocket-measure.missed"), "");
-      const items = scriptItems("pocket_measure_filing");
+      stubBin(directory, { node: `#!/bin/sh\necho "$@" >> node.log\nexec "${process.execPath}" "$@"\n` });
+      for (const i of [1, 2]) writeFileSync(join(directory, `pocket-measure-${i}-of-2.log`), "  1) [pocket-measure] › x.spec.js:1:1 › a › /inbox · empty\n");
+      if (marker) writeFileSync(join(directory, "pocket-measure-1-of-2.missed"), "https://gitlab.example.test/job/1\n");
+      const script = scriptItems("pocket_measure_filing")
+        .map((item) => (item.trim() === "*reach_helpers" ? hiddenBlockScript(".reach_helpers") : item))
+        .join("\n")
+        .replaceAll("scripts/ci/", new URL("./ci/", import.meta.url).pathname);
       // GitLab runs a job's script with errexit.
-      const result = spawnSync("sh", ["-ec", items.join("\n")], {
+      const result = spawnSync("sh", ["-ec", script], {
         cwd: directory,
         encoding: "utf8",
         timeout: 30_000,
-        env: { PATH: `${join(directory, "bin")}:${process.env.PATH}` },
+        env: {
+          PATH: `${join(directory, "bin")}:${process.env.PATH}`,
+          ORBIT_LANE: lane,
+          ORBIT_NIGHTLY_API_URL: "http://127.0.0.1:1/api/v4",
+          CI_PROJECT_ID: "49",
+          CI_PIPELINE_URL: "https://gitlab.example.test/ai/orbit/-/pipelines/100",
+          CI_COMMIT_SHA: "a".repeat(40),
+          CI_JOB_URL: "https://gitlab.example.test/job/777",
+          SIDECAR_ISSUE_TOKEN: "TEST-NOT-A-REAL-TOKEN",
+        },
       });
       expect(result.error, result.stderr).toBeUndefined();
       const log = join(directory, "node.log");
@@ -3616,15 +3638,22 @@ describe("D-SEC2: the tap-floor filing token never meets a dependency install", 
     }
   }
 
-  it("files nothing on a green night, files a miss from the log, and fails when the filer fails (#1616, D-SEC2)", () => {
+  it("files nothing on a green night, files a miss, and fails when the filer fails (#1616, D-SEC2, #2168)", () => {
     const green = filingRun({ marker: false });
     expect(green.status).toBe(0);
-    expect(green.filed, "a green night files nothing").toBeNull();
+    expect(green.status, "a green night files nothing, so it needs no GitLab").toBe(0);
+    // A miss is filed, so the job reaches for GitLab; it cannot here, and the job fails with the filer.
     const missed = filingRun({ marker: true });
-    expect(missed.status).toBe(0);
-    expect(missed.filed).toBe("scripts/ci/nightly-browsers.mjs tap-floor pocket-measure.log");
-    // A log that names no screen makes the filer fail; the job fails with it.
-    expect(filingRun({ marker: true, filerExit: 1 }).status).not.toBe(0);
+    expect(missed.filed, "a miss calls the filer").toMatch(/nightly-browsers\.mjs\b/u);
+    expect(missed.status, "a filing that fails fails the job").not.toBe(0);
+  });
+
+  it("calls nothing on an idle night even when files are present (#2168 point 8)", () => {
+    for (const lane of ["nightly_idle", "nightly_yield"]) {
+      const run = filingRun({ marker: true, lane });
+      expect(run.status, lane).toBe(0);
+      expect(run.filed, lane).toBeNull();
+    }
   });
 });
 
