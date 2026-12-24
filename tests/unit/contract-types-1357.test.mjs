@@ -13,7 +13,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
  *   2. it writes no answer shape out by hand;
  *   3. no web/src code takes a type from an engine path but the contract file (none exempt);
  *   4. the type check really refuses a broken fixture;
- *   5. the four settings answers written inside routes carry a date.
+ *   5. the four canned settings answers (fixture-routes.js) carry a date.
  */
 
 const REPO = fileURLToPath(new URL("../..", import.meta.url));

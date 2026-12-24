@@ -8,10 +8,16 @@ const REPO = fileURLToPath(new URL("../..", import.meta.url));
 const CONTRACT_MODULE = "orbit/lib/contract";
 const parse = (text, name, kind = ts.ScriptKind.TS) => ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true, kind);
 
-/** An engine path: `orbit/...`, the root alias `@/...`, or a relative path out of web/ into src/. The contract is the one way in. */
+/** Whether a path climbs out of web/ into src/: a relative one, or one through SvelteKit's `$lib`. `fileName` is from the repository's root, or whole. */
+export const climbsIntoEngine = (specifier, fileName) => {
+  const path = /^\$lib(?=\/|$)/u.test(specifier) ? specifier.replace("$lib", join(REPO, "web/src/lib")) : specifier.startsWith(".") ? join(dirname(fileName), specifier) : null;
+  return path !== null && resolve(REPO, path).startsWith(join(REPO, "src") + "/");
+};
+
+/** An engine path: `orbit/...`, the root alias `@/...`, or a path out of web/ into src/. The contract is the one way in. */
 const isEnginePath = (specifier, fileName) =>
   typeof specifier === "string" && specifier !== CONTRACT_MODULE &&
-  (specifier.startsWith("orbit/") || specifier.startsWith("@/") || (specifier.startsWith(".") && resolve(REPO, dirname(fileName), specifier).startsWith(join(REPO, "src") + "/")));
+  (specifier.startsWith("orbit/") || specifier.startsWith("@/") || climbsIntoEngine(specifier, fileName));
 
 /**
  * The `orbit/...` paths a file takes TYPES from (anything but the contract

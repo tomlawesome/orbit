@@ -1,10 +1,10 @@
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join, posix } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { ESLint } from "eslint";
 import ts from "typescript";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { engineTypePaths } from "../support/engine-type-paths.mjs";
+import { climbsIntoEngine, engineTypePaths } from "../support/engine-type-paths.mjs";
 
 /*
  * #1326 slice 6b, part 4 (ADR-0035): the web shell reaches the engine over
@@ -35,6 +35,9 @@ function loadedBy(file, source) {
       if (node.moduleSpecifier && !node.isTypeOnly) named(node.moduleSpecifier);
     } else if (ts.isCallExpression(node) && (node.expression.kind === ts.SyntaxKind.ImportKeyword || node.expression.getText() === "require")) {
       named(node.arguments[0]);
+    } else if (ts.isCallExpression(node) && /^import\.meta\.glob/u.test(node.expression.getText())) {
+      const globs = node.arguments[0];
+      for (const one of globs && ts.isArrayLiteralExpression(globs) ? globs.elements : [globs]) named(one);
     }
     ts.forEachChild(node, visit);
   };
@@ -47,7 +50,7 @@ function loadedBy(file, source) {
 }
 
 /** The engine by its package name, by the root alias, or by a path out of web/. */
-const isEngine = (file, name) => name === null || /^(?:orbit|@)(?:\/|$)/u.test(name) || (name.startsWith(".") && /^src\//u.test(posix.join(posix.dirname(file), name)));
+const isEngine = (file, name) => name === null || /^(?:orbit|@)(?:\/|$)/u.test(name) || climbsIntoEngine(name, file);
 
 /** What the boundary refuses in one file. */
 function refused(file, source) {
@@ -70,6 +73,10 @@ describe("no file of web/src loads the engine, but the hook its mount (#1326)", 
 
   it.each([
     ["a static import", LOAD, 'import { readSession } from "orbit/lib/auth/session";'],
+    ["a path through $lib", LOAD, 'import { x } from "$lib/../../../src/server/x";'],
+    ["a type through $lib", LOAD, '/** @type {import("$lib/../../../src/server/x").X} */ let x;'],
+    ["a glob", LOAD, 'const all = import.meta.glob("../../../../src/server/*.ts");'],
+    ["a list of globs", LOAD, 'const all = import.meta.glob(["./*.js", "../../../../src/server/*.ts"]);'],
     ["a bare import", LOAD, 'import "orbit/server/boot";'],
     ["an import on demand", LOAD, 'export async function load() { const { x } = await import("orbit/server/whats-new"); }'],
     ["a template for a name", LOAD, "const m = import(`orbit/server/whats-new`);"],
@@ -166,7 +173,7 @@ describe("no +server file under web/src/routes (#1326)", () => {
   it("finds a planted one, nested and in a (group) or [param] folder, and only that", () => {
     const names = ["+server.js", "api/a/+server.ts", "(group)/b/+server.js", "[param]/+server.ts", "c/[id]/(g)/+server.js"];
     for (const name of [...names, "+page.server.js", "d/+layout.server.ts", "e/server.js"]) {
-      mkdirSync(join(planted, posix.dirname(name)), { recursive: true });
+      mkdirSync(join(planted, dirname(name)), { recursive: true });
       writeFileSync(join(planted, name), "export {};\n");
     }
     expect(serverFilesUnder(planted).sort()).toEqual([...names].sort());
