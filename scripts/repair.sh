@@ -74,10 +74,11 @@ set -Eeuo pipefail
 #     `docker events`, each with its own mounts:
 #       the configuration check, `bash scripts/configure.sh --check`
 #       (Step 5), which runs the engine inside the image configure.sh
-#       resolves (a `.orbit-image` pin at the deployment root, else the
-#       exported ORBIT_IMAGE, else `.env-orbit`) with the deployment
-#       directory bind-mounted read-only at /orbit-deploy — `.env-orbit`
-#       and `.orbit-secrets` included, readable, not writable. configure.sh
+#       resolves (a `.orbit-image` pin at the deployment root, else
+#       `.env-orbit`; an exported ORBIT_IMAGE is dropped at the start,
+#       #2106) with the deployment directory bind-mounted read-only at
+#       /orbit-deploy — `.env-orbit` and `.orbit-secrets` included,
+#       readable, not writable. configure.sh
 #       pulls a digest it cannot find locally, so this script first checks
 #       the image it will resolve, read from the same places in the same
 #       order (engine_image_present), and skips the check as
@@ -1612,6 +1613,16 @@ usage() {
 repair_run_lock_held="${ORBIT_REPAIR_RUN_LOCK_HELD:-}"
 unset ORBIT_REPAIR_RUN_LOCK_HELD
 
+# #2106: Compose takes a name exported in the shell over the same name in
+# .env-orbit, so a shell's ORBIT_IMAGE could start an image the app image proof
+# never saw. Every name the shipped docker-compose*.yml files interpolate goes
+# here, once, before the folder is read or Docker is called; what Repair starts
+# inherits the same. COMPOSE_PROJECT_NAME stays: Repair reads it on purpose.
+unset CLAMAV_MEMORY_LIMIT DOCUMENTS_ROOT OLLAMA_CPUS OLLAMA_KEEP_ALIVE \
+  OLLAMA_MAX_QUEUE OLLAMA_MEMORY_LIMIT OLLAMA_MODEL ORBIT_BIND_ADDRESS \
+  ORBIT_IMAGE ORBIT_MEMORY_LIMIT ORBIT_PORT POSTGRES_DB POSTGRES_USER \
+  TIKA_MEMORY_LIMIT
+
 plain_mode=0
 safe_only=0
 dangerous=0
@@ -2322,13 +2333,14 @@ read_compose_project_name() {
 # same order as configure.sh's resolve_engine_image, because configure.sh
 # pulls an absent digest and a read-only diagnosis never pulls: a
 # .orbit-image pin at the deployment root (a launcher config tree; a normal
-# deployment has none) beats everything; else the exported ORBIT_IMAGE; else
-# the ORBIT_IMAGE line of the first <env-file> that names one. Naming no
+# deployment has none) beats everything; else the ORBIT_IMAGE line of the
+# first <env-file> that names one (configure.sh takes an exported ORBIT_IMAGE
+# before the files, but Repair has dropped it, #2106). Naming no
 # image, a linked or invalid pin, and a malformed image all succeed too:
 # configure.sh refuses each before it touches Docker, and that refusal is a
 # configuration finding, not a Docker one.
 engine_image_present() {
-  local image="${ORBIT_IMAGE:-}" file
+  local image="" file
   [[ "$docker_available" == 1 ]] || return 1
   if [[ -e .orbit-image || -L .orbit-image ]]; then
     is_regular_non_symlink_file .orbit-image || return 0
