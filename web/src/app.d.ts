@@ -1,21 +1,21 @@
 /*
- * SvelteKit's ambient types for this app.
- *
- * It exists for one field. The authentication gate in `hooks.server.js` reads
- * the session once per request (#789) and puts it here, so a server load that
- * needs the reader does not query for them a second time. Without the
- * declaration `event.locals.session` is a type error under `checkJs`.
- *
- * `AuthenticatedSession` is the engine's own type — the shape `readSession`
- * returns — rather than a copy of it, so the two cannot drift apart.
+ * SvelteKit's ambient types for this app: what `hooks.server.js` puts on
+ * `event.locals` for the server loads, so that none of them asks a second
+ * time (#789, #1326). Both answers are the API's own, typed by the contract
+ * the engine shares with this app (ADR-0035). None of the three ever goes into
+ * page data whole: the session holds the CSRF token.
  */
-import type { AuthenticatedSession } from "orbit/lib/auth/session";
+import type { InstanceState, SessionAnswer } from "orbit/lib/contract";
 
 declare global {
   namespace App {
     interface Locals {
       /** The signed-in reader, set by the gate. Absent on open routes. */
-      session?: AuthenticatedSession;
+      session?: SessionAnswer;
+      /** What the gates read of the instance: null when it could not be read, absent when no gate asked. */
+      instance?: InstanceState | null;
+      /** The engine's own log, since a load may not import it. Set beside `session`. */
+      log?: { warn(line: Record<string, unknown>): void };
     }
   }
 }

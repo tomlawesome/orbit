@@ -75,7 +75,7 @@ export function arrivalStageOf(workspace) {
  * identically, because #481's redemption sets it the same way ONWARD already
  * reads. `justJoined` is the whole of the difference: `GET /api/auth/session`
  * answers it on every read while the invited-landing cookie is there, which
- * `/invite/[token]/+page.server.js` set in the same response as its redirect.
+ * `POST /api/invitations/redeem` set as the invitation was taken up.
  * Arrival.svelte clears that cookie with `POST /api/auth/session/landed` as
  * the welcome starts (#1326). So this can never fire for an ordinary returning
  * member, who was never issued that cookie in the first place, and for the

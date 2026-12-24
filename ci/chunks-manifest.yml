@@ -6813,6 +6813,7 @@ chunks:
         - "vitest.config.ts"
         - "web/package.json"
         - "web/src/lib/motion.js"
+        - "web/src/lib/server/ask-engine.js"
         - "web/src/lib/tour/veil.js"
         - "web/src/routes/settings/mail/checked/+page.server.js"
     tools: [image, node, pkg:fonts-liberation, pkg:poppler-utils]

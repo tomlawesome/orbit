@@ -1,5 +1,6 @@
 import { authErrorResponse } from "@/lib/auth/http";
 import { csrfTokenForSession, readSession, type AuthenticatedSession } from "@/lib/auth/session";
+import type { SessionAnswer } from "@/lib/contract";
 import { getAuthConfig } from "@/lib/env";
 import { documentHouseholdQuotaBytes, documentRetentionDays } from "@/server/documents/config";
 import { listVisibleHouseholds } from "@/server/join-requests";
@@ -91,7 +92,7 @@ export const GET = api(
         ...(justJoined
           ? { justJoined: true, visibleHouseholds: await listVisibleHouseholds(session.user.id) }
           : {}),
-      },
+      } satisfies SessionAnswer,
       { headers: { "cache-control": "no-store" } },
     );
   },

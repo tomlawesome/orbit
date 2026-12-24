@@ -40,7 +40,6 @@ async function contactAddressOrNull(): Promise<string | null> {
  * field named, so nothing else of the administrator's state can cross
  * (ADR-0013 decision 8). The engine stores entries oldest first.
  */
-/* Stands beside web/src/lib/server/maintenance-view.js until slice 6b of #1326 removes that one. */
 function publicWindow({ openWindow, expectedEndAt }: MaintenanceState) {
   return {
     entries: (openWindow?.updates ?? [])

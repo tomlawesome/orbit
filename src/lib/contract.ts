@@ -2,7 +2,25 @@
  * amendment A). Types only: nothing here exists at run time.
  */
 
-/* What the routes of #1326, slice 6 answer: the pages will draw from these. */
+import type { AuthenticatedSession } from "@/lib/auth/session";
+
+/* What the page gates and the pages of web/ read (#1326). */
+
+/** `GET /api/auth/session`, signed in. It holds the CSRF token, so no page is ever handed it whole. */
+export interface SessionAnswer {
+  authenticated: true;
+  user: AuthenticatedSession["user"];
+  activeHouseholdId: string | null;
+  /** Whether there is a household to go to; null when that could not be read. */
+  hasHousehold: boolean | null;
+  expiresAt: string;
+  csrfToken: string;
+  limits: { archiveFileBytes: number; passphraseMin: number; passphraseMax: number };
+  retention: { documentDays: number | null; recoveryDays: number; receiptDays: number };
+  /** With `visibleHouseholds`, only on the first landing after an invitation. */
+  justJoined?: true;
+  visibleHouseholds?: { id: string; name: string; requested: boolean }[];
+}
 
 /** `GET /api/instance/state`. `maintenance` is null while the key is unusable. Times are ISO text. */
 export interface InstanceState {

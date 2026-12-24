@@ -32,7 +32,8 @@ export const GET = api(
 /**
  * A failed read answers "open", and is logged: maintenance is a state an
  * operator declared, and an unreachable database is an outage, which ADR-0013
- * decision 6 keeps distinct. The hook's `readMaintenance` does the same.
+ * decision 6 keeps distinct. Logged, because a gate that cannot tell whether
+ * the instance is closed is worth knowing about even when it answers "open".
  */
 async function maintenanceNow(): Promise<InstanceState["maintenance"]> {
   try {
@@ -50,7 +51,7 @@ async function maintenanceNow(): Promise<InstanceState["maintenance"]> {
   }
 }
 
-/* Stands beside `documentReading` in web/src/routes/+layout.server.js until slice 6b of #1326 removes that one. */
+/** Whether TIKA_URL is set (#1459). A configuration that cannot be read means nothing is read. */
 function documentReading(): boolean {
   try {
     return documentReadingEnabled();

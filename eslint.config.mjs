@@ -90,6 +90,12 @@ const wallclockScope = [
 ];
 const wallclockShared = ["scripts/process-budget.mjs", "scripts/test-wait.mjs", "tests/e2e/support/until.ts"];
 
+/* The fixture files that load engine modules, and the import rule for the rest of web/src (ADR-0035). */
+const engineFixtureFiles = ["document-content-fixture", "fixture-routes", "fixture-scenes", "preview-response"].map((name) => `web/src/lib/server/${name}.js`);
+const engineImports = (regex) => ["error", {
+  patterns: [{ regex, allowTypeImports: true, message: "web/ reaches the engine over its API, never by import (ADR-0035): call the route with `fetch`." }],
+}];
+
 export default defineConfig([
   /* Was `eslint-config-next`'s two configs until the cut (#735). Next brought
      the TypeScript rules along with its React ones, so dropping it wholesale
@@ -114,27 +120,21 @@ export default defineConfig([
   },
   ...svelteRecommended,
   /* ADR-0034 decision 5 (#1325): the seam between the engine and the front
-     end is enforced, not promised. Browser code under web/src talks to the
-     engine only over the JSON API, so it may not import `orbit/*`; the
-     server side of the front end (lib/server, *.server modules and
-     hooks.server) is where the engine is called. Types may
-     still cross, since they leave nothing behind at run time. */
+     end is enforced, not promised. Everything under web/src talks to the
+     engine only over the JSON API (ADR-0035), so it may not import `orbit/*`.
+     Two exceptions, by file name: the hook imports the mount and nothing
+     else, and the fixture files load engine modules under ORBIT_FIXTURES.
+     Types may still cross, since they leave nothing behind at run time.
+     tests/unit/shell-boundary-1326.test.mjs holds the same for the imports on
+     demand that this rule cannot see. */
   {
     files: ["web/src/**/*.{js,ts,svelte}"],
-    ignores: [
-      "web/src/lib/server/**",
-      "web/src/**/*.server.{js,ts}",
-      "web/src/hooks.server.{js,ts}",
-    ],
-    rules: {
-      "@typescript-eslint/no-restricted-imports": ["error", {
-        patterns: [{
-          group: ["orbit", "orbit/*"],
-          allowTypeImports: true,
-          message: "Browser code reaches the engine over the API, never by import (ADR-0034); move the call to a server route.",
-        }],
-      }],
-    },
+    ignores: ["web/src/hooks.server.js", ...engineFixtureFiles],
+    rules: { "@typescript-eslint/no-restricted-imports": engineImports("^orbit(/|$)") },
+  },
+  {
+    files: ["web/src/hooks.server.js"],
+    rules: { "@typescript-eslint/no-restricted-imports": engineImports("^orbit(?!/server/http/mount$)(/|$)") },
   },
   /* #1964 step 2: the rig waits on events, never on time. Its specs may not
      sleep or set their own limits: the rig config holds one 15 s / 60 s

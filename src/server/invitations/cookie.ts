@@ -57,8 +57,8 @@ export function readInvitationCookie(cookies: CookieReader, config: AuthConfig):
  * time `/invite/[token]` redirects to `/` the session already answers "which
  * household" the way it would for a member of ten years — there is nothing
  * left there to tell an invited reader's FIRST landing apart from their
- * hundredth. This cookie is that difference: `/invite/[token]/+page.server.js`
- * sets it in the same response as the redirect, and `GET /api/auth/session`
+ * hundredth. This cookie is that difference: `POST /api/invitations/redeem`
+ * sets it, the page passes it on with the redirect, and `GET /api/auth/session`
  * reports it on every read while it is there, changing nothing (#1326,
  * ADR-0035 B). The arrival clears it, with `POST /api/auth/session/landed`,
  * once it has started the welcome, so another tab's read cannot use the
