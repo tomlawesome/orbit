@@ -359,6 +359,7 @@ timeout on this one case rather than a global raise.
 
 - 2026-10-31 · 88c445af (`chore/1353-admin-settings-twins`) · local `scripts/test-e2e-local.sh` from a worktree, other sessions' builds on the host · `page.goto: net::ERR_ABORTED` at `/api/auth/login?returnTo=/home`; the spec alone passed. First sighting for this browser (the desktop-webkit heading above is a different symptom).
 - 2026-11-28 · dev 69afd2fcb · nightly pipeline 5817 / smoke (job 70994, retried as job 71162, green; the test is now at :116) · flaky: the visible "sending from" row never contained `w1-member@example.test` within 5000ms (element not found); passed on the in-job retry. Second sighting for this browser.
+- 2026-12-24 · dev 7c83e2a6f · nightly pipeline 8382 / smoke (job 100603) · flaky, now at :116: the "sending from" row was not there within 5000ms on a loaded runner; passed on the in-job retry.
 
 ## cleanup-stacks.test.mjs:302 (the image list line "orbit-local:bbb222 (1 day ago, 419MB)")
 
@@ -1037,6 +1038,7 @@ timeout on this one case rather than a global raise.
 
 - 2026-11-28 · dev 69afd2fcb · nightly pipeline 5817 / smoke (job 70994, retried as job 71162, green) · flaky: `.card` never became visible within 5000ms; passed on the in-job retry (the administration screen). First sighting.
 - 2026-12-23 · local, test/2131 ports on 76666015b · one run of 36 at load average about 17 · another step: the household's label was not on the newcomer's sky within 5000ms. The page's own read of `/api/workspace` took 5.9 s and the label is drawn from its answer; it then appears without a reload. Fixed in this commit: the test waits for home to say it is drawn, and for the second read after asking to join.
+- 2026-12-24 · dev 7c83e2a6f · nightly pipeline 8382 / smoke (job 100603) · failed both attempts at the administration step: the People heading was not there within 5000ms. The trace shows the screen's reads starting at 04:57:37.2 and the last, the household's members, answering at 04:57:42.9, on a loaded runner; the section is drawn from all of them. Fixed in this commit: the test waits for that last read.
 
 ## web/tests/rig/v19-feedback-recovery.spec.js:309 "a save on /create that cannot reach Orbit is announced, and the act can be repeated by keyboard" — rig-webkit-desktop
 
@@ -1282,6 +1284,7 @@ timeout on this one case rather than a global raise.
 ## scripts/install.update-finish-rollback-1988.test.mjs "ruling S: the restore at step=data, a restore under way, and the way out (#1988) > the journey: a rollback killed during its restore, then the ..."
 
 - 2026-12-10 · !1577 c14c0080d · pipeline 7046 / fast 3/5 (job 83649) · `runInstallOnTerminal: the pty child produced no output for 20000ms and was killed` after the `yes` answer, on a loaded runner; the change touches none of it. Retried as job 83796 (failed on another flake), then 83813, passed. First sighting.
+- 2026-12-24 · !1656 0601c5d6b · pipeline 8384 / test:node:install-update-finish-rollback (job 100622, retried as job 100896) · `runInstallOnTerminal: the pty child produced no output for 20000ms and was killed` after the `yes` answer, in a 1187 s run on a loaded runner; the change is release text.
 
 ## sidecar_images job: the image cache refused the connection mid-scan
 
@@ -1356,3 +1359,7 @@ timeout on this one case rather than a global raise.
 ## web/tests/fidelity/door-station.spec.js:179 "the ring stands at the card's station at once" (390x664, motion reduce)
 
 - 2026-12-23 · the #1357 change on 4c41fcdef · local fidelity run on a busy host · `clock.pauseAt: Cannot fast-forward to the past`; the whole file passed on a rerun, 60 of 60. First sighting.
+
+## tests/e2e/v19-document-preview.spec.ts:131 "the reader turns a multi-page document to its last page and back, by arrows and by keys" — mobile-chromium
+
+- 2026-12-24 · dev 7c83e2a6f · nightly pipeline 8382 / smoke (job 100603) · flaky: the picture was still named "Page 2 of pages-proving.pdf" 20 s after the turn to page 3, though the foot already read page 3; passed on the in-job retry. First sighting. Not explained by a slow server alone: if it is seen again, look at how the reader swaps the picture.
