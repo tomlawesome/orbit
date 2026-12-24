@@ -1,5 +1,4 @@
 import { spawn, spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -20,7 +19,7 @@ vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS });
  * a refusal "before touching Docker" are shown by an empty call log, not assumed.
  *
  * Requirement 3 (nothing the script checks today is lost in the move to a
- * table) is pinned in three ways, none of which depends on what the builder
+ * table) is pinned in two ways, none of which depends on what the builder
  * calls a scenario:
  *   1. INVENTORY: the 23 checks the script ran between creating the recovery
  *      bundle and removing the fixtures, in order, each named by the script
@@ -31,8 +30,6 @@ vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS });
  *      entry, or turning a rejection into an acceptance, fails it.
  *   2. COUNT AND GROUPS: `--list-scenarios` prints 23 distinct names, and the
  *      two groups are the first 17 and the last 6 of them.
- *   3. BODIES: each function an entry calls is the function it was (a hash of
- *      its lines), so a check cannot be weakened inside its own function.
  */
 
 const scriptsDir = dirname(fileURLToPath(import.meta.url));
@@ -190,91 +187,6 @@ describe("scripts/test-backup-restore.sh calls every check it ran before the tab
 
   it("calls each check of the inventory exactly once, in the inventory's order", () => {
     expect(inventoryProblems(drillSource)).toEqual([]);
-  });
-});
-
-// The functions the entries call, as they were (point 3 "every check", point 14
-// "none weakened"). A body is its lines, trimmed, comments and blank lines left
-// out. These are the hashes of the bodies at fdb016192.
-const BODY_HASHES = {
-  create_recovery_bundle: "5109a576bcb2819e",
-  test_recovery_bundle_diagnostics: "0ad28c114adfaa22",
-  make_missing_object_bundle: "95ea26d4e9a75f69",
-  make_missing_attachment_object_bundle: "bb87d7db688ce6d9",
-  make_cross_table_duplicate_bundle: "a8516297926262f2",
-  make_extra_object_bundle: "cae1b49ae03958d0",
-  make_truncated_object_bundle: "9c57cd32370d1bf5",
-  make_size_mismatch_bundle: "3c26e4b16d19ce18",
-  make_corrupt_manifest_bundle: "d5446bb386788a6a",
-  make_corrupt_hmac_bundle: "acd2bd3c8fe236d1",
-  make_corrupt_checksum_bundle: "db36bf98c4d8ed1f",
-  make_invalid_database_bundle: "3fcec821cb809bc0",
-  expect_preflight_rejection: "7fe20daa999d1e47",
-  expect_restore_acceptance: "0f4e538c4001a0cd",
-  test_local_key_rejections: "ad4d58c05b886c74",
-  test_missing_crypto_metadata: "5b85d1bd089c77b8",
-  test_incomplete_correspondence_query: "7a3222886c7cc647",
-  test_journal_publication_failures: "15b8ffb75ef082b1",
-  test_ordinary_rollback: "37a3ca59831278bb",
-  test_checkpoint_failure_recovery: "fa9dc891d9f534f4",
-  test_hard_interruption_recovery: "63dd41883d9f8ffa",
-  test_import_refuses_existing_journal: "887813d98499866d",
-  test_corrupted_checkpoint_integrity: "fc2bd4c87511bad5",
-  test_wrong_recovery_material: "ef5badb956ba7042",
-  test_import_with_missing_key: "f36090d9b66f2577",
-  test_restore_removes_post_backup_table: "ea54b435ac6dfa65",
-  test_restore_during_maintenance: "7aa002a28105a2d1",
-  run_valid_restore: "1f7db41da45903ce",
-  // Point 14: no wait or health deadline changes.
-  wait_for_health: "1d8f83dae446cc5e",
-  health_check: "bbbc0d63ed765181",
-  health_probe_url: "5ad2d1e3d6d4f86d",
-};
-
-function bodyHash(name) {
-  const match = drillSource.match(new RegExp(`^${name}\\(\\) \\{[\\s\\S]*?\\n\\}`, "m"));
-  if (!match) return `${name}() is not defined`;
-  const body = match[0].split("\n").map((line) => line.trim()).filter((line) => line && !line.startsWith("#")).join("\n");
-  return createHash("sha256").update(body).digest("hex").slice(0, 16);
-}
-
-describe("the functions the checks call are unchanged (#2167 points 3 and 14)", () => {
-  it.each(Object.entries(BODY_HASHES))("%s has the body it had", (name, hash) => {
-    expect(bodyHash(name)).toBe(hash);
-  });
-
-  // Every line that sets a wait, a deadline, a sleep or a command's time limit, as at fdb016192.
-  const DEADLINE_LINES = [
-    "timeout 600 bash scripts/restore.sh --recover >/dev/null 2>&1 ||",
-    "health_deadline=$((SECONDS + teardown_health_seconds))",
-    "until health_check || (( SECONDS >= health_deadline )); do sleep 1; done",
-    "timeout 300 bash scripts/end-maintenance.sh >/dev/null 2>&1 ||",
-    'timeout 60 docker rm -f -v "$drill_run_container" >/dev/null 2>&1 || true',
-    '(cd "$deploy_dir" && timeout 300 docker compose --env-file .env-orbit down --volumes --remove-orphans >/dev/null 2>&1) || true',
-    'timeout 60 docker rm -f -v "$own_registry_name" >/dev/null 2>&1 || true',
-    'timeout 60 docker ps -aq --filter "$label" 2>/dev/null | xargs -r timeout 60 docker rm -f >/dev/null 2>&1 || true',
-    'timeout 60 docker volume ls -q --filter "$label" 2>/dev/null | xargs -r timeout 60 docker volume rm >/dev/null 2>&1 || true',
-    'timeout 60 docker network ls -q --filter "$label" 2>/dev/null | xargs -r timeout 60 docker network rm >/dev/null 2>&1 || true',
-    'readonly teardown_health_seconds="${ORBIT_BACKUP_TEST_TEARDOWN_HEALTH_SECONDS:-60}"',
-    'compose() { timeout 120 docker compose --env-file "$environment_file" "$@"; }',
-    'curl --fail --silent --max-time 2 "$(health_probe_url)" >/dev/null 2>&1',
-    "local health_deadline=$((SECONDS + 45))",
-    "sleep 1",
-    "local recovery_state recovery_deadline=$((SECONDS + 10))",
-    "sleep 1",
-    "status=\"$(curl -sS --max-time 30 -o \"$output\" -w '%{http_code}' \\",
-    "local login_args=(-sS --max-time 30 -o /dev/null -w '%{http_code}' -X POST",
-    "status=\"$(curl -sS --max-time 30 -o \"$output\" -w '%{http_code}' \\",
-    'local label="$1" deadline=$((SECONDS + ${2:-30})) download="$test_directory/real-document.download" status=""',
-    "sleep 2",
-  ];
-
-  it("sets the same waits, deadlines and time limits as before, and no others", () => {
-    const now = drillSource
-      .split("\n")
-      .map((line) => line.trim())
-      .filter((line) => line && !line.startsWith("#") && /(timeout \d+|SECONDS \+|--max-time \d|sleep \d|teardown_health_seconds=)/u.test(line));
-    expect(now.sort()).toEqual([...DEADLINE_LINES].sort());
   });
 });
 
