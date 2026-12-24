@@ -1,7 +1,9 @@
+import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -16,6 +18,7 @@ import {
   nightlyVerdict,
   plainLog,
 } from "./nightly-browsers.mjs";
+import { jobBlocks } from "../test-support/gitlab-ci.mjs";
 
 /*
  * The nightly browser run's two questions (#1412), against a real HTTP
@@ -907,5 +910,248 @@ describe("timestamped job logs (#2124)", () => {
 
   it("plainLog strips the prefix of a continued line and still removes colour codes", () => {
     expect(plainLog(`${STAMP} 01O+ \u001b[33mskipped: x\u001b[0m\r`)).toBe("skipped: x");
+  });
+});
+
+/*
+ * #2168: pocket_measure is two chunks, so `pocket_measure_filing` receives two
+ * logs and up to two markers side by side, and must file one issue for the night.
+ *
+ * Run, not read: the filing job's own script, from .gitlab-ci.yml, in a directory
+ * holding the artifacts the chunks leave (`pocket-measure-<i>-of-<n>.log`, `.missed`),
+ * with the real nightly-browsers.mjs and the GitLab stub above. It never reaches a
+ * real server: the API address is the stub's. The fixtures are shaped like a real
+ * job log: timestamps, ANSI colours, the progress lines and the numbered failure blocks.
+ */
+describe("pocket_measure_filing over two chunks' files (#2168 points 8 to 11)", () => {
+  const repo = fileURLToPath(new URL("../../", import.meta.url));
+  const job = (name) => {
+    const block = jobBlocks(readFileSync(join(repo, ".gitlab-ci.yml"), "utf8")).get(name);
+    expect(block, `${name} is defined`).toBeDefined();
+    return block;
+  };
+  // The `- ` items of the job's script, as the text each runs.
+  const scriptOf = (block) => {
+    const lines = block.split("\n");
+    const start = lines.findIndex((line) => /^ {2}script:\s*$/u.test(line));
+    expect(start, "the job has a script").toBeGreaterThan(-1);
+    const items = [];
+    for (const line of lines.slice(start + 1)) {
+      if (/^ {2}\S/u.test(line)) break;
+      if (line.startsWith("    - ")) items.push([line.slice(6)]);
+      else if (line.startsWith("      ") && items.length > 0) items.at(-1).push(line.slice(6));
+    }
+    // A `- |` item is its lines without the marker.
+    return items.map((item) => (item[0] === "|" ? item.slice(1) : item).join("\n")).join("\n");
+  };
+
+  const A = "pocket measurement at 390 › /inbox · empty meets the pocket floors";
+  const B = "pocket measurement at 390 › /settings · mail meets the pocket floors";
+  const C = "pocket measurement at 360 › /create · extra-large meets the pocket floors, does not scroll sideways";
+  const Q = "pocket measurement at 390 › /quarantined · state meets the pocket floors";
+  const URL1 = "https://gitlab.example.test/ai/orbit/-/jobs/901";
+  const URL2 = "https://gitlab.example.test/ai/orbit/-/jobs/902";
+  const FILER_URL = "https://gitlab.example.test/ai/orbit/-/jobs/777";
+
+  let stamp = 0;
+  const timestamped = (text) =>
+    text
+      .split("\n")
+      .map((line) => `2026-12-24T05:24:04.${String(266500 + stamp++).padStart(6, "0")}Z 01O ${line}`)
+      .join("\n");
+  // A chunk's log: the progress lines, then Playwright's numbered failure blocks.
+  const chunkLog = (screens) =>
+    timestamped(
+      [
+        "Running 264 tests using 4 workers",
+        "  \u001b[32m✓\u001b[39m   41 [pocket-measure] › tests/fidelity/pocket-measure.spec.js:585:7 › pocket measurement at 390 › /home · rest meets the pocket floors (12.5s)",
+        ...screens.map((screen, index) => `  \u001b[31m✘\u001b[39m   ${index + 2} [pocket-measure] › tests/fidelity/pocket-measure.spec.js:585:7 › ${screen} (1.0s)`),
+        "",
+        ...screens.flatMap((screen, index) => [
+          `  \u001b[31m${index + 1}) [pocket-measure] › tests/fidelity/pocket-measure.spec.js:585:7 › ${screen} \u001b[39m`,
+          "",
+          "    Error: 1 control under 44px",
+          "",
+        ]),
+        screens.length > 0 ? `  ${screens.length} failed` : "  264 passed (3.1m)",
+      ].join("\n"),
+    );
+  const noScreenLog = timestamped("npm ERR! network timeout\nError: Timed out waiting 120000ms from config.webServer.");
+
+  const dirs = [];
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  });
+
+  // `files` maps an artifact's name to its text; the job runs beside them.
+  async function file(files, { open = [] } = {}) {
+    const api = await start({ milestones: [{ id: 2, title: "v0.5.1 — Now" }], issues: open });
+    const dir = mkdtempSync(join(tmpdir(), "orbit-pocket-filing-"));
+    dirs.push(dir);
+    for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text);
+    // The script names the real files by their repository path, in a directory of its own.
+    const script = scriptOf(job("pocket_measure_filing")).replaceAll("scripts/ci/", `${join(repo, "scripts/ci")}/`);
+    expect(script, "the job runs the real script").toContain(join(repo, "scripts/ci"));
+    const child = spawn("sh", ["-e", "-c", script], {
+      cwd: dir,
+      env: {
+        PATH: process.env.PATH,
+        ORBIT_NIGHTLY_API_URL: api,
+        CI_PROJECT_ID: "49",
+        CI_PIPELINE_URL: "https://gitlab.example.test/ai/orbit/-/pipelines/100",
+        CI_COMMIT_SHA: SHA,
+        CI_JOB_URL: FILER_URL,
+        SIDECAR_ISSUE_TOKEN: TOKEN,
+      },
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (chunk) => (stdout += chunk));
+    child.stderr.on("data", (chunk) => (stderr += chunk));
+    const code = await new Promise((resolve) => child.on("close", resolve));
+    return { code, stdout, stderr };
+  }
+
+  const log = (i, n) => `pocket-measure-${i}-of-${n}.log`;
+  const marker = (i, n) => `pocket-measure-${i}-of-${n}.missed`;
+  const quarantineLog = (i, n) => `pocket-measure-quarantine-${i}-of-${n}.log`;
+  const created = () => seen.createdAll;
+
+  it("files nothing and passes when no chunk left a marker (point 9)", async () => {
+    // The logs name failing screens, so a filer that reads logs instead of markers would file here.
+    const result = await file({ [log(1, 2)]: chunkLog([A]), [log(2, 2)]: chunkLog([B]), [quarantineLog(1, 2)]: chunkLog([Q]), [quarantineLog(2, 2)]: chunkLog([Q]) });
+    expect(result.code, result.stderr).toBe(0);
+    expect(seen.requests, "no call to GitLab").toEqual([]);
+  });
+
+  it("files one issue from the one chunk that missed, with that chunk's job address and not the other's (point 10)", async () => {
+    const result = await file({ [log(1, 2)]: chunkLog([]), [log(2, 2)]: chunkLog([B, C]), [marker(2, 2)]: `${URL2}\n` });
+    expect(result.code, result.stderr).toBe(0);
+    expect(created()).toHaveLength(1);
+    const [issue] = created();
+    expect(issue.title).toBe(TAP_FLOOR_TITLE);
+    expect(issue.labels.split(",")).toEqual(expect.arrayContaining(["ci", "priority: low"]));
+    expect(issue.description).toContain(`- ${B}\n`);
+    expect(issue.description).toContain(`- ${C}`);
+    expect(issue.description).toContain(URL2);
+    expect(issue.description, "chunk 1 had no miss").not.toContain(URL1);
+    expect(issue.description).not.toContain("\u001b");
+    expect(issue.description).not.toContain("pocket-measure.spec.js:");
+  });
+
+  it("files one issue for misses in both chunks, each screen once, and both chunks' job addresses (point 10)", async () => {
+    // A is in both chunks: it is listed once.
+    const result = await file({
+      [log(1, 2)]: chunkLog([A, B]),
+      [log(2, 2)]: chunkLog([A, C]),
+      [marker(1, 2)]: `${URL1}\n`,
+      [marker(2, 2)]: `${URL2}\n`,
+    });
+    expect(result.code, result.stderr).toBe(0);
+    expect(created(), "one issue for the night, not one a chunk").toHaveLength(1);
+    const [issue] = created();
+    expect(issue.description.match(/\/inbox · empty/gu), "the screen both chunks missed").toHaveLength(1);
+    expect(issue.description).toContain(`- ${B}\n`);
+    expect(issue.description).toContain(`- ${C}`);
+    expect(issue.description).toContain(URL1);
+    expect(issue.description).toContain(URL2);
+    expect(seen.notedAll).toEqual([]);
+  });
+
+  it("comments once on the open tap-floor issue instead of filing a second (point 10)", async () => {
+    const result = await file(
+      { [log(1, 2)]: chunkLog([A]), [log(2, 2)]: chunkLog([C]), [marker(1, 2)]: `${URL1}\n`, [marker(2, 2)]: `${URL2}\n` },
+      { open: [{ iid: 9, title: TAP_FLOOR_TITLE }] },
+    );
+    expect(result.code, result.stderr).toBe(0);
+    expect(created()).toEqual([]);
+    expect(seen.notedAll.map((note) => note.iid)).toEqual([9]);
+    expect(seen.noted.body).toContain("/inbox · empty");
+    expect(seen.noted.body).toContain("/create · extra-large");
+    expect(seen.noted.body).toContain(URL1);
+    expect(seen.noted.body).toContain(URL2);
+  });
+
+  it("reads the main logs only: a quarantine log's failures are not filed (point 6)", async () => {
+    const result = await file({
+      [log(1, 2)]: chunkLog([A]),
+      [log(2, 2)]: chunkLog([]),
+      [quarantineLog(1, 2)]: chunkLog([Q]),
+      [quarantineLog(2, 2)]: chunkLog([Q]),
+      [marker(1, 2)]: `${URL1}\n`,
+    });
+    expect(result.code, result.stderr).toBe(0);
+    expect(created()).toHaveLength(1);
+    expect(created()[0].description).toContain("/inbox · empty");
+    expect(created()[0].description).not.toContain("/quarantined");
+  });
+
+  describe("fails rather than read a missing chunk as no miss (point 8)", () => {
+    it("a log of one chunk only, no marker: the other chunk's artifacts never arrived", async () => {
+      const result = await file({ [log(1, 2)]: chunkLog([]) });
+      expect(result.code, "a lone chunk is not a complete set").not.toBe(0);
+      expect(created()).toEqual([]);
+    });
+
+    it("the other chunk's log missing while a marker names a miss", async () => {
+      const result = await file({ [log(1, 2)]: chunkLog([A]), [marker(1, 2)]: `${URL1}\n` });
+      expect(result.code).not.toBe(0);
+    });
+
+    it("a chunk's marker without its own log", async () => {
+      const result = await file({ [log(1, 2)]: chunkLog([]), [marker(2, 2)]: `${URL2}\n` });
+      expect(result.code).not.toBe(0);
+    });
+
+    it("a gap in the indexes: chunks 1 and 3 of 3 arrived, 2 did not", async () => {
+      const result = await file({ [log(1, 3)]: chunkLog([]), [log(3, 3)]: chunkLog([]) });
+      expect(result.code).not.toBe(0);
+    });
+
+    it("two chunks that disagree on n: 1 of 2 beside 2 of 3", async () => {
+      const result = await file({ [log(1, 2)]: chunkLog([A]), [log(2, 3)]: chunkLog([C]), [marker(1, 2)]: `${URL1}\n`, [marker(2, 3)]: `${URL2}\n` });
+      expect(result.code, "one value of n").not.toBe(0);
+    });
+
+    it("two chunks that disagree on n, with no marker at all", async () => {
+      const result = await file({ [log(1, 2)]: chunkLog([]), [log(2, 3)]: chunkLog([]) });
+      expect(result.code).not.toBe(0);
+    });
+
+    it("a complete set passes the same check: both of two, no marker (so the failures above are the missing chunk, not the setup)", async () => {
+      const result = await file({ [log(1, 2)]: chunkLog([]), [log(2, 2)]: chunkLog([]) });
+      expect(result.code, result.stderr).toBe(0);
+    });
+
+    it("a complete set of three passes, and files the miss of the third", async () => {
+      const result = await file({ [log(1, 3)]: chunkLog([]), [log(2, 3)]: chunkLog([]), [log(3, 3)]: chunkLog([C]), [marker(3, 3)]: `${URL2}\n` });
+      expect(result.code, result.stderr).toBe(0);
+      expect(created()).toHaveLength(1);
+      expect(created()[0].description).toContain("/create · extra-large");
+    });
+  });
+
+  describe("fails for a marker whose log names no failing screen (point 11)", () => {
+    it("the only marker", async () => {
+      const result = await file({ [log(1, 2)]: noScreenLog, [log(2, 2)]: chunkLog([]), [marker(1, 2)]: `${URL1}\n` });
+      expect(result.code, "an install, server or runner fault is not a tap-floor miss").not.toBe(0);
+      expect(created(), "nothing to file").toEqual([]);
+    });
+
+    it("one of two markers, the other chunk having a real miss", async () => {
+      const result = await file({
+        [log(1, 2)]: noScreenLog,
+        [log(2, 2)]: chunkLog([C]),
+        [marker(1, 2)]: `${URL1}\n`,
+        [marker(2, 2)]: `${URL2}\n`,
+      });
+      expect(result.code, "the chunk that broke is not hidden by the chunk that missed").not.toBe(0);
+    });
+
+    it("a chunk's log with no screen and no marker is not a miss, and passes", async () => {
+      const result = await file({ [log(1, 2)]: noScreenLog, [log(2, 2)]: chunkLog([]) });
+      expect(result.code, result.stderr).toBe(0);
+      expect(seen.requests).toEqual([]);
+    });
   });
 });
