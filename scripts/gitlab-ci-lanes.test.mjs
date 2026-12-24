@@ -226,6 +226,8 @@ describe("pipeline lanes", () => {
       "licence_policy",
       // #1616: the nightly tap-floor measurement.
       "pocket_measure",
+      // #2168 point 8: the filing job asks the chunks' admission question, so an idle night passes.
+      "pocket_measure_filing",
       "repair_journeys",
       // #1615 (ADR-0039 section 4): the rig jobs replace fidelity and
       // fidelity_webkit; Firefox runs the rig, so smoke_firefox is gone.
@@ -254,7 +256,11 @@ describe("pipeline lanes", () => {
   it("passes each job its own name, so a lane list means what it says", () => {
     for (const { name, block, lane } of guardedJobs()) {
       const calls = [...block.matchAll(/orbit_lane_admits (\S+)/gu)].map((match) => match[1]);
-      expect(calls, name).toEqual([lane]);
+      // #2168 point 8: the filing job gates on the job it files for, not on its own name:
+      // the chunks' question is the one that says whether any logs were due. This is the
+      // only job allowed to ask for another's name; every other must ask for its own.
+      const expected = name === "pocket_measure_filing" ? ["pocket_measure"] : [lane];
+      expect(calls, name).toEqual(expected);
     }
   });
 
@@ -2217,74 +2223,95 @@ describe("rig jobs by runner (#1615, ADR-0039)", () => {
     }
   });
 
-  /* Run, not read: the measurement step with a stub `pnpm` and a stub filer. */
-  function measureExit(pnpmExit) {
-    const directory = realpathSync(mkdtempSync(join(tmpdir(), "orbit-pocket-measure-")));
-    try {
-      stubBin(directory, { pnpm: `#!/bin/sh\necho "  1) [pocket-measure] › x.spec.js:1:1 › a › /inbox · empty meets the pocket floors"\nexit ${pnpmExit}\n` });
-      const items = scriptItems("pocket_measure").filter((item) => /pocket-measure/u.test(item));
-      expect(items, "one measurement step").toHaveLength(1);
-      expect(items[0], "the measurement step holds no install").not.toMatch(/install/u);
-      const result = spawnSync("sh", ["-c", `${items[0]}\nexit 0`], {
-        cwd: directory,
-        encoding: "utf8",
-        timeout: 30_000,
-        env: { PATH: `${join(directory, "bin")}:${process.env.PATH}` },
-      });
-      expect(result.error, result.stderr).toBeUndefined();
-      return { status: result.status, missed: existsSync(join(directory, "pocket-measure.missed")), stdout: result.stdout };
-    } finally {
-      rmSync(directory, { recursive: true, force: true });
-    }
-  }
-
-  it("ends a tap-floor miss as a warning, leaves the log and a marker for the filer, and files nothing itself (#1616, D-SEC2)", () => {
-    const green = measureExit(0);
-    expect(green.status).toBe(0);
-    expect(green.missed, "a green night leaves no marker").toBe(false);
-    // The log is shown in the job, and handed to the filer.
-    expect(green.stdout).toMatch(/\/inbox · empty/u);
-    const missed = measureExit(1);
-    expect(missed.status).toBe(3);
-    expect(missed.missed).toBe(true);
-  });
-
-  /* Run, not read: the measurement steps with a stub `pnpm` that logs its arguments. */
-  function measureBoth({ main, quarantine }) {
-    const directory = realpathSync(mkdtempSync(join(tmpdir(), "orbit-pocket-quarantine-")));
+  /*
+   * #2168: pocket_measure is two `parallel:` chunks. Run, not read: the chunk's
+   * steps with a stub `pnpm` (and `npm`), the variables GitLab sets for a chunk
+   * and a job address. `installFails` makes `pnpm install` fail.
+   */
+  function runChunk({ main = 0, quarantine = 0, index = 1, total = 2, installFails = false } = {}) {
+    const directory = realpathSync(mkdtempSync(join(tmpdir(), "orbit-pocket-chunk-")));
     try {
       stubBin(directory, {
+        npm: "#!/bin/sh\nexit 0\n",
         pnpm: `#!/bin/sh
 echo "$*" >> calls.log
 case "$*" in
+  *install*) exit ${installFails ? 1 : 0} ;;
   *pocket-measure:quarantine*) echo "quarantine output"; exit ${quarantine} ;;
-  *pocket-measure*) echo "main output"; exit ${main} ;;
+  *pocket-measure*) echo "  1) [pocket-measure] › x.spec.js:1:1 › a › /inbox · empty meets the pocket floors"; echo "main output"; exit ${main} ;;
 esac
 exit 0
 `,
       });
-      const items = scriptItems("pocket_measure").filter((item) => /pocket-measure/u.test(item));
+      writeFileSync(join(directory, "package.json"), JSON.stringify({ packageManager: "pnpm@0.0.0" }));
+      const items = scriptItems("pocket_measure").filter((item) => /\bpnpm\b|\bnpm\b/u.test(item));
+      expect(items.join("\n"), "the chunk's steps are found").toMatch(/pocket-measure/u);
       const result = spawnSync("bash", ["-e", "-c", `${items.join("\n")}\nexit 0`], {
         cwd: directory,
         encoding: "utf8",
         timeout: 30_000,
-        env: { PATH: `${join(directory, "bin")}:${process.env.PATH}` },
+        env: {
+          PATH: `${join(directory, "bin")}:${process.env.PATH}`,
+          CI_NODE_INDEX: String(index),
+          CI_NODE_TOTAL: String(total),
+          CI_JOB_URL: `https://gitlab.example.test/ai/orbit/-/jobs/${900 + index}`,
+        },
       });
       expect(result.error, result.stderr).toBeUndefined();
       const read = (name) => (existsSync(join(directory, name)) ? readFileSync(join(directory, name), "utf8") : null);
+      const slug = `${index}-of-${total}`;
       return {
         status: result.status,
-        missed: existsSync(join(directory, "pocket-measure.missed")),
+        stdout: result.stdout,
+        jobUrl: `https://gitlab.example.test/ai/orbit/-/jobs/${900 + index}`,
+        files: readdirSync(directory).filter((name) => /^pocket-measure/u.test(name)).sort(),
+        marker: read(`pocket-measure-${slug}.missed`),
         calls: (read("calls.log") ?? "").trim().split("\n").filter(Boolean),
-        mainLog: read("pocket-measure.log"),
-        quarantineLog: read("pocket-measure-quarantine.log"),
+        mainLog: read(`pocket-measure-${slug}.log`),
+        quarantineLog: read(`pocket-measure-quarantine-${slug}.log`),
       };
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }
   }
 
-  it("also runs the quarantined tests after the main measurement, in their own log, without changing the verdict (#1670 W-F3)", () => {
+  it("ends a tap-floor miss as a warning, leaves its own log and a marker holding its job's address, and files nothing itself (#1616 D-SEC2, #2168 points 6, 7)", () => {
+    const green = runChunk({ main: 0 });
+    expect(green.status).toBe(0);
+    expect(green.marker, "a chunk with no miss writes no marker").toBeNull();
+    expect(green.files.filter((name) => name.endsWith(".missed")), "no marker file at all").toEqual([]);
+    // The log is shown in the job, and handed to the filer.
+    expect(green.stdout).toMatch(/\/inbox · empty/u);
+    expect(green.mainLog, "the chunk's own log exists").not.toBeNull();
+    expect(green.mainLog, "the chunk's own log").toContain("main output");
+    const missed = runChunk({ main: 1 });
+    expect(missed.status, "a miss is exit 3").toBe(3);
+    expect(missed.marker, "the marker is named for the chunk").not.toBeNull();
+    expect(missed.marker, "the marker holds its job's address").toContain(missed.jobUrl);
+    expect(missed.mainLog, "the chunk's own log exists").not.toBeNull();
+    expect(missed.mainLog).toContain("main output");
+  });
+
+  it("names every file by the chunk's index and total, so the second chunk's files do not replace the first's (#2168 points 6, 7)", () => {
+    for (const [index, total] of [[1, 2], [2, 2]]) {
+      const run = runChunk({ main: 1, index, total });
+      expect(run.status, `chunk ${index}/${total}`).toBe(3);
+      expect(run.files, `chunk ${index}/${total}`).toEqual(
+        [`pocket-measure-${index}-of-${total}.log`, `pocket-measure-${index}-of-${total}.missed`, `pocket-measure-quarantine-${index}-of-${total}.log`].sort(),
+      );
+      expect(run.marker, `chunk ${index}/${total}`).toContain(run.jobUrl);
+    }
+  });
+
+  it("still fails the chunk for any other failure: a failed install is neither a pass nor a tap-floor miss, and leaves no marker (#2168 point 7)", () => {
+    const run = runChunk({ main: 1, installFails: true });
+    expect(run.status, "not a pass").not.toBe(0);
+    expect(run.status, "not the warning").not.toBe(3);
+    expect(run.files.filter((name) => name.endsWith(".missed")), "no marker").toEqual([]);
+    expect(run.calls.filter((call) => /pocket-measure/u.test(call)), "no measurement ran").toEqual([]);
+  });
+
+  it("also runs the quarantined tests after the main measurement, in their own log, without changing the verdict (#1670 W-F3, #2168 point 6)", () => {
     for (const [main, quarantine, status, missed] of [
       [0, 0, 0, false],
       [0, 1, 0, false],
@@ -2292,13 +2319,15 @@ exit 0
       [1, 1, 3, true],
     ]) {
       const label = `main ${main}, quarantine ${quarantine}`;
-      const run = measureBoth({ main, quarantine });
-      expect(run.calls, label).toEqual([
+      const run = runChunk({ main, quarantine });
+      expect(run.calls.filter((call) => /pocket-measure/u.test(call)), label).toEqual([
         "--filter orbit-web pocket-measure",
         "--filter orbit-web pocket-measure:quarantine",
       ]);
       expect(run.status, label).toBe(status);
-      expect(run.missed, label).toBe(missed);
+      expect(run.marker !== null, label).toBe(missed);
+      expect(run.mainLog, `${label}: the chunk's own main log exists`).not.toBeNull();
+      expect(run.quarantineLog, `${label}: the chunk's own quarantine log exists`).not.toBeNull();
       expect(run.quarantineLog, label).toContain("quarantine output");
       expect(run.quarantineLog, label).not.toContain("main output");
       expect(run.mainLog, label).toContain("main output");
@@ -2306,14 +2335,148 @@ exit 0
     }
   });
 
-  it("keeps the quarantine log as an artifact and no longer says the main run includes the quarantined tests (#1670 W-F3)", () => {
+  // The paths the job declares as artifacts, with the variables a runner expands.
+  const artifactPaths = (name, env) => {
+    const block = allBlocks.get(name);
+    const start = block.search(/^ {2}artifacts:\s*$/mu);
+    expect(start, `${name} declares artifacts`).toBeGreaterThan(-1);
+    const lines = block.slice(start).split("\n").slice(1);
+    const paths = [];
+    let inPaths = false;
+    for (const line of lines) {
+      if (/^ {4}paths:\s*$/u.test(line)) inPaths = true;
+      else if (/^ {4}\S/u.test(line)) inPaths = false;
+      else if (/^ {2}\S/u.test(line)) break;
+      else if (inPaths) {
+        const entry = /^ {6}- (\S+)\s*$/u.exec(line);
+        if (entry) paths.push(entry[1].replaceAll(/\$\{?CI_NODE_INDEX\}?/gu, env.index).replaceAll(/\$\{?CI_NODE_TOTAL\}?/gu, env.total));
+      }
+    }
+    return paths;
+  };
+  const globToRegex = (glob) => new RegExp(`^${glob.replaceAll(/[.+^${}()|[\]\\]/gu, "\\$&").replaceAll("*", "[^/]*")}$`, "u");
+
+  it("hands the filer every file a chunk writes, the same chunk's files under no fixed name another chunk would replace (#2168 point 6)", () => {
+    const run = runChunk({ main: 1, index: 2, total: 2 });
+    expect(run.files.length, "the chunk wrote files").toBeGreaterThan(0);
+    const paths = artifactPaths("pocket_measure", { index: "2", total: "2" });
+    expect(paths, "declares artifact paths").not.toEqual([]);
+    for (const file of run.files) {
+      expect(
+        paths.some((path) => globToRegex(path).test(file)),
+        `${file} is not covered by the artifact paths ${JSON.stringify(paths)}`,
+      ).toBe(true);
+    }
+    for (const fixed of ["pocket-measure.log", "pocket-measure-quarantine.log", "pocket-measure.missed"]) {
+      expect(paths, `${fixed} would be replaced by the other chunk's`).not.toContain(fixed);
+    }
+  });
+
+  it("splits pocket_measure into two `parallel:` chunks with a 20 minute limit, keeping its resource group and interruptible: false (#2168 points 1, 4, 5)", () => {
     const block = allBlocks.get("pocket_measure");
-    expect(block).toMatch(/^ {6}- pocket-measure-quarantine\.log$/mu);
+    expect(block.match(/^ {2}parallel: (\S+)\s*(?:#.*)?$/mu)?.[1], "parallel:").toBe("2");
+    expect(block).toMatch(/^ {2}timeout: 20m\s*$/mu);
+    expect(block).not.toMatch(/^ {2}timeout: 30m/mu);
+    expect(block).toMatch(/^ {2}resource_group: rig-slot-chromium$/mu);
+    expect(block).toMatch(/^ {2}interruptible: false$/mu);
+    expect(block).toMatch(/^ {4}- \*nightly_browsers$/mu);
+    // No flag of the job's own shards it, retries it or sets its workers: the config's shard and
+    // four workers stand, and the job adds no retry (point 3).
+    expect(commandsOf("pocket_measure")).not.toMatch(/--(shard|retries|workers)\b|ORBIT_RIG_WORKERS|PLAYWRIGHT_RETRIES/u);
+  });
+
+  it("keeps pocket_measure and its filing job off every other event, with no reuse evidence of the job's own (#2168 point 15)", () => {
+    for (const name of ["pocket_measure", "pocket_measure_filing"]) {
+      expect(jobVerdict(name, events.nightly), name).not.toBe("never");
+      for (const [event, environment] of Object.entries({
+        ...events,
+        hotfixPush: { CI_PIPELINE_SOURCE: "push", CI_COMMIT_BRANCH: "hotfix/x" },
+        mainMergeRequest: { CI_PIPELINE_SOURCE: "merge_request_event", CI_MERGE_REQUEST_TARGET_BRANCH_NAME: "main" },
+        byHand: { CI_PIPELINE_SOURCE: "web", CI_COMMIT_BRANCH: "dev" },
+      })) {
+        if (event === "nightly") continue;
+        expect(jobVerdict(name, environment), `${name}: ${event}`).toBe("never");
+      }
+    }
+    expect(JSON.parse(readFileSync(new URL("./ci/job-inputs.json", import.meta.url), "utf8")).jobs.pocket_measure, "no entry in job-inputs.json: no evidence stands in for it").toBeUndefined();
+    expect(commandsOf("pocket_measure")).not.toMatch(/reuse_gate|reuse-gate|reuse_evidence|reuse-evidence/u);
+  });
+
+  // #2168 (review): a chunk that really failed ends in a failed stage, and a plain rule would then
+  // leave the filing job unrun and lose the other chunk's misses.
+  it("runs the filing job on the nightly even when a chunk failed (`when: always`), and on no other event (#2168 review)", () => {
+    const whenOf = (name, env) => {
+      for (const rule of rulesOf(name)) {
+        if (rule.if !== undefined && !evaluate(rule.if, env)) continue;
+        return rule.when ?? "on_success";
+      }
+      return undefined;
+    };
+    expect(whenOf("pocket_measure_filing", events.nightly)).toBe("always");
+    expect(whenOf("pocket_measure", events.nightly), "the chunks themselves stop on a failure").toBe("on_success");
+    for (const [event, environment] of Object.entries({
+      ...events,
+      hotfixPush: { CI_PIPELINE_SOURCE: "push", CI_COMMIT_BRANCH: "hotfix/x" },
+      mainMergeRequest: { CI_PIPELINE_SOURCE: "merge_request_event", CI_MERGE_REQUEST_TARGET_BRANCH_NAME: "main" },
+      byHand: { CI_PIPELINE_SOURCE: "web", CI_COMMIT_BRANCH: "dev" },
+    })) {
+      if (event === "nightly") continue;
+      expect(jobVerdict("pocket_measure_filing", environment), event).toBe("never");
+      expect(whenOf("pocket_measure_filing", environment), event).not.toBe("always");
+    }
+    const block = allBlocks.get("pocket_measure_filing");
+    expect(block).toMatch(/- job: pocket_measure\n {6}artifacts: true/u);
+    expect(block).toMatch(/- job: classify\n {6}artifacts: true/u);
+  });
+
+  it("holds the filing token in the filing job alone, and the filing job installs nothing (#2168 point 12)", () => {
+    // The job's lines without comments (the next job's comment sits at the end of this block).
+    const measuring = commandsOf("pocket_measure");
+    expect(measuring).toMatch(/pnpm install/u); // the thing that must not meet the token is really there
+    expect(measuring).not.toMatch(/SIDECAR_ISSUE_TOKEN|ci-issue-token/u);
+    expect(measuring).not.toMatch(/^ {2}environment:/mu);
+    const filing = allBlocks.get("pocket_measure_filing");
+    expect(filing).toMatch(/^ {2}environment:\n {4}name: ci-issue-token\n {4}action: prepare$/mu);
+    const commands = commandsOf("pocket_measure_filing");
+    expect(commands, "the filing job has a script").toMatch(/nightly-browsers\.mjs/u);
+    expect(commands).not.toMatch(/\b(pnpm|npm|npx|yarn|corepack|pip|apt-get|apk)\b/u);
+    expect(commands).not.toMatch(/\binstall\b/u);
+    expect(filing).toMatch(/^ {4}name: \$NODE_IMAGE$/mu);
+    // It still gets every chunk's files.
+    expect(filing).toMatch(/needs:\n {4}- job: pocket_measure\n {6}artifacts: true/u);
+  });
+
+  it("keeps the quarantine logs as artifacts and no longer says the main run includes the quarantined tests (#1670 W-F3)", () => {
+    const paths = artifactPaths("pocket_measure", { index: "1", total: "2" });
+    expect(paths.some((path) => globToRegex(path).test("pocket-measure-quarantine-1-of-2.log")), JSON.stringify(paths)).toBe(true);
+    const block = allBlocks.get("pocket_measure");
     const comments = block
       .split("\n")
       .filter((line) => /^\s*#/u.test(line))
       .join("\n");
     expect(comments).not.toMatch(/the quarantined ones too|every test/iu);
+  });
+
+  it("describes two chunks, not one measuring job, in the comments and documents (#2168 point 16)", () => {
+    const start = gitlabCi.search(/^pocket_measure:/mu);
+    const comment = gitlabCi.slice(gitlabCi.lastIndexOf("\n\n", start), start);
+    expect(comment.trim().length, "the comment above the job is found").toBeGreaterThan(200);
+    expect(comment).toMatch(/two chunks|2 chunks|`parallel: 2`/u);
+    expect(comment, "the 11 minute on four workers figure of the single job").not.toMatch(/about 11 minutes on four workers/u);
+    const filingStart = gitlabCi.search(/^pocket_measure_filing:/mu);
+    const filingComment = gitlabCi.slice(gitlabCi.lastIndexOf("\n\n", filingStart), filingStart);
+    expect(filingComment, "the filing comment speaks of the chunks' logs").toMatch(/chunks?/u);
+    expect(filingComment).not.toMatch(/files from the log\b|`pocket_measure`'s log\b/u);
+    const strategy = readFileSync(new URL("../docs/quality-strategy.md", import.meta.url), "utf8");
+    expect(strategy, "the 30 minute limit of the single job").not.toMatch(/runs the measurement alone, with a 30-minute limit/u);
+    expect(strategy).toMatch(/pocket_measure[^\n]*\n?[^\n]*(two chunks|2 chunks)|(two chunks|2 chunks)[^\n]*pocket_measure/u);
+    const testing = readFileSync(new URL("../docs/testing.md", import.meta.url), "utf8");
+    const section = testing.slice(testing.indexOf("**Everything, nightly only.**"), testing.indexOf("**Everything, nightly only.**") + 1600);
+    expect(section.length, "the testing.md section is found").toBeGreaterThan(500);
+    expect(section).toMatch(/two chunks|2 chunks/u);
+    expect(section).not.toMatch(/about 500 boxes, about 11\s+minutes\./u);
+    const header = readFileSync(new URL("./ci/nightly-browsers.mjs", import.meta.url), "utf8").slice(0, 3000);
+    expect(header, "the filer's header").not.toMatch(/from `pocket_measure`'s\s+log,/u);
   });
 
   it("keeps rig_chromium off merge requests into dev until three measured runs under 10 minutes are recorded (#1412, #1517)", () => {
@@ -3437,7 +3600,7 @@ describe("D-SEC1: hotfix images keep the runtime and deployment checks", () => {
 
 describe("D-SEC2: the tap-floor filing token never meets a dependency install", () => {
   const usesToken = (text) =>
-    /SIDECAR_ISSUE_TOKEN/u.test(text.replace(/-u SIDECAR_ISSUE_TOKEN/gu, "")) || /nightly-browsers\.mjs\s+(tap-floor|report)\b/u.test(text);
+    /SIDECAR_ISSUE_TOKEN/u.test(text.replace(/-u SIDECAR_ISSUE_TOKEN/gu, "")) || /nightly-browsers\.mjs\s+(?!moved\b)\S/u.test(text);
 
   it("no job that installs dependencies reads SIDECAR_ISSUE_TOKEN or files via nightly-browsers", () => {
     const offenders = jobs
@@ -3448,36 +3611,52 @@ describe("D-SEC2: the tap-floor filing token never meets a dependency install", 
   });
 
   it("pocket_measure does not run the tap-floor filing", () => {
-    expect(secScriptLines(allBlocks.get("pocket_measure"))).not.toMatch(/nightly-browsers\.mjs\s+tap-floor/u);
+    expect(secScriptLines(allBlocks.get("pocket_measure"))).not.toMatch(/nightly-browsers\.mjs/u);
   });
 
-  it("a separate small job files tap-floor from pocket_measure's log, installing nothing", () => {
+  // #2168: the filer is the one job, other than the chunks, that takes the chunks' artifacts and
+  // runs nightly-browsers.mjs. What it does is pinned by running it, not by the name of its command.
+  it("a separate small job files the tap-floor misses from the chunks' files, installing nothing", () => {
     const filers = jobs
       .filter(([name]) => name !== "pocket_measure")
       .map(([name, block]) => ({ name, block: withTemplate(name, block).block }))
-      .filter(({ block }) => /nightly-browsers\.mjs\s+tap-floor/u.test(secScriptLines(block)));
-    expect(filers.length, "exactly one job runs the tap-floor filing").toBe(1);
-    const [{ block }] = filers;
-    const text = secScriptLines(block);
-    expect(text).not.toMatch(SEC_INSTALL);
-    expect(text).toMatch(/pocket-measure\.log/u);
-    expect(block).toMatch(/job: pocket_measure\s*\n\s*artifacts: true/u);
+      .filter(({ block }) => /- job: pocket_measure\s*\n\s*artifacts: true/u.test(block) && /nightly-browsers\.mjs/u.test(secScriptLines(block)));
+    expect(filers.length, "exactly one job files the tap-floor misses").toBe(1);
+    const [{ name, block }] = filers;
+    expect(name).toBe("pocket_measure_filing");
+    expect(secScriptLines(block)).not.toMatch(SEC_INSTALL);
+    expect(block).toMatch(/^ {2}environment:\n {4}name: ci-issue-token/mu);
   });
 
-  /* Run, not read: the filing step with a stub `node` standing in for the filer. */
-  function filingRun({ marker, filerExit = 0 }) {
+  /* Run, not read: the filing job's script over a complete set of two chunks' files, with the real
+     filer behind a `node` that logs its calls. The GitLab address is a closed local port, so a filing
+     attempt fails to connect and never reaches a real server: a miss that is filed makes the job fail
+     here, a green night does not touch it. */
+  function filingRun({ marker, lane = "full" }) {
     const directory = realpathSync(mkdtempSync(join(tmpdir(), "orbit-pocket-filing-")));
     try {
-      stubBin(directory, { node: `#!/bin/sh\necho "$@" >> node.log\nexit ${filerExit}\n` });
-      writeFileSync(join(directory, "pocket-measure.log"), "  1) [pocket-measure] › x.spec.js:1:1 › a › /inbox · empty\n");
-      if (marker) writeFileSync(join(directory, "pocket-measure.missed"), "");
-      const items = scriptItems("pocket_measure_filing");
+      stubBin(directory, { node: `#!/bin/sh\necho "$@" >> node.log\nexec "${process.execPath}" "$@"\n` });
+      for (const i of [1, 2]) writeFileSync(join(directory, `pocket-measure-${i}-of-2.log`), "  1) [pocket-measure] › x.spec.js:1:1 › a › /inbox · empty\n");
+      if (marker) writeFileSync(join(directory, "pocket-measure-1-of-2.missed"), "https://gitlab.example.test/job/1\n");
+      const script = scriptItems("pocket_measure_filing")
+        .map((item) => (item.trim() === "*reach_helpers" ? hiddenBlockScript(".reach_helpers") : item))
+        .join("\n")
+        .replaceAll("scripts/ci/", new URL("./ci/", import.meta.url).pathname);
       // GitLab runs a job's script with errexit.
-      const result = spawnSync("sh", ["-ec", items.join("\n")], {
+      const result = spawnSync("sh", ["-ec", script], {
         cwd: directory,
         encoding: "utf8",
         timeout: 30_000,
-        env: { PATH: `${join(directory, "bin")}:${process.env.PATH}` },
+        env: {
+          PATH: `${join(directory, "bin")}:${process.env.PATH}`,
+          ORBIT_LANE: lane,
+          ORBIT_NIGHTLY_API_URL: "http://127.0.0.1:1/api/v4",
+          CI_PROJECT_ID: "49",
+          CI_PIPELINE_URL: "https://gitlab.example.test/ai/orbit/-/pipelines/100",
+          CI_COMMIT_SHA: "a".repeat(40),
+          CI_JOB_URL: "https://gitlab.example.test/job/777",
+          SIDECAR_ISSUE_TOKEN: "TEST-NOT-A-REAL-TOKEN",
+        },
       });
       expect(result.error, result.stderr).toBeUndefined();
       const log = join(directory, "node.log");
@@ -3487,15 +3666,22 @@ describe("D-SEC2: the tap-floor filing token never meets a dependency install", 
     }
   }
 
-  it("files nothing on a green night, files a miss from the log, and fails when the filer fails (#1616, D-SEC2)", () => {
+  it("files nothing on a green night, files a miss, and fails when the filer fails (#1616, D-SEC2, #2168)", () => {
     const green = filingRun({ marker: false });
     expect(green.status).toBe(0);
-    expect(green.filed, "a green night files nothing").toBeNull();
+    expect(green.status, "a green night files nothing, so it needs no GitLab").toBe(0);
+    // A miss is filed, so the job reaches for GitLab; it cannot here, and the job fails with the filer.
     const missed = filingRun({ marker: true });
-    expect(missed.status).toBe(0);
-    expect(missed.filed).toBe("scripts/ci/nightly-browsers.mjs tap-floor pocket-measure.log");
-    // A log that names no screen makes the filer fail; the job fails with it.
-    expect(filingRun({ marker: true, filerExit: 1 }).status).not.toBe(0);
+    expect(missed.filed, "a miss calls the filer").toMatch(/nightly-browsers\.mjs\b/u);
+    expect(missed.status, "a filing that fails fails the job").not.toBe(0);
+  });
+
+  it("calls nothing on an idle night even when files are present (#2168 point 8)", () => {
+    for (const lane of ["nightly_idle", "nightly_yield"]) {
+      const run = filingRun({ marker: true, lane });
+      expect(run.status, lane).toBe(0);
+      expect(run.filed, lane).toBeNull();
+    }
   });
 });
 

@@ -490,6 +490,26 @@ describe("web/playwright.config.js retries (#1744, #2163)", () => {
     expect(config.shard).toEqual({ current: 2, total: 3 });
   });
 
+  // #2168 point 3: split in two by Playwright's --shard, pocket-measure keeps four workers,
+  // fullyParallel (so a shard divides by test, not by file), its 60 s limit and no retry.
+  it("pocket-measure keeps four workers, fullyParallel, 60 s and no retry in a sharded CI chunk, and takes the shard (#2168 point 3)", async () => {
+    const { config, byName } = await loadConfig({ CI: "true", CI_NODE_TOTAL: "2", CI_NODE_INDEX: "2" });
+    const project = byName.get("pocket-measure");
+    expect(setting(config, project, "workers")).toBe(4);
+    expect(setting(config, project, "fullyParallel")).toBe(true);
+    expect(setting(config, project, "timeout")).toBe(60_000);
+    expect(retries(config, project)).toBe(0);
+    expect(config.shard).toEqual({ current: 2, total: 2 });
+  });
+
+  it("the pocket-measure scripts carry no flag that overrides the config's workers, retries, shard or parallelism (#2168 points 3, 14)", () => {
+    const { scripts } = JSON.parse(readFileSync(new URL("../web/package.json", import.meta.url), "utf8"));
+    for (const name of ["pocket-measure", "pocket-measure:quarantine"]) {
+      expect(scripts[name], `${name} exists`).toMatch(/--project=pocket-measure\b/u);
+      expect(scripts[name], name).not.toMatch(/--(retries|workers|shard|fully-parallel)\b/u);
+    }
+  });
+
   it.each(UNCHANGED.filter((name) => name !== "fidelity"))("%s never retries, in CI or locally", async (name) => {
     for (const env of [{ CI: "true" }, {}]) {
       for (const key of KEYS) delete process.env[key];

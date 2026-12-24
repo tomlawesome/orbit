@@ -20,12 +20,22 @@
  *   tap-floor <log>
  *            File the tap-floor measurement's misses (#1616): one Low issue
  *            listing the screens the log names, or a comment on the open
- *            one. `pocket_measure_filing` calls it from `pocket_measure`'s
- *            log, in a job that installs nothing, so a green night never
- *            needs the token. Exit 0 filed; 4 the log names
- *            no failing screen (an install, server or runner fault, not a
- *            miss: the job then fails for real and `report` files it with
- *            the night); 1 the filing failed.
+ *            one. Exit 0 filed; 4 the log names no failing screen (an
+ *            install, server or runner fault, not a miss: the job then
+ *            fails for real and `report` files it with the night); 1 the
+ *            filing failed.
+ *   pocket-filing <dir>
+ *            The same, from the files `pocket_measure`'s two chunks leave in
+ *            <dir> (#2168): `pocket-measure-<i>-of-<n>.log` and, for a chunk
+ *            with a miss, `.missed` holding that chunk's job address.
+ *            `pocket_measure_filing` calls it in a job that installs nothing,
+ *            so a green night never needs the token. The set must be
+ *            complete (every index 1 to n, one n, a log for every marker),
+ *            else exit 1: a missing chunk is never read as "no miss". No
+ *            marker: files nothing, exit 0. Otherwise one issue or comment
+ *            lists each failing screen once across the chunks and the job
+ *            address of each chunk that missed; exit 4 when a marked log
+ *            names no screen.
  *
  * A nightly pipeline is a schedule pipeline on `dev` that has a `classify` job:
  * no other schedule starts one. The other schedules on `dev` (Renovate, base
@@ -38,7 +48,8 @@
  * `api` project token) and fails clearly without it, naming it on a 401
  * (#1588). A token travels in a header and is never printed.
  */
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 /* How many schedule pipelines on `dev` are walked looking for a nightly. */
@@ -252,11 +263,11 @@ export function failingScreens(trace) {
   return [...new Set(titles)];
 }
 
-export function tapFloorBody({ pipelineUrl, sha, jobUrl, screens }) {
+export function tapFloorBody({ pipelineUrl, sha, jobUrl, jobUrls = [jobUrl], screens }) {
   const lines = [
     `The nightly tap-floor measurement (\`pocket_measure\`) found screens under the pocket floors on \`dev\` at ${String(sha).slice(0, 12)}.`,
     `Pipeline: ${pipelineUrl}`,
-    `Job: ${jobUrl}`,
+    ...jobUrls.map((url) => `Job: ${url}`),
     "",
     "A Low (owner, 2026-11-01, #1616): fix when convenient; this never fails the pipeline.",
     "",
@@ -371,10 +382,41 @@ export async function report({ base, projectId, pipelineId, pipelineUrl, sha, to
   return fileOrComment({ api, options, title: ISSUE_TITLE, labels: ISSUE_LABELS, body, log });
 }
 
-export async function tapFloor({ base, projectId, pipelineUrl, jobUrl, sha, token, screens, fetchImpl = fetch, log = () => {} }) {
+export async function tapFloor({ base, projectId, pipelineUrl, jobUrl, jobUrls, sha, token, screens, fetchImpl = fetch, log = () => {} }) {
   const options = { token, tokenName: "SIDECAR_ISSUE_TOKEN", fetchImpl };
-  const body = tapFloorBody({ pipelineUrl, sha, jobUrl, screens });
+  const body = tapFloorBody({ pipelineUrl, sha, jobUrl, jobUrls, screens });
   return fileOrComment({ api: project(base, projectId), options, title: TAP_FLOOR_TITLE, labels: TAP_FLOOR_LABELS, body, log });
+}
+
+/* What `pocket_measure`'s chunks left in a directory (#2168). Returns
+ * `{ total, chunks }` with each chunk's index, log text and marker text (null
+ * with no marker), and `problem` when a chunk left no log. When the set makes
+ * no sense at all, returns `{ problem }` alone. A quarantine log never
+ * matches: its name has `quarantine` where the index is. */
+export function readPocketChunks(dir) {
+  const names = readdirSync(dir);
+  const logs = names.map((name) => /^pocket-measure-(\d+)-of-(\d+)\.log$/u.exec(name)).filter(Boolean);
+  const markers = names.map((name) => /^pocket-measure-(\d+)-of-(\d+)\.missed$/u.exec(name)).filter(Boolean);
+  if (logs.length === 0) return { problem: "no chunk left a log" };
+  const totals = new Set([...logs, ...markers].map((match) => Number(match[2])));
+  if (totals.size !== 1) return { problem: `the chunks disagree on how many there are (${[...totals].sort().join(", ")})` };
+  const [total] = totals;
+  const have = new Set(logs.map((match) => Number(match[1])));
+  const absent = [];
+  for (let index = 1; index <= total; index++) if (!have.has(index)) absent.push(index);
+  const stray = markers.find((match) => Number(match[1]) < 1 || Number(match[1]) > total);
+  if (stray) return { problem: `${stray[0]} is no chunk of ${total}` };
+  const chunks = [];
+  for (let index = 1; index <= total; index++) {
+    if (!have.has(index)) continue;
+    const stem = `pocket-measure-${index}-of-${total}`;
+    chunks.push({
+      index,
+      log: readFileSync(join(dir, `${stem}.log`), "utf8"),
+      marker: names.includes(`${stem}.missed`) ? readFileSync(join(dir, `${stem}.missed`), "utf8").trim() : null,
+    });
+  }
+  return { ...(absent.length > 0 ? { problem: `chunk ${absent.join(", ")} of ${total} left no log` } : {}), total, chunks };
 }
 
 function missing(env, names) {
@@ -441,13 +483,46 @@ export async function main(argv, env = process.env, { fetchImpl = fetch, out = c
     return 0;
   }
 
-  if (command === "tap-floor") {
-    // The screens first: a log that names none needs no token and files nothing.
+  if (command === "tap-floor" || command === "pocket-filing") {
     let screens = [];
-    try {
-      screens = failingScreens(readFileSync(argv[1] ?? "", "utf8"));
-    } catch (error) {
-      err(`nightly-browsers: the measurement log could not be read (${error.message})`);
+    let jobUrls = [env.CI_JOB_URL ?? ""];
+    let result = 0; // what the command returns once the screens are filed
+    if (command === "tap-floor") {
+      // The screens first: a log that names none needs no token and files nothing.
+      try {
+        screens = failingScreens(readFileSync(argv[1] ?? "", "utf8"));
+      } catch (error) {
+        err(`nightly-browsers: the measurement log could not be read (${error.message})`);
+      }
+    } else {
+      let set;
+      try {
+        set = readPocketChunks(argv[1] ?? ".");
+      } catch (error) {
+        err(`nightly-browsers: the chunks' files could not be read (${error.message})`);
+        return 1;
+      }
+      if (set.problem) {
+        err(`nightly-browsers: the measurement's files are not a complete set (${set.problem}), so no miss can be ruled out.`);
+        if (!set.chunks) return 1;
+        result = 1;
+      }
+      const marked = set.chunks.filter((chunk) => chunk.marker !== null);
+      if (marked.length === 0) {
+        if (result !== 0) return result;
+        out(`nightly-browsers: ${set.total} chunk(s) measured, none missed: nothing to file`);
+        return 0;
+      }
+      screens = [...new Set(marked.flatMap((chunk) => failingScreens(chunk.log)))];
+      // A chunk whose marker has no screen in its log broke for another reason. It still fails the job once the others' screens are filed.
+      const unnamed = marked.filter((chunk) => failingScreens(chunk.log).length === 0);
+      if (unnamed.length > 0) {
+        err(`nightly-browsers: the log of chunk ${unnamed.map((chunk) => chunk.index).join(", ")} of ${set.total} names no failing screen: not a tap-floor miss, so this is the night's ordinary failure.`);
+        result ||= TAP_FLOOR_NOT_A_MISS;
+      }
+      if (screens.length === 0) return result;
+      // The chunks run third-party code, so a marker is used only when it is one plain address.
+      jobUrls = marked.map((chunk) => chunk.marker).filter((marker) => /^https:\/\/[\w.:/%~-]+$/u.test(marker));
     }
     if (screens.length === 0) {
       err("nightly-browsers: the measurement log names no failing screen: not a tap-floor miss, so this is the night's ordinary failure.");
@@ -464,15 +539,15 @@ export async function main(argv, env = process.env, { fetchImpl = fetch, out = c
       return 1;
     }
     try {
-      await tapFloor({ base, projectId, pipelineUrl: env.CI_PIPELINE_URL, jobUrl: env.CI_JOB_URL ?? "", sha: env.CI_COMMIT_SHA, token, screens, fetchImpl, log });
+      await tapFloor({ base, projectId, pipelineUrl: env.CI_PIPELINE_URL, jobUrl: env.CI_JOB_URL ?? "", jobUrls, sha: env.CI_COMMIT_SHA, token, screens, fetchImpl, log });
     } catch (error) {
       err(`nightly-browsers: could not file the issue (${error.message})`);
       return 1;
     }
-    return 0;
+    return result;
   }
 
-  err("usage: nightly-browsers.mjs moved | report | tap-floor <log>");
+  err("usage: nightly-browsers.mjs moved | report | tap-floor <log> | pocket-filing <dir>");
   return 2;
 }
 

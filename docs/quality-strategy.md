@@ -404,7 +404,7 @@ Amended by ADR-0039 (owner answer 1a, 2026-11-01), as the target until
   before handing back. The full 508-box measurement runs nightly only and
   never blocks: a miss is a Low (a cosmetic defect, fixed when convenient),
   so the nightly files an issue instead of failing (owner, 2026-11-01; #1616).
-  The CI job for it is `pocket_measure`, which runs in the nightly only.
+  The CI job for it is `pocket_measure`, two chunks, which runs in the nightly only.
 - The stack browser jobs run only at promotion and nightly, on Chromium
   desktop and phone plus a WebKit sliver of the sign-in journeys (entry,
   local sign-in, first-run door). Firefox and WebKit otherwise run the rig
@@ -425,7 +425,7 @@ this table is what runs.
 | Merge request into `dev` | every test chunk whose inputs changed, and the coverage floors over all of them (`fast_coverage`, #2128); lint and type check; `rig_chromium` (journeys, web changes; three shards) once it measures under 10 minutes on three runs (the rule is written and switched off until then) |
 | Push to `dev` | `gitleaks` and `private-details` only (#1737): the merge request already tested what lands |
 | Promotion (push to `preview`) | everything but the nightly browser suite and the tap-floor measurement: the full Vitest run and the Chromium pixel screens (`screens_chromium`, three chunks of one worker each, #2163), then `browser_report`, the stack on Chromium desktop and phone (`smoke`, two chunks, #2166; `smoke_local_only`) plus the WebKit sign-in sliver (`smoke_webkit`, two chunks, desktop and phone, #2165) |
-| Nightly | the same, plus the backup and restore drill (`backup_drill`, two chunks of 30 minutes at most, on the image `build_image` built, #2167), and the full tap-floor measurement (`pocket_measure`), which never fails the pipeline for a miss: a miss ends it as a warning, and `pocket_measure_filing`, which installs nothing and alone holds the filing token, files the screens that missed as one issue labelled `priority: low`; a failure that names no screen fails the filing job and is the night's ordinary failure |
+| Nightly | the same, plus the backup and restore drill (`backup_drill`, two chunks of 30 minutes at most, on the image `build_image` built, #2167), and the full tap-floor measurement (`pocket_measure`, two chunks), which never fails the pipeline for a miss: a miss ends a chunk as a warning, and `pocket_measure_filing`, which installs nothing, alone holds the filing token and fails unless it holds both chunks' logs, files the screens that missed in either as one issue labelled `priority: low`; a failure that names no screen fails the filing job and is the night's ordinary failure |
 
 The rig runs `fullyParallel` with workers sized to its runner, because it
 shares no state. The stack suite keeps two workers and the reset gate; #949's
@@ -829,7 +829,10 @@ second Playwright run after the first (#1148); now it is the nightly-only
 workers; run beside the one-at-a-time appearance project it shared four CPUs
 with it and failed that project's timing-sensitive tests, so the two never
 overlap. Together they measured 16.7 minutes on a quiet host. The
-`pocket_measure` job now runs the measurement alone, with a 30-minute limit.
+`pocket_measure` job now runs the measurement alone, as two chunks
+(`parallel: 2`, Playwright's own `--shard`, #2168), each with a 20-minute limit,
+one after the other in the same resource group: the one job took 25 of its 30
+minutes on a loaded night.
 
 Quiet, as far as the lanes allow: the project's own `orbit-build` runner,
 which no other project's jobs reach, in the last stage with no `needs:`, so

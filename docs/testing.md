@@ -637,11 +637,13 @@ code that sets a tap size changes, cheapest first (ADR-0039 §6, #1616):
    title. A route that names no screen fails and lists the ones that exist.
 3. **Everything, nightly only.** `web/tests/fidelity/pocket-measure.spec.js`
    (`MIN_HIT`, #1120) is the geometry proof: about 500 boxes, about 11
-   minutes. It runs nightly only, in its own job (`pocket_measure`), and never
+   minutes as one run. It runs nightly only, in its own job (`pocket_measure`,
+   two chunks, `parallel: 2`, #2168), and never
    gates a merge request or a promotion (owner, 2026-11-01; see [the quality
    strategy](quality-strategy.md)): a miss is a Low (a cosmetic defect, fixed
    when convenient), so the job files one issue labelled `priority: low`
-   naming the screens and ends as a warning instead of failing the pipeline
-   (#1616). The quarantined states run after it on their own
-   (`pocket-measure:quarantine`), logged only: they never file anything or
-   change the job's result (#1670).
+   naming the screens of both chunks and ends a chunk as a warning instead of
+   failing the pipeline (#1616). By hand, `pnpm --filter orbit-web
+   pocket-measure` still runs all of it. The quarantined states run after it
+   on their own (`pocket-measure:quarantine`), logged only: they never file
+   anything or change a chunk's result (#1670).
