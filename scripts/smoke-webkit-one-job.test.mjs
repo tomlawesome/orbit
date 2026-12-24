@@ -173,8 +173,8 @@ describe("one job, smoke_webkit, runs both WebKit devices (#2165 points 1 to 7)"
     expect(commands(entry)).toMatch(/127\.0\.0\.1 orbit-oidc/u);
   });
 
-  it("caps the suite at 25 minutes inside a 33-minute job, plus the 8-minute quarantine cap; nothing is raised (point 6)", () => {
-    expect(job).toMatch(/^ {2}timeout: 33m\s*$/mu);
+  it("caps the suite at 25 minutes inside a 48-minute job, plus the 8-minute quarantine cap; nothing is raised (point 6)", () => {
+    expect(job).toMatch(/^ {2}timeout: 48m\s*$/mu);
     expect(commands(job)).toMatch(/timeout -k 30s 25m bash scripts\/test-frontend\.sh \|\|/u);
     expect(commands(job)).toMatch(/timeout -k 30s 8m bash scripts\/test-frontend\.sh --quarantine/u);
     expect(commands(job)).not.toMatch(/timeout -k 30s (?!25m|8m)\d+m/u);

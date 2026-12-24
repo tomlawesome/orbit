@@ -3984,11 +3984,12 @@ describe("smoke job timeouts (#1943, owner decision 83a)", () => {
     }
   });
 
-  // #2165: smoke_webkit runs both devices and takes the lower of the two pairs it had (25m suite, 33m job); nothing is raised.
+  // #2165: smoke_webkit runs both devices; its suite cap stays 25m and its job limit stays 48m, as before the merge, because a slow
+  // night reaches about 40 minutes.
   // #2166: smoke is two chunks and its suite cap goes from 35m to 25m, so its job limit from 43m to 33m.
-  it("pins the smoke timeouts to 33m for both (#1943, owner decision 83a; #2165, #2166)", () => {
+  it("pins the smoke timeout to 33m and the smoke_webkit timeout to 48m (#1943, owner decision 83a; #2165, #2166)", () => {
     expect(timeoutText("smoke")).toBe("33m");
-    expect(timeoutText("smoke_webkit")).toBe("33m");
+    expect(timeoutText("smoke_webkit")).toBe("48m");
   });
 
   it("does not describe the smoke timeout as 30m plus the quarantine run (#1943)", () => {

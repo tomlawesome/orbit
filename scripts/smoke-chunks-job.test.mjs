@@ -71,8 +71,8 @@ describe("the job (#2166 points 12 to 16)", () => {
     // The comment above the timeout no longer states the old pair.
     const comment = smoke.slice(0, smoke.indexOf("  timeout:")).split("\n").filter((line) => /^ {2}#/u.test(line)).join("\n");
     expect(comment).not.toMatch(/\b(35|43)m\b/u);
-    // The pairs of the other jobs are the ones #2165 set; no job's cap is higher than before.
-    expect(blocks.get("smoke_webkit")).toMatch(/^ {2}timeout: 33m\s*$/mu);
+    // The pairs of the other jobs are the ones #2165 set; smoke_webkit keeps its 48m limit.
+    expect(blocks.get("smoke_webkit")).toMatch(/^ {2}timeout: 48m\s*$/mu);
   });
 
   it("names each chunk's artefact differently, so a job that downloads both keeps both reports (point 16)", () => {
@@ -129,6 +129,17 @@ describe("the early image fetch (#2166 point 17)", () => {
     expect(wait, "before the stack starts").toBeLessThan(start);
     expect(steps[wait], "the wait fails the job and prints the fetch's output").toMatch(/wait[^\n]*\|\||\bexit\b/u);
     expect(steps[wait]).toMatch(/\bcat\b|\btail\b|\bsed\b|\bnl\b/u);
+  });
+
+  it("runs the background fetch under `timeout -k 30s 10m`, and a fetch that hits it fails the job with its log printed", () => {
+    const fetch = at(/\bpull\b/u);
+    expect(fetch).toBeGreaterThan(-1);
+    expect(steps[fetch], "the fetch is bounded").toMatch(/timeout -k 30s 10m[^\n]*\bpull\b/u);
+    // timeout exits 124 (or 137 after the kill), which is non-zero, so the wait fails the job and prints the log.
+    const build = at(/build orbit-oidc orbit-dkim-dns orbit-greenmail/u);
+    const wait = at(/\bwait\b/u, build);
+    expect(steps[wait], "a failed or timed-out fetch fails the job").toMatch(/wait[^\n]*\|\||\bexit\b/u);
+    expect(steps[wait], "and prints what the fetch logged").toMatch(/\bcat\b|\btail\b|\bsed\b|\bnl\b/u);
   });
 
   it("does not fetch what the job builds: the three test services", () => {
