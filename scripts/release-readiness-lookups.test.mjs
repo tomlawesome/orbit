@@ -90,7 +90,7 @@ const RECORD_TIMEOUT = 60_000;
 const GUIDE = ["# R", "", "## What you do, in short", "", "1. a", "2. b", "", "## Rest", ""].join("\n");
 
 /** The spec's good case: a guide and a record, both committed by Ada. Each option changes one thing. */
-function goodRepo({ record = true, version = VERSION, step2 = true, author = "Ada", trailer = "Ada" } = {}) {
+function goodRepo({ record = true, version = VERSION, step1 = "step 1: done: job 12", step2 = true, author = "Ada", trailer = "Ada" } = {}) {
   const dir = newRepo();
   write(dir, "docs/releasing.md", GUIDE);
   commit(dir, "guide", { author: "Ada" });
@@ -100,7 +100,7 @@ function goodRepo({ record = true, version = VERSION, step2 = true, author = "Ad
     `guide-blob: ${git(dir, ["rev-parse", "HEAD:docs/releasing.md"])}`,
     `guide-commit: ${git(dir, ["rev-parse", "HEAD"])}`,
     "",
-    "step 1: done: job 12",
+    step1,
     ...(step2 ? ["step 2: after-merge"] : []),
     "",
     "Signed-off-by: Ada",
@@ -220,6 +220,29 @@ describe("releaseRecord, through the real shared script (#2160)", { timeout: REC
     expect(verdict.ok).toBe(false);
     expect(verdict.message).toContain(reason);
     expect(verdict.message).not.toContain("release-record: ");
+  });
+
+  // ai/agent-infra#261: a step line that is bulleted, indented or hidden behind a blank was not judged,
+  // and evidence of nothing but a Unicode space counted as evidence.
+  it.each([
+    ["a bulleted step line", "- step 1: done: job 12"],
+    ["an indented step line", "  step 1: done: job 12"],
+    ["a step line behind a no-break space", "\u00a0step 1: done: job 12"],
+    ["a numbered-list step line", "1. step 1: done: job 12"],
+  ])("T32: %s is refused, asking for the first column", async (_name, step1) => {
+    const verdict = await verdictOf(goodRepo({ step1 }), ciRoute());
+    expect(verdict.ok).toBe(false);
+    expect(verdict.message).toContain("write step lines in the first column");
+  });
+
+  it.each([
+    ["an em space", "\u2003"],
+    ["an ideographic space", "\u3000"],
+    ["a thin space", "\u2009"],
+  ])("T33: evidence of only %s is refused as missing", async (_name, blank) => {
+    const verdict = await verdictOf(goodRepo({ step1: `step 1: done: ${blank}` }), ciRoute());
+    expect(verdict.ok).toBe(false);
+    expect(verdict.message).toContain("step 1");
   });
 
   it("T4: a guide edited after the record was written is refused, naming the new blob id", async () => {
