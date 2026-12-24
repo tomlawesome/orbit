@@ -157,15 +157,17 @@ export async function init() {
  * @returns {Promise<import("orbit/lib/contract").InstanceState | null>}
  */
 async function readInstance(event) {
-  return (await askEngine(event.fetch, "/api/instance/state")).answer;
+  const { answer } = await askEngine(event.fetch, "/api/instance/state");
+  /* A usable key always comes with the maintenance answer; without it the
+     maintenance gate would have nothing to close on. */
+  return answer?.key === "usable" && !answer.maintenance ? null : answer;
 }
 
 /**
  * Who is reading, or null. A page wants an answer, not a refusal, so every
  * failure (no session, auth unconfigured, database unreachable) converges on
  * the same null: the gate fails closed and tells a stranger nothing about
- * which it was. An expired session's cookie is cleared, and SvelteKit passes
- * that on; the invited landing's is not (ADR-0035 B).
+ * which it was. The read sets and clears no cookie (ADR-0035 B).
  *
  * @param {import("@sveltejs/kit").RequestEvent} event
  * @returns {Promise<import("orbit/lib/contract").SessionAnswer | null>}
