@@ -363,7 +363,7 @@ describe("#1608 fast and smoke artifacts", () => {
 /*
  * #1723: shorter keep times. Jobs sharded or split out by #1546 keep their base
  * job's value: film_webkit (split from rig_webkit) and screens_chromium (split
- * from rig_chromium) at 7 days; upgrade_cell is a matrix of one job.
+ * from rig_chromium) at 7 days.
  */
 describe("#1723 artifact keep times", () => {
   const keep = {
@@ -371,13 +371,17 @@ describe("#1723 artifact keep times", () => {
       // #2063: a retry of a preview or hotfix/* push pipeline needs these for 7 days.
       "build_image_release", "hotfix_promotion_gate", "classify",
       "rig_chromium", "rig_firefox", "rig_webkit", "rig_webkit_phone", "film_webkit", "screens_chromium", "acceptance",
-      "repair_journeys", "pocket_measure", "upgrade_cell", "upgrade_cell_two_hop", "supply_chain_source", "sidecar_images", "gitleaks",
+      "repair_journeys", "pocket_measure", "supply_chain_source", "sidecar_images", "gitleaks",
     ],
     "3 days": [".build_launcher", "build_launcher_branch"],
     "14 days": ["supply_chain_image"],
     "4 hours": ["build_image"],
     "90 days": ["build_launcher"],
-    never: ["record_image", "sign_evidence"],
+    never: [
+      "record_image", "sign_evidence",
+      // #2152 (owner 123c): an upgrade pass is reused for as long as its proof is held.
+      "upgrade_cell", "upgrade_cell_two_hop", "upgrade_cell_rollback", "upgrade_cell_launcher",
+    ],
   };
   const cases = Object.entries(keep).flatMap(([value, jobs]) => jobs.map((job) => [job, value]));
 
@@ -386,6 +390,19 @@ describe("#1723 artifact keep times", () => {
     const expireIn = artifactField(job, readExpireIn);
     expect(expireIn, `${job} declares no artifacts expire_in`).toBeDefined();
     expect(expiryDays(expireIn), `${job} has expire_in: ${expireIn}`).toBe(expiryDays(value));
+  });
+});
+
+/*
+ * #2152 (owner 123c): the upgrade cells' proof never expires, and bulky files
+ * keep a short life. GitLab gives a job one expire_in, so the four jobs may
+ * publish nothing but the small verdict files; a log or an image added to them
+ * would be kept for ever.
+ */
+describe("#2152 the upgrade cells keep their proof for ever, and nothing else", () => {
+  it.each(["upgrade_cell", "upgrade_cell_two_hop", "upgrade_cell_rollback", "upgrade_cell_launcher"])("%s publishes only upgrade-cells/", (job) => {
+    expect(artifactField(job, readPaths)).toEqual(["upgrade-cells/"]);
+    expect(expiryDays(artifactField(job, readExpireIn))).toBe(Number.POSITIVE_INFINITY);
   });
 });
 
