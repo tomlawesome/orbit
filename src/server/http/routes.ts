@@ -46,6 +46,7 @@ export const routes: ApiRoute[] = [
   { id: "/api/auth/methods/local", load: () => import("./routes/auth/methods/local") },
   { id: "/api/auth/methods/oidc/[identityId]", load: () => import("./routes/auth/methods/oidc/[identityId]") },
   { id: "/api/auth/session", load: () => import("./routes/auth/session") },
+  { id: "/api/auth/session/landed", load: () => import("./routes/auth/session/landed") },
   { id: "/api/auth/sessions", load: () => import("./routes/auth/sessions") },
   { id: "/api/auth/sessions/[sessionId]/revoke", load: () => import("./routes/auth/sessions/[sessionId]/revoke") },
   { id: "/api/auth/sessions/revoke", load: () => import("./routes/auth/sessions/revoke") },

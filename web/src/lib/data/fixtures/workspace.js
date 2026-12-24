@@ -21,6 +21,7 @@ export const SESSION_FIXTURE = {
   authenticated: true,
   csrfToken: "fixture-csrf-token",
   user: { id: "u-fixture", displayName: "Ned Harlow", email: "ned@harlow.example", firstWarningDays: 14 },
+  hasHousehold: true,
   /* The engine's own numbers as the session payload carries them (#1336), at
      their default values: the archive file ceiling is the household quota
      (5 GiB) plus the manifest cap, sealed (maxArchiveFileBytes, #1390). */
