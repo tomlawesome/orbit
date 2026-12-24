@@ -148,6 +148,11 @@ describe("the maintenance screen", () => {
     if (outcome.data) expect(event.setHeaders).toHaveBeenCalledWith({ "cache-control": "no-store" });
   });
 
+  it("is the key screen, not a way home, when the hook asked for it and no state was read", async () => {
+    const event = Object.assign(eventFor("/maintenance", { [NOTICE]: says({ kind: "none" }) }), { isSubRequest: true });
+    expect(await run("maintenance/+page.server.js", event)).toEqual({ data: { maintenance: { kind: "key", entries: [], expectedEndAt: null, contactAddress: null } } });
+  });
+
   it.each(FAILURES)("is the error page when its call %s", async (_how, fail) => {
     const { event, outcome } = await visit(fail);
     expectErrorPage(outcome);

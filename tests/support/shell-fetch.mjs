@@ -38,6 +38,7 @@ function toJar(jar, line) {
 export function withEngine(event, answers = {}) {
   const sent = [];
   calls.set(event, sent);
+  event.isSubRequest ??= false;
   event.fetch = new Proxy(event.fetch ?? (() => { throw new Error("no page was expected to be fetched"); }), {
     async apply(page, self, args) {
       const [input, init] = args;
@@ -59,6 +60,12 @@ export function withEngine(event, answers = {}) {
     },
   });
   return event;
+}
+
+/** The event SvelteKit makes for a page that `event.fetch` asks for: marked as nested, with `locals` of its own and the same `fetch`. */
+export function subRequest(event, id) {
+  const url = new URL(id, event.url);
+  return { ...event, isSubRequest: true, route: { id }, url, request: new Request(url), locals: {} };
 }
 
 async function fromEngine(request, event) {

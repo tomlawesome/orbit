@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { CSRF, FAILURES, PRIVATE_TEXT, isRedirect, linesAsked, withEngine } from "../support/shell-fetch.mjs";
+import { CSRF, FAILURES, PRIVATE_TEXT, isRedirect, linesAsked, subRequest, withEngine } from "../support/shell-fetch.mjs";
 
 /*
  * #1326 slice 6b: `handle` asks the engine over its own API. The answers are
@@ -199,6 +199,49 @@ describe("what a page costs the engine (#1326)", () => {
     expect(response.status).toBe(503);
     expect(seen).toEqual(verdict === "usable" ? [[STATE, 200], [SESSION, 401]] : [[STATE, 200]]);
     expect(inner).not.toHaveBeenCalled();
+  });
+});
+
+describe("a closed gate and a notice that says none (#1326)", () => {
+  const screen = (kind) => ({ maintenance: { kind, entries: [], expectedEndAt: null, contactAddress: null } });
+  const ended = () => vi.fn(says(open)).mockImplementationOnce(says(closed));
+  const answers = (state) => ({ ...engine(), [STATE]: state, "/api/maintenance": says({ kind: "none" }) });
+  /* As SvelteKit renders the page: a load's redirect is a response with no body. */
+  const page = async (event) => {
+    const { load } = await import("../../web/src/routes/maintenance/+page.server.js");
+    return load(event).then((data) => Response.json(data), (thrown) => {
+      if (!isRedirect(thrown)) throw thrown;
+      return new Response(null, { status: thrown.status, headers: { location: thrown.location } });
+    });
+  };
+  const cases = [
+    ...FAILURES.map(([how, fail]) => [`the state call ${how}`, () => fail, "key"]),
+    ["the key is usable again", () => says({ ...open, key: "unusable", maintenance: null }), "key"],
+    ["the window has ended", ended, "window"],
+  ];
+
+  it.each(cases)("%s: the reader gets a drawn screen", async (_name, state, kind) => {
+    const event = eventFor("/home", answers(state()));
+    event.fetch.mockImplementation(async (path) => (await visit(subRequest(event, path), page)).response);
+    const { response } = await visit(event, page);
+    expect(response.status).toBe(503);
+    expect(response.headers.get("location")).toBeNull();
+    expect(await response.json()).toEqual(screen(kind));
+  });
+
+  it.each(cases)("%s: a direct visit is no empty 503 either", async (_name, state) => {
+    const event = eventFor("/maintenance", answers(state === ended ? says(closed) : state()));
+    const { response, location } = await visit(event, page);
+    expect(linesAsked(event)).toContain("GET /api/maintenance");
+    if (response.status === 503) {
+      expect(location).toBeNull();
+      expect(await response.text()).not.toBe("");
+    } else expect([response.status, location]).toEqual([303, "/"]);
+  });
+
+  it("a direct visit goes home when nothing is closed", async () => {
+    const { response, location } = await visit(eventFor("/maintenance", answers(says(open))), page);
+    expect([response.status, location]).toEqual([303, "/"]);
   });
 });
 
