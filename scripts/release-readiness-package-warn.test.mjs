@@ -272,7 +272,7 @@ function readinessWith(dir, target) {
     slowGates: async () => {
       const pipeline = { id: 500, url: "https://gitlab.example.test/ai/orbit/-/pipelines/500", sha: "0".repeat(40) };
       // #2128: the fast gate is fast_coverage (the chunks run in a child pipeline).
-      const jobs = ["screens_chromium", "smoke", ...FAST_GATES].map((job) => ({ job, status: "success" }));
+      const jobs = ["screens_chromium", "smoke 1/2", "smoke 2/2", ...FAST_GATES].map((job) => ({ job, status: "success" }));
       return { browser: { pipeline, match: "exact", unreachable: [], jobs }, fast: { pipeline, jobs }, rejected: null, unread: null };
     },
     releaseRecord: async () => ({ exists: true, signed: true, guideCommit: "abc123", steps: [...GUIDE_STEPS] }),

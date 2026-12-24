@@ -196,7 +196,11 @@ describe("nothing still names smoke_webkit_mobile (#2165 points 8, 9, 10, 15)", 
   const files = execFileSync("git", ["ls-files", "-z"], { cwd: repo(""), encoding: "utf8" }).split("\0").filter(Boolean);
   // Historical records keep the old name (point 10); this file spells it in two parts.
   const HISTORY = [/^docs\/flakes\.md$/u, /^docs\/adr\//u, /^scripts\/test-support\/fixtures\/ci-pipelines-before-1737\.json$/u];
-  const scanned = files.filter((file) => !HISTORY.some((pattern) => pattern.test(file)) && /\.(ya?ml|json|mjs|js|ts|md|sh|txt)$/u.test(file));
+  // Not history, but they have to name the retired job to prove it is gone: this file (it checks the name, so it
+  // spells it in comments and titles), and the reuse lookup's test, whose point 9 case asserts no candidate is
+  // offered for the retired name (#2165 point 9).
+  const ASSERTS_ITS_ABSENCE = ["scripts/smoke-webkit-one-job.test.mjs", "scripts/ci/reuse-lookup.test.mjs"];
+  const scanned = files.filter((file) => !HISTORY.some((pattern) => pattern.test(file)) && !ASSERTS_ITS_ABSENCE.includes(file) && /\.(ya?ml|json|mjs|js|ts|md|sh|txt)$/u.test(file));
   const mentioning = (needle) =>
     scanned.filter((file) => {
       try {

@@ -2362,12 +2362,13 @@ exit 0
 
   // #1546 changed this from eight (#1692): screens_chromium is the ninth browser job.
   // #2089 changed it from nine: rig_webkit_phone is the tenth.
-  it("counts ten browser jobs in the nightly's and the hotfix gate's comments (#1546, #2089)", () => {
+  // #2165 changed it from ten: the second WebKit smoke job is folded into the first.
+  it("counts nine browser jobs in the nightly's and the hotfix gate's comments (#1546, #2089)", () => {
     for (const hidden of [".nightly_browsers", ".not_on_hotfix"]) {
       const start = gitlabCi.indexOf(`${hidden}: &`);
       const text = gitlabCi.slice(gitlabCi.lastIndexOf("\n\n", start), start);
-      expect(text, hidden).toMatch(/ten browser jobs/u);
-      expect(text, hidden).not.toMatch(/(seven|eight|nine) browser jobs/u);
+      expect(text, hidden).toMatch(/nine browser jobs/u);
+      expect(text, hidden).not.toMatch(/(seven|eight|ten) browser jobs/u);
     }
   });
 

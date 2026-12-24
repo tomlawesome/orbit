@@ -237,9 +237,9 @@ workflow:
   when: never
 
 # The nightly browser run (#1412, owner ruling 2026-10-22). Browsers are slow
-# and a merge request into `dev` no longer starts any of them: the ten browser jobs
-# of #2089 less the second WebKit smoke job, folded into the first by #2165
-# (`smoke`, `smoke_webkit`, `smoke_local_only`, and the
+# and a merge request into `dev` no longer starts any of them: the nine browser jobs
+# (#2089's ten, less the second WebKit smoke job folded into the first by #2165:
+# `smoke`, `smoke_webkit`, `smoke_local_only`, and the
 # rig's `rig_chromium`, `rig_firefox`, `rig_webkit`, `rig_webkit_phone`, `film_webkit`, `screens_chromium`;
 # ADR-0039, #1615, #1692, #1546, #2089; all six run as `parallel:` shards; #2163)
 # run here, every night on `dev`, and all but the five rig jobs other than `screens_chromium` also at
@@ -333,8 +333,8 @@ workflow:
 # `hotfix/*` and on the merge request into it alike: the fast, policy,
 # integration, image, image-scan and local-smoke jobs only, plus the launcher
 # build and install check and, on the push, the publish jobs. Put after
-# `*not_scheduled` in the ten jobs it stops: the ten browser jobs of #2089
-# less the second WebKit smoke job (#2165) and `smoke_local_only`, and
+# `*not_scheduled` in the ten jobs it stops: the nine browser jobs
+# (#2089's ten, less the second WebKit smoke job, #2165) less `smoke_local_only`, and
 # `acceptance` and `repair_journeys` (`smoke`,
 # `smoke_webkit`, `rig_chromium`, `rig_firefox`,
 # `rig_webkit`, `rig_webkit_phone`, `film_webkit`, `screens_chromium`, `acceptance`, `repair_journeys`); `record_image` needs
