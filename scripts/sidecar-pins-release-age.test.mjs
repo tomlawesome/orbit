@@ -653,3 +653,169 @@ describe("release age: --red self-test", () => {
     expect(text).toContain("self-test passed");
   });
 });
+
+// An image build number (#2141): Tika's tags carry a digits-only segment
+// straight after the version, `4.2.0-2-full` = version 4.2.0, build 2,
+// variant `full`. The build number orders releases; the variant never mixes.
+describe("release age: an image build number apart from the variant (#2141)", () => {
+  const TIKA_PIN = "apache/tika:4.2.0-2-full";
+  const OLD = ago(10 * 24 * HOUR);
+
+  function tikaWith(tag) {
+    return { ...tikaEntry(), tag, reference: `${tag}@${TIKA_DIGEST}` };
+  }
+
+  async function checkTikaPin(pin, tags, built) {
+    const fake = fakeBuildTimes(built);
+    const result = await checkPins({
+      policy: policy(tikaWith(`apache/tika:${pin}`)),
+      repoDir: scratchDir(),
+      drift: false,
+      resolveTag: async () => ({ indexDigest: TIKA_INDEX, platformDigest: TIKA_DIGEST }),
+      listTags: async () => tags,
+      tagPublishedAt: fake.tagPublishedAt,
+      now: NOW,
+      today: TODAY,
+    });
+    return { result, release: result.images[0].axes.release, calls: fake.calls };
+  }
+
+  function allOld(tags) {
+    return Object.fromEntries(tags.map((tag) => [tag, OLD]));
+  }
+
+  it("1: a numbered pin is behind a newer version, and the numbered tag of it is required over the unnumbered", async () => {
+    const tags = ["4.2.0-2-full", "4.3.0-1-full", "4.3.0-full"];
+    const { result, release } = await checkTikaPin("4.2.0-2-full", tags, allOld(tags));
+
+    expect(release.status).toBe("behind");
+    expect(release.latestTag).toBe("4.3.0-1-full");
+    expect(result.exitCode).toBe(1);
+  });
+
+  it("2: a higher build of the same version is required", async () => {
+    const tags = ["4.2.0-2-full", "4.2.0-3-full"];
+    const { release } = await checkTikaPin("4.2.0-2-full", tags, allOld(tags));
+
+    expect(release.status).toBe("behind");
+    expect(release.latestTag).toBe("4.2.0-3-full");
+  });
+
+  it("2: a lower build of the same version is not newer", async () => {
+    const tags = ["4.2.0-1-full", "4.2.0-2-full"];
+    const { release, calls } = await checkTikaPin("4.2.0-2-full", tags, allOld(tags));
+
+    expect(release.status).toBe("current");
+    expect(calls).toEqual([]);
+  });
+
+  it("2: the same version with no build number is not newer", async () => {
+    const tags = ["4.2.0-full", "4.2.0-2-full"];
+    const { release, calls } = await checkTikaPin("4.2.0-2-full", tags, allOld(tags));
+
+    expect(release.status).toBe("current");
+    expect(calls).toEqual([]);
+  });
+
+  it("3: a newer version with no build number is required when it is the only newer one", async () => {
+    const tags = ["4.2.0-2-full", "4.3.0-full"];
+    const { release } = await checkTikaPin("4.2.0-2-full", tags, allOld(tags));
+
+    expect(release.status).toBe("behind");
+    expect(release.latestTag).toBe("4.3.0-full");
+  });
+
+  it("4: build numbers compare as numbers, so 10 is newer than 9", async () => {
+    const tags = ["4.2.0-2-full", "4.2.0-9-full", "4.2.0-10-full"];
+    const { release } = await checkTikaPin("4.2.0-2-full", tags, allOld(tags));
+
+    expect(release.status).toBe("behind");
+    expect(release.latestTag).toBe("4.2.0-10-full");
+  });
+
+  it("5: a pin with no build number is not behind a numbered tag of the same version", async () => {
+    const tags = ["4.2.0-full", "4.2.0-1-full", "4.2.0-3-full"];
+    const { release, calls } = await checkTikaPin("4.2.0-full", tags, allOld(tags));
+
+    expect(release.status).toBe("current");
+    expect(calls).toEqual([]);
+  });
+
+  it("5: for a newer version the tag with no build number is preferred", async () => {
+    const tags = ["4.2.0-full", "4.3.0-1-full", "4.3.0-full"];
+    const { release } = await checkTikaPin("4.2.0-full", tags, allOld(tags));
+
+    expect(release.status).toBe("behind");
+    expect(release.latestTag).toBe("4.3.0-full");
+  });
+
+  it("5: for a newer version a numbered tag is required when it is the only one", async () => {
+    const tags = ["4.2.0-full", "4.3.0-1-full"];
+    const { release } = await checkTikaPin("4.2.0-full", tags, allOld(tags));
+
+    expect(release.status).toBe("behind");
+    expect(release.latestTag).toBe("4.3.0-1-full");
+  });
+
+  it("6: another variant, numbered or not, is never offered to a -full pin", async () => {
+    const tags = ["4.2.0-2-full", "4.3.0-1", "4.3.0-1-slim", "4.3.0-slim", "4.3.0"];
+    const { release, calls } = await checkTikaPin("4.2.0-2-full", tags, allOld(tags));
+
+    expect(release.status).toBe("current");
+    expect(calls).toEqual([]);
+  });
+
+  it.each(["4.4.0-SNAPSHOT-full", "4.4.0-rc1-full", "4.4.0-1-SNAPSHOT-full", "4.4.0-1-rc1-full"])(
+    "6: the pre-release %s is never offered",
+    async (preRelease) => {
+      const tags = ["4.2.0-2-full", preRelease];
+      const { release, calls } = await checkTikaPin("4.2.0-2-full", tags, allOld(tags));
+
+      expect(release.status).toBe("current");
+      expect(calls).toEqual([]);
+    },
+  );
+
+  it("7: the age rule applies to rebuilds, so a young rebuild is named as cooling and the older one required", async () => {
+    const tags = ["4.2.0-2-full", "4.2.0-3-full", "4.2.0-4-full"];
+    const { result, release } = await checkTikaPin("4.2.0-2-full", tags, {
+      "4.2.0-4-full": ago(1 * 24 * HOUR),
+      "4.2.0-3-full": ago(4 * 24 * HOUR),
+    });
+
+    expect(release.status).toBe("behind");
+    expect(release.latestTag).toBe("4.2.0-3-full");
+    expect(release.coolingTag).toBe("4.2.0-4-full");
+    expect(result.exitCode).toBe(1);
+  });
+
+  it("8: check --red still passes when the first versioned pin has a build number", async () => {
+    const document = policy(tikaWith(TIKA_PIN));
+    const repoDir = scratchDir();
+    writeFile(repoDir, "Dockerfile", `FROM ${baseImageEntry().reference} AS base\n`);
+    writeFile(
+      repoDir,
+      "docker-compose.yml",
+      `services:\n  tika:\n    image: ${TIKA_PIN}@${TIKA_DIGEST}\n`,
+    );
+    const policyPath = join(repoDir, "policy.json");
+    writeFileSync(policyPath, `${JSON.stringify(document, null, 2)}\n`, "utf8");
+    const output = [];
+    const status = await runSidecarPins(["check", "--red", "--policy", policyPath], {
+      repoDir,
+      today: TODAY,
+      resolveTag: async () => ({ indexDigest: TIKA_INDEX, platformDigest: TIKA_DIGEST }),
+      // Only numbered builds above the pin (not the pin itself): the made-up older pin must still read behind.
+      listTags: async () => ["4.2.0-3-full", "4.3.0-1-full"],
+      tagPublishedAt: async () => {
+        throw new Error("the self-test must not read real build times");
+      },
+      now: NOW,
+      write: (line) => output.push(line),
+      writeError: (line) => output.push(line),
+    });
+
+    expect(output.join("")).toContain("self-test passed");
+    expect(status).toBe(0);
+  });
+});

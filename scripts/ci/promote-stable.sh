@@ -85,10 +85,12 @@
 #                          Maintainer role, `api` scope, named
 #                          `release-tagging`. Sent to curl as a header file,
 #                          never a command-line argument or logged.
-#   GHCR_IMAGE             Optional; default ghcr.io/tomlawesome/orbit.
+#   GHCR_IMAGE             Optional; default ghcr.io/tomlawesome/orbit. For local
+#                          runs and tests; CI refuses it when set (#2042).
 #   GIT_REMOTE             Optional; default origin. The remote to read
 #                          main/preview HEADs, existing tags and branch
-#                          history from.
+#                          history from. For local runs and tests; CI refuses
+#                          it when set (#2042).
 #   ORBIT_RELEASE_MANIFEST Optional (#1667). Path to the signed release manifest
 #                          of the preview being promoted; its signature
 #                          (<manifest>.sig, beside it) must verify, its
@@ -96,27 +98,32 @@
 #                          updateFrom and blockedFrom must match the stable tags (on
 #                          a rerun, those from before the release's own tag,
 #                          #2107), or promotion stops (#2097). Unset, the script downloads
-#                          preview's newest record_image copy, and its .sig
-#                          from sign_evidence, with GITLAB_RELEASE_TOKEN; if that fails, promotion stops. ORBIT_PROMOTE_SKIP_UPDATE_PATH=1
-#                          skips the check (local runs and tests; CI never sets it).
+#                          the tested commit's own copy (record_image), and its
+#                          .sig (sign_evidence), with GITLAB_RELEASE_TOKEN; if that fails, promotion stops. ORBIT_PROMOTE_SKIP_UPDATE_PATH=1
+#                          skips the check (local runs and tests; CI refuses it when set, #2042).
 #   PROMOTE_NODE           Optional; default node. The command this script
 #                          uses to run scripts/calculate-version.mjs and
 #                          scripts/stable-promotion-policy.mjs, overridable
 #                          only so a test can point it at a wrapper; real use
-#                          always takes the default.
+#                          always takes the default. For local runs and tests;
+#                          CI refuses it when set (#2042).
 #   PROMOTE_VERIFY_SCRIPT  Optional; default
 #                          scripts/ci/verify-validation-evidence.sh. The
 #                          shared verifier this runs against the digest
 #                          before promoting (#877), overridable only so a
 #                          test can point it at a stub; real use always takes
-#                          the default.
+#                          the default. For local runs and tests; CI refuses it
+#                          when set (#2042).
 #   PROMOTE_VERIFY_MANIFEST_SCRIPT
 #                          Optional; default
 #                          scripts/ci/verify-release-manifest.sh. The shared
 #                          verifier run on the release manifest and its .sig
 #                          before any field is read (#2097), overridable only so
 #                          a test can point it at a stub; real use always takes
-#                          the default.
+#                          the default. For local runs and tests; CI refuses it
+#                          when set (#2042).
+#   Any other PROMOTE_* or ORBIT_PROMOTE_* variable is likewise for local runs
+#   and tests only; CI refuses it when set (#2042).
 set -Eeuo pipefail
 
 # scripts/calculate-version.mjs and scripts/stable-promotion-policy.mjs are
@@ -380,52 +387,21 @@ ORBIT_REF="$source_branch" \
 if [[ "${ORBIT_PROMOTE_SKIP_UPDATE_PATH:-}" != "1" || -n "${ORBIT_RELEASE_MANIFEST:-}" ]]; then
   manifest_dir=""
   if [[ -z "${ORBIT_RELEASE_MANIFEST:-}" ]]; then
-    # The newest record_image manifest on the branch the image was tested on;
-    # it must name the digest being promoted, or it belongs to another build.
+    # Found through the tested commit's own pipelines, never by branch: a hotfix
+    # branch is deleted when it merges (#2066), and the newest pipeline on
+    # `preview` has no manifest after an empty back-merge (#2127). The shared
+    # helper (scripts/ci/fetch-tested-manifest.sh) writes the manifest (from
+    # record_image) and its .sig (from the same pipeline's sign_evidence),
+    # follows no redirect, and skips a pipeline whose manifest names another
+    # digest. The signature is verified below (#2097).
     manifest_dir="$(mktemp -d)"
     ORBIT_RELEASE_MANIFEST="${manifest_dir}/orbit-release-manifest.json"
     printf 'PRIVATE-TOKEN: %s\n' "$GITLAB_RELEASE_TOKEN" > "${manifest_dir}/header"
-    # No --location (#1679 D-SEC1a): curl would send the PRIVATE-TOKEN
-    # header on to whatever host a redirect named.
-    api_curl() {
-      curl --silent --show-error --fail --max-time 60 --header @"${manifest_dir}/header" "$@"
+    bash "${repo_root}/scripts/ci/fetch-tested-manifest.sh" "$tested_commit" "$manifest_dir" "${manifest_dir}/header" "$PREVIEW_DIGEST" > /dev/null || {
+      rm -rf "$manifest_dir"
+      fail "the signed release manifest of the tested commit ${tested_commit}, or its .sig, could not be fetched (the reason is above), so the update-path cross-check (#1667) cannot run. If that manifest is for another build, or its pipeline is gone, give the signed release manifest of the tested build through ORBIT_RELEASE_MANIFEST"
     }
-    manifest_url=""
-    if [[ "$source_branch" == hotfix/* ]]; then
-      # A hotfix branch is deleted when it merges (remove_source_branch_after_merge),
-      # so the branch-ref URL would 404: find the tested commit's record_image
-      # job through its pipeline instead (#2066).
-      # The shared helper (scripts/ci/fetch-tested-manifest.sh) walks the
-      # commit's pipelines and writes the manifest (from record_image) and its
-      # .sig (from the same pipeline's sign_evidence); it keeps this job's own
-      # header file, and skips a pipeline whose manifest names another digest.
-      # The signature is verified below (#2097).
-      bash "${repo_root}/scripts/ci/fetch-tested-manifest.sh" "$tested_commit" "$manifest_dir" "${manifest_dir}/header" "$PREVIEW_DIGEST" > /dev/null || {
-        rm -rf "$manifest_dir"
-        fail "the signed release manifest of the tested commit ${tested_commit}, or its .sig, could not be fetched (the reason is above), so ${source_branch}'s signed release manifest cannot be fetched and the update-path cross-check (#1667) cannot run."
-      }
-    else
-      manifest_url="${CI_API_V4_URL%/}/projects/${CI_PROJECT_ID}/jobs/artifacts/${source_branch//\//%2F}/raw/.orbit-supply-chain/orbit-release-manifest.json?job=record_image"
-    fi
-    sig_ok=1
-    if [[ -n "$manifest_url" ]]; then
-      api_curl --output "$ORBIT_RELEASE_MANIFEST" "$manifest_url" || ORBIT_RELEASE_MANIFEST=""
-      # The .sig is the same artifact path plus .sig, but sign_evidence
-      # uploads it, not record_image (#2097, #2102).
-      if [[ -n "$ORBIT_RELEASE_MANIFEST" ]]; then
-        sig_url="${manifest_url/orbit-release-manifest.json\?/orbit-release-manifest.json.sig?}"
-        api_curl --output "${ORBIT_RELEASE_MANIFEST}.sig" "${sig_url%\?job=record_image}?job=sign_evidence" || sig_ok=0
-      fi
-    fi
     rm -f "${manifest_dir}/header"
-    [[ -n "$ORBIT_RELEASE_MANIFEST" ]] || {
-      rm -rf "$manifest_dir"
-      fail "could not download ${source_branch}'s signed release manifest, so the update-path cross-check (#1667) cannot run."
-    }
-    ((sig_ok)) || {
-      rm -rf "$manifest_dir"
-      fail "could not download the .sig of ${source_branch}'s signed release manifest, so its signature cannot be checked and the update-path cross-check (#1667) cannot run."
-    }
   else
     [[ -f "${ORBIT_RELEASE_MANIFEST}.sig" ]] ||
       fail "the given release manifest ${ORBIT_RELEASE_MANIFEST} has no signature beside it (${ORBIT_RELEASE_MANIFEST}.sig), so it cannot be checked and the update-path cross-check (#1667) cannot run."
@@ -448,7 +424,7 @@ if [[ "${ORBIT_PROMOTE_SKIP_UPDATE_PATH:-}" != "1" || -n "${ORBIT_RELEASE_MANIFE
   [[ "$manifest_digest" == "$PREVIEW_DIGEST" ]] || {
     [[ -z "$manifest_dir" ]] || rm -rf "$manifest_dir"
     if [[ -n "$manifest_dir" ]]; then
-      fail "${source_branch}'s release manifest is for another build: its image.digest is '${manifest_digest:-<none>}', not ${PREVIEW_DIGEST}; run record_image again on the current ${source_branch}, or, if ${source_branch} has moved on since this build was tested, give the signed release manifest of the tested build through ORBIT_RELEASE_MANIFEST"
+      fail "${source_branch}'s release manifest is for another build: its image.digest is '${manifest_digest:-<none>}', not ${PREVIEW_DIGEST}; give the signed release manifest of the tested build through ORBIT_RELEASE_MANIFEST"
     fi
     fail "the given release manifest ${ORBIT_RELEASE_MANIFEST} is for another build: its image.digest is '${manifest_digest:-<none>}', not ${PREVIEW_DIGEST}; give the signed release manifest of the build being promoted"
   }
@@ -461,7 +437,7 @@ if [[ "${ORBIT_PROMOTE_SKIP_UPDATE_PATH:-}" != "1" || -n "${ORBIT_RELEASE_MANIFE
     if [[ "${tag_done}" == true ]]; then
       fail "the release manifest's updateFrom does not match the stable tags from before ${version}, or its blockedFrom the stops of the blocked ones among them (this is a rerun, so ${version} itself is left out); give the signed release manifest of the tested build through ORBIT_RELEASE_MANIFEST"
     fi
-    fail "the release manifest's updateFrom or blockedFrom does not match the stable tags; run record_image again on the current ${source_branch}"
+    fail "the release manifest's updateFrom or blockedFrom does not match the stable tags; run record_image and then sign_evidence again in the pipeline that built the tested commit ${tested_commit}"
   }
 fi
 

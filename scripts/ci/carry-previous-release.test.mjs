@@ -786,6 +786,26 @@ describe("carry-previous-release.sh", () => {
       expect(r.requestedKeys().filter((key) => key.includes(`/pipelines/${PIPE}/`))).toEqual([]);
     });
 
+    // #2127: a record_image that ended early (exit 86, allowed to fail) has the status
+    // `failed` though its pipeline's sign_evidence succeeded. It records no build.
+    it("a newer record_image with status failed on the same ref, in a pipeline whose sign_evidence succeeded, is passed over for the real build before it", () => {
+      const own = pair(OLDER);
+      const r = carry({
+        routes: {
+          ...world(own, undefined, {
+            jobs: [job(601, "record_image", { pipeline: 7101, status: "failed" }), job(REC, "record_image", { pipeline: PIPE })],
+          }),
+          [pipelineKey(7101)]: jsonBody([job(603, "sign_evidence", { pipeline: 7101 }), job(601, "record_image", { pipeline: 7101, status: "failed" })]),
+          [artifactKey(601, MANIFEST)]: { body: pair(THIRD).body },
+          [artifactKey(603, SIG)]: { body: pair(THIRD).sig },
+        },
+      });
+      expect(r.result.status, r.result.stderr + r.result.stdout).toBe(0);
+      expect(r.previous(MANIFEST).equals(Buffer.from(own.body))).toBe(true);
+      expect(r.previous(SIG).equals(Buffer.from(own.sig))).toBe(true);
+      expect(r.requestedKeys().filter((key) => key.includes("7101") || key.includes("/jobs/601/") || key.includes("/jobs/603/"))).toEqual([]);
+    });
+
     it("a record_image job of another ref in the listing (ref is an undocumented filter) is skipped", () => {
       const own = pair(OLDER);
       const r = carry({

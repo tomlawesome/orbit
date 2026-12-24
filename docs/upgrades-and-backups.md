@@ -317,7 +317,7 @@ may list it as left over from an unfinished install and plan to put that
 install's files back; that step fails without changing anything.
 
 If restore.sh says outgoing mail is not set up, enter the SMTP password
-again in Administration > Mail. A backup taken before the update that moved
+again in Administration > Mail, under Sending. A backup taken before the update that moved
 that password into Orbit's Mail settings does not hold it, and the copy on
 the server was deleted then.
 
@@ -362,6 +362,10 @@ when no other install uses the backup folder. If a newer Orbit was stopped
 while removing a finished restore's checkpoint, an older version says the
 restore journal is invalid: run `bash scripts/restore.sh --finish` with the
 newer version.
+
+If the disk holding the backups folder is full when a failed restore has put
+the previous state back, Orbit starts again as usual, says the disk is full,
+and leaves nothing to recover. Free some space before you restore again.
 
 A restore needs the deployment directory to be on a file system that can make
 hard links. Most can; exFAT and some shared or network folders cannot. On one

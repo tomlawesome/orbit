@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Writes ci/chunks-jobs.yml, one named job per chunk in ci/chunks-manifest.yml
-// (ai/orbit#2128, CI chunks pilot step 1; agent-infra scripts/chunks/ADOPTING.md
-// step 4). Each job runs exactly its chunk's `tests`, named file by file:
+// (ai/orbit#2128; agent-infra scripts/chunks/ADOPTING.md step 4): the
+// configuration of the child pipeline `chunks:run` starts. Each job runs exactly its chunk's `tests`, named file by file:
 //
 //  - a file that imports node:test runs under `node --test` (vitest.config.ts
 //    excludes them; scripts/test-backend.sh ran them the same way);
@@ -14,13 +14,24 @@
 // The manifest's patterns are expanded over the tracked files here, so a new
 // test file that a chunk's pattern claims changes this output: `--check`, run
 // by `chunks_inputs_check` in every pipeline, then fails until the jobs file is
-// written again. `--check` also holds fast_coverage's `needs:` in
-// .gitlab-ci.yml to the chunks that write a coverage blob.
+// written again. `--check` also fails when .gitlab-ci.yml and the jobs file
+// include the chunks template at different commits, and refuses a file Vitest
+// itself collects (`vitest list --filesOnly --json`, every project but
+// `benchmarks`, which CI never runs, #2039) that no chunk's `tests` claims: it
+// would run nowhere. If Vitest cannot give the list, `--check` exits 2.
+//
+// Both modes refuse a chunk job that uses a variable the jobs file does not
+// set: in the child pipeline it gets none of the parent's global `variables`.
+// They also hold fast_coverage's CHUNK_COVERAGE_BLOBS to the number of chunks
+// that write a coverage blob, and refuse such a chunk that is `always: true`
+// or `release: false`, or that an `always` chunk uses: the plan
+// `fast_coverage` makes could then never call it green (ADR-0052).
 //
 // Usage: node scripts/ci/chunks-jobs.mjs [--check]
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { readJobs, scriptsNamed, unsetVariables } from "./chunk-job-text.mjs";
 
 const args = process.argv.slice(2);
 if (args.length > 1 || (args.length === 1 && args[0] !== "--check")) {
@@ -58,7 +69,7 @@ const matching = (patterns, files) => {
   return files.filter((f) => res.some((r) => r.test(f)));
 };
 
-// --- the manifest: test_files, and each chunk's tests.paths and tools -----------
+// --- the manifest: test_files, and each chunk's tests.paths and settings ---------
 // The subset of YAML scripts/ci/chunks-inputs.mjs writes and reads.
 const scalar = (x) => {
   x = x.trim();
@@ -87,7 +98,7 @@ function parseManifest(text) {
       if ((m = /^ {2}- (.*?)\s*$/.exec(line))) testFiles.push(scalar(m[1]));
     } else if (section === "chunks") {
       if ((m = /^ {2}("(?:[^"\\]|\\.)*"|[^\s#"][^:]*):\s*$/.exec(line))) {
-        chunk = { name: scalar(m[1]), tests: [], tools: [], uses: [] };
+        chunk = { name: scalar(m[1]), tests: [], tools: [], uses: [], always: false, release: true };
         chunks.push(chunk);
         sub = null;
       } else if ((m = /^ {4}([a-z_]+):(.*)$/.exec(line))) {
@@ -95,6 +106,7 @@ function parseManifest(text) {
         inPaths = false;
         if (sub === "tools") chunk.tools = flow(m[2]) ?? [];
         if (sub === "uses") chunk.uses = flow(m[2]) ?? [];
+        if (sub === "always" || sub === "release") chunk[sub] = /^\s*true\s*(#.*)?$/.test(m[2]);
       } else if ((m = /^ {6}([a-z_]+):(.*)$/.exec(line))) {
         inPaths = sub === "tests" && m[1] === "paths";
         if (inPaths) chunk.tests.push(...(flow(m[2]) ?? []));
@@ -114,6 +126,7 @@ const slug = (name) => name.replace(/[^a-z0-9]+/g, "-");
 // An import statement at the start of a line, not the text inside a string.
 const usesNodeTest = (f) => /^\s*import\b[^;]*?\bfrom\s+["']node:test["']/m.test(read(f));
 const servesWebBuild = (f) => read(f).includes("web/build/index.js");
+const runsCosign = (f) => read(f).includes("process.env.ORBIT_COSIGN");
 
 const plans = chunks.map((c) => {
   const files = matching(c.tests, allTests).sort();
@@ -130,11 +143,13 @@ const plans = chunks.map((c) => {
     name: c.name,
     kind,
     uses: c.uses,
+    always: c.always,
+    release: c.release,
     files,
     nodeTest,
     vitest,
     coverage: kind === "node" && vitest.length > 0,
-    cosign: c.tools.includes("cosign"),
+    cosign: kind === "node" && files.some(runsCosign),
     webBuild: kind === "integration" && vitest.some(servesWebBuild),
     greenmail: files.includes("scripts/greenmail-roots.test.mjs"),
   };
@@ -149,6 +164,47 @@ for (const f of allTests) {
   if (o.length !== 1) problems.push(`${f}: run by ${o.length ? o.join(", ") : "no chunk job"}, not exactly one`);
 }
 
+// --- rule 11: files Vitest collects that no chunk claims ------------------------
+// Vitest's own list, per project, with no network. A list that cannot be read is
+// an error (exit 2), never an empty list.
+function vitestCollected() {
+  if (!tracked.includes("vitest.config.ts")) return [];
+  const bin = resolve(repo, "node_modules/vitest/vitest.mjs");
+  if (!existsSync(bin)) throw new Error("node_modules/vitest is not installed");
+  const out = execFileSync(process.execPath, [bin, "list", "--filesOnly", "--json", "--project", "*"], {
+    cwd: repo,
+    encoding: "utf8",
+    maxBuffer: 256 * 1024 * 1024,
+    stdio: ["ignore", "pipe", "pipe"],
+    env: { ...process.env, VITE_CONFIG_NATIVE_IGNORE_WARNING: "true" },
+  });
+  const list = JSON.parse(out);
+  if (!Array.isArray(list)) throw new Error("the list is not an array");
+  const root = `${repo}/`;
+  return [
+    ...new Set(
+      list
+        .filter((e) => e.projectName !== "benchmarks")
+        .map((e) => (typeof e.file === "string" ? e.file : ""))
+        .map((f) => {
+          if (!f.startsWith(root)) throw new Error(`a collected file outside the repository: ${f}`);
+          return f.slice(root.length);
+        }),
+    ),
+  ].sort();
+}
+if (check) {
+  let collected;
+  try {
+    collected = vitestCollected();
+  } catch (e) {
+    console.error(`chunks-jobs: cannot read the files Vitest collects: ${String(e.stderr || e.message).trim().split("\n").slice(-3).join(" | ")}`);
+    process.exit(2);
+  }
+  const claimed = new Set(plans.flatMap((p) => p.files)); // what a job runs: `tests` within `test_files`
+  for (const f of collected) if (!claimed.has(f)) problems.push(`${f}: collected by Vitest, claimed by no chunk's tests (within test_files), so no job runs it`);
+}
+
 // --- the jobs file ---------------------------------------------------------------
 const q = (s) => JSON.stringify(s);
 const block = (lines, indent) => lines.map((l) => (l === "" ? "" : " ".repeat(indent) + l)).join("\n");
@@ -160,52 +216,76 @@ function job(p) {
   if (p.kind === "node") vars.push(`CHUNK_COVERAGE: ${q(String(p.coverage))}`, `CHUNK_COSIGN: ${q(String(p.cosign))}`);
   if (p.kind === "integration") vars.push(`CHUNK_WEB_BUILD: ${q(String(p.webBuild))}`);
   if (p.kind === "docker") vars.push(`CHUNK_GREENMAIL: ${q(String(p.greenmail))}`);
-  // needs: only the chunks it uses, and nothing from them (no produced
-  // digest). A job with no needs waits by stage and gets classify's dotenv; one
-  // with needs does not, and its gate then runs it (ORBIT_LANE unset is full).
-  if (p.uses.length) out.push("  needs:", ...p.uses.map((u) => `    - job: ${q(u)}\n      artifacts: false`));
+  // A job's own `needs` replaces the template's, so `chunks:kit`, whose
+  // artifact is the tool and the plan, is named again; from the chunks it uses
+  // it takes nothing.
+  if (p.uses.length) out.push("  needs:", `    - job: "chunks:kit"`, ...p.uses.map((u) => `    - job: ${q(u)}\n      artifacts: false`));
   out.push("  variables:", block(vars, 4));
   out.push("  script:", "    - |", block(heredoc(".chunk-vitest", p.vitest), 6));
   if (p.nodeTest.length) out.push("    - |", block(heredoc(".chunk-node-test", p.nodeTest), 6));
-  // The reuse evidence last (#2128 gate 2; removed when the step-3 plan job
-  // decides), and ci-evidence/ uploaded so the next pipeline's lookup can read
-  // it: the gate writes it there too when the job stands on an earlier pass.
-  out.push(`    - *chunk_${p.kind}_run`, "    - *chunk_reuse_evidence");
-  out.push(
-    "  artifacts:",
-    `    name: ${q(`chunk-${slug(p.name)}`)}`,
-    "    paths:",
-    ...(p.coverage ? ["      - .vitest/blob/"] : []),
-    "      - ci-evidence/",
-    "    expire_in: 7 days",
-    "    when: on_success",
-  );
+  out.push(`    - *chunk_${p.kind}_run`);
+  // A later pipeline that skips this chunk fetches its blob from this job, and
+  // the plan stands on a green run for as long as its record is kept.
+  if (p.coverage) {
+    out.push(
+      "  artifacts:",
+      `    name: ${q(`chunk-${slug(p.name)}`)}`,
+      "    paths:",
+      "      - .vitest/blob/",
+      "    expire_in: 30 days",
+      "    when: on_success",
+    );
+  }
   return out.join("\n");
 }
 
 const TEMPLATE = readFileSync(new URL("./chunks-jobs.template.yml", import.meta.url), "utf8");
 const jobsText = `${TEMPLATE.trimEnd()}\n\n${plans.map(job).join("\n\n")}\n`;
 
-// --- fast_coverage's needs, in .gitlab-ci.yml -----------------------------------
-const coverageChunks = plans.filter((p) => p.coverage).map((p) => p.name).sort();
+// --- rule 12: variables a chunk job uses and nothing sets ------------------------
+const jobTexts = readJobs(jobsText);
+const parentVariables = readJobs(read(PIPELINE)).topVariables;
+const isShell = (f) => f.endsWith(".sh") || (!/\.\w+$/.test(f) && /^#!.*\b(?:ba|da|z|k)?sh\b/.test(read(f)));
+for (const { name } of plans) {
+  const { lines, sets } = jobTexts.job(name);
+  for (const v of unsetVariables(lines, sets, parentVariables)) problems.push(`${name}: uses $${v}, which ${JOBS} does not set`);
+  for (const f of scriptsNamed(lines).filter((x) => tracked.includes(x) && isShell(x))) {
+    for (const v of unsetVariables(read(f).split("\n"), sets, parentVariables))
+      problems.push(`${name}: runs ${f}, which uses $${v}, which ${JOBS} does not set`);
+  }
+}
+
+// --- the coverage chunks and .gitlab-ci.yml --------------------------------------
+const coverageChunks = plans.filter((p) => p.coverage).map((p) => p.name);
 const pipeline = read(PIPELINE);
 const fc = /^fast_coverage:\n((?: .*\n|\n)*)/m.exec(pipeline);
 if (!fc) problems.push(`${PIPELINE}: no fast_coverage job`);
 else {
-  // every need that names a chunk or a test job (classify and the hotfix gate
-  // are not); a need on a chunk that writes no blob is as wrong as a missing one
-  const chunkNames = new Set(plans.map((p) => p.name));
-  const needs = [...fc[1].matchAll(/^ {4}- (?:job: |\{ ?job: )"?([^",\s}]+)"?/gm)]
-    .map((m) => m[1])
-    .filter((n) => chunkNames.has(n) || n.startsWith("test:"))
-    .sort();
-  const missing = coverageChunks.filter((n) => !needs.includes(n));
-  const extra = needs.filter((n) => !coverageChunks.includes(n));
-  for (const n of missing) problems.push(`${PIPELINE}: fast_coverage does not need ${n}, which writes a coverage blob`);
-  for (const n of extra) problems.push(`${PIPELINE}: fast_coverage needs ${n}, which writes no coverage blob`);
   const count = /CHUNK_COVERAGE_BLOBS: "(\d+)"/.exec(fc[1]);
   if (!count || Number(count[1]) !== coverageChunks.length)
     problems.push(`${PIPELINE}: fast_coverage's CHUNK_COVERAGE_BLOBS must be "${coverageChunks.length}"`);
+}
+for (const p of plans.filter((x) => x.coverage)) {
+  const why = "fast_coverage could never find a green run of it";
+  if (p.always) problems.push(`${p.name}: writes coverage and is \`always: true\`: ${why}`);
+  if (!p.release) problems.push(`${p.name}: writes coverage and is \`release: false\`: ${why}`);
+  for (const u of plans.filter((x) => x.always && x.uses.includes(p.name)))
+    problems.push(`${p.name}: writes coverage and is used by ${u.name}, which is \`always: true\`: ${why}`);
+}
+if (check) {
+  // One commit of the tool plans, runs and records: the two includes agree.
+  // Keys in any order, quotes and trailing comments allowed; an include whose
+  // commit cannot be read is a problem, not a match.
+  const refOf = (name, text) => {
+    const lines = text.split("\n").filter((l) => !/^\s*#/.test(l));
+    const item = lines.join("\n").split(/^(?= *- )/m).find((i) => /^ *(?:- )?file: *["']?scripts\/chunks\/ci-template\.yml["']?\s*(?:#.*)?$/m.test(i));
+    const ref = item && /^ *(?:- )?ref: *["']?([^\s"'#]+)/m.exec(item)?.[1];
+    if (item && !ref) problems.push(`${name}: no commit (\`ref\`) can be read for its include of the chunks template`);
+    return ref;
+  };
+  const [ours, theirs] = [refOf(PIPELINE, pipeline), refOf(JOBS, jobsText)];
+  if (ours && theirs && ours !== theirs)
+    problems.push(`${PIPELINE} includes the chunks template at commit ${ours} and ${JOBS} at ${theirs}: they must be the same`);
 }
 
 if (problems.length) {

@@ -15,44 +15,37 @@
 /* ---------------------------------------------------------------------------
  * The shapes this seam speaks in (#624).
  *
- * Copies of the engine's own schemas in src/lib/workspace.ts, not imports of
- * them: web/ is a separate package that has to build without the server's
- * TypeScript — the same reason the URLs are written out here rather than
- * shared. Where the two can drift the schema is the truth and this is the
- * copy, so a field added there belongs here too.
+ * The engine's answers are the engine's own types, imported, never copied
+ * (#1357), through the one types-only file src/lib/contract.ts, which gives
+ * each route's answer as JSON carries it. A hand-written copy drifted (it
+ * listed fields the engine never sends), so a new field is added in the
+ * engine and reaches this file by the import.
  *
- * Nullable-and-optional where the schema says only optional: the fixtures
- * write `null` for absent text (`provider: null`), so both reach the screens
- * and a type that admitted only `undefined` would be describing a stricter
- * world than the one the code actually runs in.
- */
-
-/*
- * The workspace's own types are the engine's, imported, never copied
- * (#1357): `GET /api/workspace` answers workspaceSchema, so these are what
- * z.infer makes of it in src/lib/workspace.ts. A hand-written copy drifted
- * (it listed fields the engine never sends).
+ * The shapes still written out here are the ones contract.ts does not give
+ * yet, the sign-in answers among them (#2145), and the screens' own. Where
+ * one of them is both optional and nullable, a value can be missing or null,
+ * and the screens treat both as absent.
  */
 
 /** One entry in a household's manifest — workspaceItemSchema.
- * @typedef {import("orbit/lib/workspace").HouseholdWorkspace["items"][number]} WorkspaceItem */
+ * @typedef {import("orbit/lib/contract").WorkspaceItem} WorkspaceItem */
 
 /** A section of one household — workspaceSectionSchema.
- * @typedef {import("orbit/lib/workspace").HouseholdWorkspace["sections"][number]} WorkspaceSection */
+ * @typedef {import("orbit/lib/contract").WorkspaceSection} WorkspaceSection */
 
 /** One thing that happened to an item — itemActivitySchema. Carried, never
  * read here: the seam hands activities to the screens whole.
- * @typedef {import("orbit/lib/workspace").ItemActivity} ItemActivity */
+ * @typedef {import("orbit/lib/contract").ItemActivity} ItemActivity */
 
 /** One household as a member sees it — storedHouseholdSchema.
- * @typedef {import("orbit/lib/workspace").WorkspaceState["households"][number]} Household */
+ * @typedef {import("orbit/lib/contract").Household} Household */
 
 /** §11 (#453): the entire surface a non-member sees — an id, a name, and
  * whether they have already asked. visibleHouseholdSchema.
- * @typedef {import("orbit/lib/workspace").WorkspaceState["visibleHouseholds"][number]} VisibleHousehold */
+ * @typedef {import("orbit/lib/contract").VisibleHousehold} VisibleHousehold */
 
 /** A household waiting out its deletion countdown — recoverableHouseholdSchema.
- * @typedef {import("orbit/lib/workspace").WorkspaceState["recoverableHouseholds"][number]} RecoverableHousehold */
+ * @typedef {import("orbit/lib/contract").RecoverableHousehold} RecoverableHousehold */
 
 /**
  * What `GET /api/workspace` answers — workspaceSchema — plus the one thing the
@@ -62,7 +55,7 @@
  * readWorkspace puts it back on the workspace it hands the screens. Optional
  * because live data simply does not have it.
  *
- * @typedef {import("orbit/lib/workspace").WorkspaceState & { fixtureToday?: string }} Workspace
+ * @typedef {import("orbit/lib/contract").Workspace & { fixtureToday?: string }} Workspace
  */
 
 /**
@@ -96,31 +89,10 @@
  * answers. `attachments` names every held file since #467; a receipt with
  * none yet named degrades to `attachmentCount` alone.
  *
- * @typedef {object} Receipt
- * @property {string} id
- * @property {boolean} canApprove
- * @property {string} classification   "ready" | "waiting" | "retry" | ...
- * @property {?string} [householdId]
- * @property {string} [status]
- * @property {number} [draftVersion]
- * @property {?string} [receivedAt]
- * @property {?string} [expiresAt]
- * @property {number} [attachmentCount]
- * @property {boolean} [canDiscard]
- * @property {string} [message]
- * @property {ItemProposal} [proposal]
- * @property {Record<string, { source: string, confidence: string }>} [fieldEvidence]
- * @property {?{proposal?: string, fieldEvidence?: string}} [metadataStatus]
- *   Read-only (ADR-0024, #941): why the extract is absent rather than empty --
- *   `metadata_integrity_failed` for a draft that would not decrypt,
- *   `metadata_locked` while the instance holds no usable encryption key.
- * @property {{ id: string, ordinal: number, displayName: string,
- *              mediaType: "application/pdf" | "application/octet-stream",
- *              sizeBytes: number, scanState: "clean" | "flagged" | "unknown", alreadyHeld?: AlreadyHeld }[]} [attachments]
- * @property {string} reason
- * @property {string} [failureCode] stable code of a terminal failure (#1670 G-W3)
- * @property {boolean} [needsSenderCheck] held until the address it came from is checked (#1650); not addable
- * @property {?number} [senderDaysLeft] whole days before that unchecked address, and this mail, is removed (#1650)
+ * The proposal is the one field read more closely than the engine types it: the
+ * engine declares it an open record, so its fields stay named below.
+ *
+ * @typedef {Omit<import("orbit/lib/contract").InboxReceipt, "proposal"> & { proposal: ItemProposal }} Receipt
  */
 
 /**
@@ -153,9 +125,7 @@
  * @property {string} title
  * @property {string} currency
  * @property {string} sourceDocument
- * @property {?{ id: string, ordinal: number, displayName: string,
- *              mediaType: "application/pdf" | "application/octet-stream",
- *              sizeBytes: number, scanState: "clean" | "flagged" | "unknown", alreadyHeld?: AlreadyHeld }[]} [attachments]  named papers (#467)
+ * @property {?Receipt["attachments"]} [attachments]  named papers (#467)
  * @property {number} [draftVersion]
  * @property {?string} [renewsOn]
  * @property {?string} [scheduleKind]   renewal / service / expiry (#1005)
@@ -210,16 +180,9 @@
  */
 
 /**
- * A row of the Filed lane (§14, #472) — the mail event, not the item. Not an
- * API field yet either: the server forgets the mail-to-item link once a
- * receipt burns up, which #467 asks it to change.
+ * A row of the Filed lane (§14, #472) — the mail event, not the item.
  *
- * @typedef {object} FiledEntry
- * @property {string} itemId
- * @property {string} [title]
- * @property {?string} [documentName] first filed document, null when none
- * @property {number} [documentCount]
- * @property {string} [filedAt]
+ * @typedef {import("orbit/lib/contract").InboxFiledEntry} FiledEntry
  */
 
 /**
@@ -228,49 +191,30 @@
  * `inbox.filed ?? []`, and a type that promised the field would make those
  * guards look like dead code they are not.
  *
- * @typedef {object} Inbox
- * @property {Receipt[]} receipts
- * @property {{ id: string, name: string }[]} [households]
- * @property {FiledEntry[]} [filed]
+ * @typedef {{ receipts: Receipt[] } & Partial<Pick<import("orbit/lib/contract").InboxAnswer, "households" | "filed">>} Inbox
  */
 
 /**
  * One stored file, as the per-item documents route reports it
  * (src/server/document-repository.ts, DocumentSummary).
  *
- * @typedef {object} DocumentSummary
- * @property {string} id
- * @property {string} itemId
- * @property {string} displayName
- * @property {string} availableAt
- * @property {number} sizeBytes
- * @property {string} [mediaType]
- * @property {string} [lifecycle]
- * @property {string} [scanStatus]
- * @property {boolean} [ready]
- * @property {boolean} [scanHeld]  held while the virus scanner is down (#1419):
- *   still `scanning`, and the last attempt found the scanner unreachable
- * @property {?string} [deleteAfter]
- * @property {?string} [failureCode]
- * @property {boolean} [recoverable]
- * @property {?AlreadyHeld} [alreadyHeld]  on a stage's first answer only (issue 1437)
- * @property {?number} [pageCount]  pages, from the upload's structure check (#1436); null before it
+ * `scanHeld` (held while the virus scanner is down, #1419) comes with an item's
+ * list and not with an upload's answer.
+ *
+ * @typedef {import("orbit/lib/contract").DocumentSummary & Partial<Pick<import("orbit/lib/contract").ItemDocumentSummary, "scanHeld">>} DocumentSummary
  */
 
 /**
  * #1437: the household already holds these bytes, as the upload answer and
  * the mail-in reads report it (src/server/document-repository.ts).
  *
- * @typedef {{ documentId: string, displayName: string, addedAt: string, entry: { itemId: string, title: string } | null }} AlreadyHeld
+ * @typedef {import("orbit/lib/contract").AlreadyHeld} AlreadyHeld
  */
 
 /**
  * One person on a household's roster, as the members route reports them.
  *
- * @typedef {object} Member
- * @property {string} id
- * @property {string} displayName
- * @property {string} role   "owner" | "member"
+ * @typedef {import("orbit/lib/contract").Member} Member
  */
 
 /**
@@ -279,9 +223,7 @@
  * who may not add people, so a plain member's screen degrades by contract
  * rather than by a check invented on this side.
  *
- * @typedef {object} Roster
- * @property {Member[]} members
- * @property {Member[]} candidates
+ * @typedef {import("orbit/lib/contract").RosterAnswer} Roster
  */
 
 /**
@@ -289,13 +231,7 @@
  * src/server/join-requests.ts. Requester display name only: deciding needs to
  * know who is asking and nothing more.
  *
- * @typedef {object} JoinRequest
- * @property {string} id
- * @property {string} householdId
- * @property {string} householdName
- * @property {string} userId
- * @property {string} displayName
- * @property {string} createdAt
+ * @typedef {import("orbit/lib/contract").JoinRequest} JoinRequest
  */
 
 /**
@@ -324,13 +260,7 @@
  * than defaulted when the read degrades, which is what makes the toggle refuse
  * to write a timing nobody chose.
  *
- * @typedef {object} Reminders
- * @property {boolean} emailEnabled
- * @property {?number} firstWarningDays
- * @property {?number} finalWarningDays
- * @property {string} firstWarning
- * @property {string} finalWarning
- * @property {string} outboundMail
+ * @typedef {Omit<import("orbit/lib/contract").ReminderSettings, "firstWarningDays" | "finalWarningDays" | "outboundMail"> & { firstWarningDays: ?number, finalWarningDays: ?number, outboundMail: import("orbit/lib/contract").ReminderSettings["outboundMail"] | "unknown" }} Reminders
  */
 
 /**
@@ -347,14 +277,9 @@
  * @property {RelaySenderRow[]} [senders]  every sending address of the member's own, the sign-in row first (#1650); empty when there is none
  * @property {boolean} [unavailable]  true only on UNAVAILABLE_RELAY: the read failed, so nothing here is the relay's (#1810 W-R1)
  *
- * @typedef {object} RelaySender
- * @property {string} address
- * @property {boolean} verified
- * @property {boolean} verificationPending  a check email has gone and its link has not been used
- * @property {string | null} expiresAt      when that link lapses
- * @property {boolean | null} [lastForwardSigned]  false while the member's last forward was unsigned, so not kept; null when nothing has been checked yet (#1681)
+ * @typedef {import("orbit/lib/contract").RelaySignInSender} RelaySender
  *
- * @typedef {RelaySender & { id: string, source: "account" | "sso" | "manual", daysLeft: number | null, heldMail?: number, metadataStatus?: { address?: string } }} RelaySenderRow
+ * @typedef {import("orbit/lib/contract").RelaySenderRow} RelaySenderRow
  *   one row of `senders` (#1650): `manual` is an extra address the member added; `daysLeft` is
  *   the whole days before an unchecked extra row is removed, null otherwise; `metadataStatus.address`
  *   says why the address cannot be read (#1810 item 4: such a row is kept and listed); `heldMail` counts the
@@ -959,43 +884,39 @@ async function csrfFetch(path, { method = "POST", body, signal, headers = {} } =
  * server's session (`refresh: true`), never from a cache that another tab or
  * the notifications panel may have outdated.
  *
- * Saves run one at a time (a promise chain), and each body is built from the
- * latest local picks merged over the fresh session, so two quick picks cannot
- * send the first one's old value.
+ * Saves run one at a time, in the order they were made, and each reads the
+ * session after the one before it has ended: two quick picks both end up
+ * saved, and the later pick of one setting wins. A save sends its own change
+ * and nothing left over from another, so a refused one is over and never goes
+ * out later with somebody else's change (#2143).
  *
  * @param {{ theme?: string, textSize?: string, labelDays?: number, skyDriver?: "due" | "warning", planetSize?: "cost" | "importance", importanceOfferDismissed?: boolean, recoveryBundleWarningDismissedAt?: string }} change
  */
 export function savePreferences(change) {
-  Object.assign(picked, change);
-  const run = saveChain.then(sendPicked);
+  const run = saveChain.then(() => sendPreferences(change));
   saveChain = run.catch(() => {});
   return run;
 }
 
-/** Picks not yet saved, merged over the fresh session when a save runs. */
-const picked = /** @type {{ theme?: string, textSize?: string, labelDays?: number, skyDriver?: "due" | "warning", planetSize?: "cost" | "importance", importanceOfferDismissed?: boolean, recoveryBundleWarningDismissedAt?: string }} */ ({});
-/** Saves run one at a time, so a later body never carries an older pick. */
+/** The save that is out, or the last one: the next waits for it, however it ends. */
 let saveChain = /** @type {Promise<unknown>} */ (Promise.resolve());
 
-async function sendPicked() {
+/** @param {Parameters<typeof savePreferences>[0]} change */
+async function sendPreferences(change) {
   const session = await readSession({ refresh: true });
   const user = /** @type {any} */ (session.user ?? {});
-  const sent = { ...picked };
-  const dismissedAt = sent.recoveryBundleWarningDismissedAt ?? user.recoveryBundleWarningDismissedAt;
+  const dismissedAt = change.recoveryBundleWarningDismissedAt ?? user.recoveryBundleWarningDismissedAt;
   const body = {
-    theme: themeOrDefault(sent.theme ?? user.themeId),
-    textSize: textSizeOrDefault(sent.textSize ?? user.textSize),
-    labelDays: sent.labelDays ?? user.labelDays ?? 30,
-    skyDriver: sent.skyDriver ?? user.skyDriver ?? "due",
-    planetSize: sent.planetSize ?? user.planetSize ?? "cost",
-    importanceOfferDismissed: sent.importanceOfferDismissed ?? user.importanceOfferDismissed ?? false,
+    theme: themeOrDefault(change.theme ?? user.themeId),
+    textSize: textSizeOrDefault(change.textSize ?? user.textSize),
+    labelDays: change.labelDays ?? user.labelDays ?? 30,
+    skyDriver: change.skyDriver ?? user.skyDriver ?? "due",
+    planetSize: change.planetSize ?? user.planetSize ?? "cost",
+    importanceOfferDismissed: change.importanceOfferDismissed ?? user.importanceOfferDismissed ?? false,
     /* #1508: the stored dismissal rides along unchanged; a user who never dismissed sends none. */
     ...(dismissedAt ? { recoveryBundleWarningDismissedAt: dismissedAt } : {}),
   };
   const result = await json(await csrfFetch("/api/preferences", { method: "PUT", body }));
-  for (const key of /** @type {Array<"theme" | "textSize" | "labelDays" | "skyDriver" | "planetSize" | "importanceOfferDismissed" | "recoveryBundleWarningDismissedAt">} */ (Object.keys(sent))) {
-    if (picked[key] === sent[key]) delete picked[key];
-  }
   /* The next read must show what was just saved. */
   await readSession({ refresh: true }).catch(() => null);
   return result;
@@ -1021,7 +942,7 @@ export async function readInbox(fetchImpl = globalThis.fetch) {
  * whose approval can be finished. Sent back verbatim it finishes the earlier
  * approval; the browser keeps neither (ADR-0006).
  *
- * @typedef {{ operationId: string, request: Record<string, unknown> }} PendingApproval
+ * @typedef {import("orbit/lib/contract").PendingApproval} PendingApproval
  */
 
 /**
@@ -1038,7 +959,7 @@ async function readApprovalReview(suggestion, fallbackHouseholdId) {
   if (!suggestion.householdId) {
     await json(await csrfFetch(`/api/imap-inbox/${suggestion.receiptId}`, { method: "PUT", body: { householdId } }));
   }
-  /** @type {{ sections?: WorkspaceSection[], receipt?: Receipt, attachments?: { id: string }[], approval?: PendingApproval }} */
+  /** @type {Partial<import("orbit/lib/contract").ReceiptReview>} */
   const review = await json(
     await fetch(`/api/imap-inbox/${suggestion.receiptId}?householdId=${householdId}`, { credentials: "same-origin" }),
   );
@@ -1050,7 +971,7 @@ async function readApprovalReview(suggestion, fallbackHouseholdId) {
  *
  * @param {ReceiptSuggestion} suggestion
  * @param {string} householdId
- * @param {{ sections?: WorkspaceSection[], receipt?: Receipt, attachments?: { id: string }[] }} review
+ * @param {Partial<import("orbit/lib/contract").ReceiptReview>} review
  * @param {string} operationId
  * @param {?ItemProposal} amendedItem
  * @param {?string} sectionId
@@ -1125,7 +1046,7 @@ const PENDING_APPROVAL_READ_TIMEOUT_MS = 20_000;
  * @returns {Promise<?PendingApproval>}
  */
 export async function readPendingApproval(receiptId, householdId) {
-  /** @type {{ approval?: PendingApproval }} */
+  /** @type {Partial<import("orbit/lib/contract").ReceiptReview>} */
   const review = await json(await fetch(`/api/imap-inbox/${receiptId}?householdId=${householdId}`, {
     credentials: "same-origin", signal: AbortSignal.timeout(PENDING_APPROVAL_READ_TIMEOUT_MS),
   }));
@@ -1245,7 +1166,7 @@ export async function dismissReceipt(receiptId) {
  * double-tap can never file twice.
  *
  * @param {string} householdId
- * @returns {Promise<{ request: JoinRequest }>}
+ * @returns {Promise<import("orbit/lib/contract").JoinRequestedAnswer>}
  */
 export async function requestToJoin(householdId) {
   return json(await csrfFetch(`/api/households/${householdId}/join-requests`, { body: {} }));
@@ -1280,7 +1201,7 @@ export async function addMember(householdId, userId) {
  * left out where a step-up proof cookie answers instead.
  *
  * @param {{ name: string, ownerId: string, currentPassword?: string }} draft
- * @returns {Promise<{ household: { id: string, name: string, ownerId: string } }>}
+ * @returns {Promise<import("orbit/lib/contract").SystemCreatedAnswer>}
  */
 export async function createSystem(draft) {
   return json(await csrfFetch("/api/admin/systems", { body: draft }));
@@ -1333,15 +1254,7 @@ export async function readDueReckoning() {
 /**
  * A piece of mail that arrived but cannot be acted on, as the relay shows it.
  *
- * @typedef {object} MailFailure
- * @property {string} id
- * @property {string} receivedAt
- * @property {string} classification
- * @property {string} message
- * @property {boolean} canDiscard
- * @property {?{proposal?: string, fieldEvidence?: string}} [metadataStatus]
- * @property {string} reason
- * @property {string} [failureCode]
+ * @typedef {Pick<Receipt, "id" | "receivedAt" | "classification" | "message" | "canDiscard" | "reason" | "failureCode"> & { metadataStatus: Receipt["metadataStatus"] | null }} MailFailure
  */
 
 /**
@@ -1574,26 +1487,7 @@ export async function readSettingsScreen() {
  * read path at all, and `aliasPattern` is the SHAPE addresses take, never a
  * member's actual address.
  *
- * @typedef {object} MailboxSettings
- * @property {boolean} configured
- * @property {boolean} enabled
- * @property {string} host
- * @property {number} port
- * @property {string} accountUser
- * @property {string} mailbox
- * @property {string} tlsServerName
- * @property {string} providerProfile
- * @property {string} trustedRecipientHeader
- * @property {number} pollSeconds
- * @property {string} verificationState
- * @property {?string} verifiedAt
- * @property {?string} aliasPattern
- * @property {?string} credentialSetAt
- * @property {?string} credentialSetBy
- * @property {boolean} hasPassword
- * @property {?number} version
- * @property {boolean} [checkRunning] a mailbox check is running right now (#1651)
- * @property {{ status: string, smtp: string, imap: string, checkedAt: ?string, credentialLocked: boolean }} health
+ * @typedef {import("orbit/lib/contract").MailboxSettings} MailboxSettings
  *
  * @param {AdminTally} [tally]  counts the answer, when the caller is a screen read that wants it
  * @returns {Promise<?MailboxSettings>}
@@ -1627,24 +1521,7 @@ export async function commandMailbox(command) {
  * (#1629). Never the password: `password` says only whose it is
  * (`"mailbox"`) or that one is stored (`"set"`).
  *
- * @typedef {object} SendingSettings
- * @property {boolean} configured
- * @property {"mailbox" | "account" | null} via
- * @property {string | null} host
- * @property {number | null} port
- * @property {"starttls" | "implicit_tls" | null} security
- * @property {string | null} user
- * @property {string | null} senderName
- * @property {string | null} senderAddress
- * @property {string | null} sendsAs
- * @property {"set" | "mailbox" | null} password
- * @property {string | null} credentialSetBy
- * @property {string | null} credentialSetAt
- * @property {"ui" | "imported" | null} source
- * @property {string | null} setBy
- * @property {string | null} setAt
- * @property {{ what: string, at: string } | null} lastSent
- * @property {number | null} version
+ * @typedef {import("orbit/lib/contract").SendingSettings} SendingSettings
  */
 
 /**
@@ -1679,10 +1556,7 @@ export async function commandSending(command) {
  * (#860). `null` means the route could not answer — under fixtures, or for a
  * signed-in user who is not an instance administrator.
  *
- * @typedef {object} ContactSettings
- * @property {?string} address
- * @property {number} version
- * @property {string} updatedAt
+ * @typedef {import("orbit/lib/contract").ContactSettings} ContactSettings
  *
  * @returns {Promise<?ContactSettings>}
  */
@@ -1724,14 +1598,7 @@ export async function commandContact(command) {
  * route could not answer — for a signed-in user who is not an instance
  * administrator, or an older server.
  *
- * @typedef {object} UploadLimitSettings
- * @property {number} maxBytes the limit every upload is held to right now
- * @property {number} defaultBytes the configured default (`DOCUMENT_MAX_BYTES`)
- * @property {?number} overrideBytes the administrator's own choice, or null
- * @property {number} minBytes
- * @property {number} ceilingBytes
- * @property {number} version
- * @property {?string} updatedAt
+ * @typedef {import("orbit/lib/contract").UploadLimitSettings} UploadLimitSettings
  *
  * @returns {Promise<?UploadLimitSettings>}
  */
@@ -1761,14 +1628,7 @@ async function fetchUploadLimitSettings(tally) {
  * override, falling back to the 25 MB default, set apart from the upload
  * limit. Same shape as `UploadLimitSettings`.
  *
- * @typedef {object} MailLimitSettings
- * @property {number} maxBytes the limit the next collected message is held to
- * @property {number} defaultBytes the default (25 MB)
- * @property {?number} overrideBytes the administrator's own choice, or null
- * @property {number} minBytes
- * @property {number} ceilingBytes
- * @property {number} version
- * @property {?string} updatedAt
+ * @typedef {import("orbit/lib/contract").MailLimitSettings} MailLimitSettings
  */
 
 /**
@@ -1790,15 +1650,7 @@ async function fetchMailLimitSettings(tally) {
  * for them all, each with its default and the administrator's override (null
  * for the default).
  *
- * @typedef {object} ArchiveStorageSettings
- * @property {number} retentionHours the hours each export is kept, in force
- * @property {number} keepPerHousehold the live exports a household keeps, in force
- * @property {number} maxTotalBytes the space for every household's exports, in force
- * @property {{ retentionHours: number, keepPerHousehold: number, maxTotalBytes: number }} defaults
- * @property {{ retentionHours: ?number, keepPerHousehold: ?number, maxTotalBytes: ?number }} overrides
- * @property {{ retentionHours: [number, number], keepPerHousehold: [number, number], maxTotalGigabytes: [number, number] }} bounds
- * @property {number} version
- * @property {?string} updatedAt
+ * @typedef {import("orbit/lib/contract").ArchiveStorageSettings} ArchiveStorageSettings
  */
 
 /**
@@ -1929,13 +1781,7 @@ export async function commandArchiveStorage(command) {
  * (src/server/admin-health.ts, AdministratorServiceHealth) — states and
  * timestamps only, never a hostname, URL or error string.
  *
- * @typedef {object} AdminServiceHealth
- * @property {"database" | "notification-worker" | "mailbox-ingestion" | "virus-scanner" | "document-parser"} id
- * @property {"ok" | "warn" | "down" | "off"} state
- * @property {string} checkedAt
- * @property {?string} [lastSuccessAt]
- * @property {?string} [lastErrorAt]
- * @property {?string} [signaturesAt] virus scanner only: when its loaded signatures were built (#1296)
+ * @typedef {import("orbit/lib/contract").AdminServiceHealth} AdminServiceHealth
  */
 
 /**
@@ -1943,9 +1789,7 @@ export async function commandArchiveStorage(command) {
  * rows and the running build's own version stamp, replacing the five
  * invented "healthy" rows `adminFixture.services` drew for the mockup.
  *
- * @typedef {object} AdminHealth
- * @property {{ version: ?string, channel: ?string, revision: ?string }} build
- * @property {AdminServiceHealth[]} services
+ * @typedef {import("orbit/lib/contract").AdminHealth} AdminHealth
  */
 
 /**
@@ -1985,7 +1829,7 @@ export async function readAdminScreen() {
     }, () => null),
     adminRead("/api/admin/users", tally).then((response) => json(response))
       .then(
-        (/** @type {{ users?: { id: string, displayName: string, email?: string, isInstanceAdmin?: boolean, isPrimaryAdministrator?: boolean, disabledAt?: ?string, metadataStatus?: { email?: string } }[] }} */ body) =>
+        (/** @type {Partial<import("orbit/lib/contract").InstanceUsersAnswer>} */ body) =>
           body.users ?? [],
       )
       /* null, not []: a failed read is not an instance of nobody (#1442). */
@@ -2004,7 +1848,7 @@ export async function readAdminScreen() {
        screen — and "no rotation open" renders as nothing at all. */
     settle(adminRead("/api/admin/documents/rotation", tally).then((response) => json(response))
       .then(
-        (/** @type {{ rotation?: { inProgress: boolean, startedAt: string | null, secondKeyLoaded: boolean } }} */ body) =>
+        (/** @type {Partial<import("orbit/lib/contract").RotationAnswer>} */ body) =>
           body.rotation ?? null,
       ),
     ),
@@ -2015,7 +1859,7 @@ export async function readAdminScreen() {
        nothing wrong renders nothing at all. */
     settle(adminRead("/api/admin/documents/health", tally).then((response) => json(response))
       .then(
-        (/** @type {{ health?: { metadata?: MetadataHealth, previewBytes?: ?number, previewsPending?: ?number } }} */ body) =>
+        (/** @type {Partial<import("orbit/lib/contract").DocumentHealthAnswer>} */ body) =>
           body.health ?? null,
       ),
     ),
@@ -2025,7 +1869,7 @@ export async function readAdminScreen() {
        screen. */
     settle(adminRead("/api/admin/recovery-bundle", tally).then((response) => json(response))
       .then(
-        (/** @type {{ recoveryBundle?: { exported: boolean, exportedAt: string | null, rotationCompletedAt?: string | null } }} */ body) =>
+        (/** @type {Partial<import("orbit/lib/contract").RecoveryBundleAnswer>} */ body) =>
           body.recoveryBundle ?? null,
       ),
     ),
@@ -2034,7 +1878,7 @@ export async function readAdminScreen() {
        so the screen the fidelity gate photographs is unchanged; live, the
        panel says it failed (#1442). */
     adminRead("/api/admin/health", tally).then((response) => json(response))
-      .then((/** @type {{ health?: AdminHealth }} */ body) => body.health ?? null)
+      .then((/** @type {Partial<import("orbit/lib/contract").AdminHealthAnswer>} */ body) => body.health ?? null)
       .catch(() => null),
     /* The document jobs (#1071). Additive on the same terms: a route that
        cannot answer means no jobs card, never a sunk screen. */
@@ -2052,6 +1896,9 @@ export async function readAdminScreen() {
      stay as the gate's fallback where it doesn't, in fixture mode only. */
   /** @type {Record<string, string>} */
   const owners = fixtureMode ? { ...adminFixture.owners } : {};
+  /* Who is in each system, by system id: People says which ones a person is in. */
+  /** @type {Record<string, Member[]>} */
+  const rosters = {};
   let ownersFailed = false;
   await Promise.all(
     /* A household closed by an import (#1316) is not asked: it would refuse. */
@@ -2061,6 +1908,7 @@ export async function readAdminScreen() {
         const body = await json(
           await adminRead(`/api/households/${household.id}/members`),
         );
+        rosters[household.id] = body.members ?? [];
         const owner = (body.members ?? []).find((member) => member.role === "owner");
         if (owner?.displayName) owners[household.id] = owner.displayName;
       } catch {
@@ -2148,6 +1996,7 @@ export async function readAdminScreen() {
       : null,
     recoveryBundle: recoveryBundle.answer,
     owners,
+    rosters,
   };
 }
 
@@ -2156,15 +2005,7 @@ export async function readAdminScreen() {
  * kind only, never the document's name (owner, 2026-09-19), and a bounded
  * failure code rather than the raw error.
  *
- * @typedef {object} AdminDocumentJob
- * @property {string} id
- * @property {"scan" | "encrypt" | "purge" | "reconcile" | "rewrap" | "preview"} kind
- * @property {"pending" | "processing" | "retry" | "completed" | "failed" | "cancelled"} status
- * @property {number} attempts
- * @property {?string} lastErrorCode
- * @property {?string} nextAttemptAt
- * @property {string} createdAt
- * @property {string} updatedAt
+ * @typedef {import("orbit/lib/contract").AdminDocumentJob} AdminDocumentJob
  */
 
 /**
@@ -2172,20 +2013,13 @@ export async function readAdminScreen() {
  * pill survives a reload. `result` is the same bounded word the live test
  * answers with (`testVerdict` in ./words.js turns it into a pill).
  *
- * @typedef {object} MailProbeResult
- * @property {string} result
- * @property {string} at
+ * @typedef {NonNullable<AdminOperations["mailProbes"]["mailbox"]>} MailProbeResult
  */
 
 /**
  * The part of the operations snapshot the administration screen reads.
  *
- * @typedef {object} AdminOperations
- * @property {AdminDocumentJob[]} documentJobs      the 25 most recently touched
- * @property {Record<string, number>} documentJobCounts
- * @property {{ mailbox: MailProbeResult | null, relay: MailProbeResult | null }} mailProbes
- * @property {{ source: "ui" | "imported" | null, importSkipped: { reason: "key_unavailable" | "lines_unusable" } | null, importedFromEnvironment: boolean }} [mailSending]
- *   how Orbit sends (#1629): where the row came from, and why this start could not copy the SMTP_* lines
+ * @typedef {import("orbit/lib/contract").AdminOperations} AdminOperations
  */
 
 /**
@@ -2282,14 +2116,7 @@ export async function hardDeleteHousehold(householdId, confirmation) {
  * boundary, because per-occurrence detail belongs in the administrator
  * diagnostics and this screen is the aggregate.
  *
- * @typedef {object} MetadataHealth
- * @property {boolean} locked
- * @property {number} lockedItems
- * @property {number} lockedReceipts
- * @property {number} damagedValues
- * @property {number} damagedItems
- * @property {number} damagedReceipts
- * @property {number} damagedDocuments
+ * @typedef {import("orbit/lib/contract").DocumentHealth["metadata"]} MetadataHealth
  */
 
 /**
@@ -2411,11 +2238,7 @@ export function buildLineOf(build) {
 }
 
 /**
- * @typedef {{
- *   build: { version: ?string, channel: ?string, revision: ?string, image: ?string },
- *   node: ?string,
- *   sidecars: { id: "postgres" | "tika" | "clamav" | "ollama", state: "running" | "off", version: ?string }[],
- * }} AboutFacts
+ * @typedef {import("orbit/lib/contract").AboutFacts} AboutFacts
  */
 
 /**
@@ -2424,7 +2247,7 @@ export function buildLineOf(build) {
  * @returns {Promise<AboutFacts>}
  */
 export async function readAbout() {
-  /** @type {{ about: AboutFacts }} */
+  /** @type {import("orbit/lib/contract").AboutAnswer} */
   const body = await json(await fetch("/api/about", { credentials: "same-origin" }));
   return body.about;
 }
@@ -2774,17 +2597,9 @@ async function* ndjsonLines(response, unreachable) {
  * nothing. Started from the same pick as `previewPickedDocument`, so the
  * page is on screen while this is still reading.
  *
- * @typedef {object} PickedDocumentSuggestion
- * @property {string} field      "title" | "subtype" | "provider" | "reference" | "cost" | "dueDate" | "scheduleKind" | "recurrenceMonths"
- * @property {string} value
- * @property {string} source
- * @property {string} confidence
+ * @typedef {import("orbit/lib/contract").DocumentInspection["suggestions"][number]} PickedDocumentSuggestion
  *
- * @typedef {object} PickedDocumentInspection
- * @property {boolean} extracted
- * @property {PickedDocumentSuggestion[]} suggestions
- * @property {string} [message]       the honest reason nothing (or less) was read
- * @property {"attachable" | "rejected"} attachmentDisposition
+ * @typedef {import("orbit/lib/contract").DocumentInspection} PickedDocumentInspection
  *
  * @param {string} householdId
  * @param {File} file
@@ -2822,7 +2637,7 @@ export async function inspectPickedDocument(householdId, file, { signal } = {}) 
  */
 export async function readRelay({ signal } = {}) {
   const response = await fetch("/api/settings/mail-relay", { credentials: "same-origin", ...(signal ? { signal } : {}) });
-  /** @type {{ relay?: { address?: string, listening?: string, lastReceivedLabel?: string, lastReceived?: string, ingest?: string, adminPaused?: boolean, sender?: RelaySender | null, senders?: RelaySenderRow[] } }} */
+  /** @type {{ relay?: Partial<import("orbit/lib/contract").RelaySettings & { lastReceivedLabel: string }> }} */
   const body = await json(response);
   keepRelayTag(response);
   const relay = body.relay ?? {};
@@ -2870,7 +2685,7 @@ export async function rotateRelay(action) {
     ...(conditional && relayTag ? { headers: { "if-match": relayTag } } : {}),
     ...(action === "rotate" ? { signal: AbortSignal.timeout(STAGED_PAGE_TIMEOUT_MS) } : {}),
   });
-  /** @type {{ relay?: { address?: string, listening?: string, lastReceived?: string, ingest?: string, adminPaused?: boolean, sender?: RelaySender | null, senders?: RelaySenderRow[] } }} */
+  /** @type {{ relay?: Partial<import("orbit/lib/contract").RelaySettings> }} */
   /* Pause and resume (#1991): an unworded refusal is shown as what Orbit saw, not json's stand-in. */
   const body = await (action === "pause" || action === "resume" ? jsonSpokenOnly(response) : json(response));
   keepRelayTag(response);
@@ -2980,7 +2795,7 @@ async function jsonSpokenOnly(response) {
  * the server only sends to a row of the session's own member.
  *
  * @param {string} [id]  one of the member's own rows; absent, the sign-in row
- * @returns {Promise<{ address: string, expiresAt: string }>}
+ * @returns {Promise<import("orbit/lib/contract").SenderCheckAnswer>}
  */
 export async function sendSenderCheck(id) {
   const response = await csrfFetch("/api/settings/mail-relay/verification", id === undefined ? {} : { body: { id } });
@@ -2999,10 +2814,10 @@ export async function sendSenderCheck(id) {
  * server's own words.
  *
  * @param {string} address
- * @returns {Promise<{ senders: RelaySenderRow[], checkSent?: boolean, checkRefusal?: { code: string, message: string } }>}
+ * @returns {Promise<import("orbit/lib/contract").SenderAddedAnswer>}
  */
 export async function addSender(address) {
-  /** @type {{ senders?: RelaySenderRow[], checkSent?: boolean, checkRefusal?: { code: string, message: string } }} */
+  /** @type {Partial<import("orbit/lib/contract").SenderAddedAnswer>} */
   const body = await jsonSpokenOnly(await csrfFetch("/api/settings/mail-relay/senders", { body: { address } }));
   return { ...body, senders: body.senders ?? [] };
 }
@@ -3170,7 +2985,7 @@ export async function deletePushSubscription(endpoint) {
  * there is nothing here to name and no way to read or rewrite somebody else's
  * record. Null means the walk has never been taken.
  *
- * @returns {Promise<{ tourSeenAt: string | null }>}
+ * @returns {Promise<import("orbit/lib/contract").TourSettings>}
  */
 export async function readTour() {
   const body = await json(
@@ -3186,7 +3001,7 @@ export async function readTour() {
  * example body on stops 3-5 is drawn in the document and taken away again.
  *
  * @param {string} [seenAt] ISO timestamp; now, unless a caller says otherwise
- * @returns {Promise<{ tourSeenAt: string | null }>}
+ * @returns {Promise<import("orbit/lib/contract").TourSettings>}
  */
 export async function writeTourSeen(seenAt = new Date().toISOString()) {
   const body = await json(
@@ -3203,7 +3018,7 @@ export async function writeTourSeen(seenAt = new Date().toISOString()) {
  * stores it as such (#751) — so there is no new route to add, only this
  * mirror of writeTourSeen's shape.
  *
- * @returns {Promise<{ tourSeenAt: string | null }>}
+ * @returns {Promise<import("orbit/lib/contract").TourSettings>}
  */
 export async function clearTourSeen() {
   const body = await json(
@@ -3213,7 +3028,7 @@ export async function clearTourSeen() {
 }
 
 /**
- * @typedef {import("orbit/lib/whats-new").WhatsNewRelease} WhatsNewRelease
+ * @typedef {import("orbit/lib/contract").WhatsNewRelease} WhatsNewRelease
  */
 
 /**
@@ -3327,10 +3142,10 @@ export async function readSessions() {
  * "Sent to you lately" (#1003): the signed-in user's own last five attempted
  * reminder deliveries, newest first — `GET /api/settings/sent`.
  *
- * @returns {Promise<import('$lib/data/fixtures/settings.js').SentRow[]>}
+ * @returns {Promise<import("orbit/lib/contract").SentNotification[]>}
  */
 export async function readSentLately() {
-  /** @type {{ sent?: import('$lib/data/fixtures/settings.js').SentRow[] }} */
+  /** @type {{ sent?: import("orbit/lib/contract").SentNotification[] }} */
   const body = await json(await fetch("/api/settings/sent", { credentials: "same-origin" }));
   return body.sent ?? [];
 }
@@ -3700,7 +3515,7 @@ export async function sendSetupLink(userId, options = {}) {
  *
  * @param {string} userId
  * @param {{ email: string, currentPassword?: string, confirmEmail?: string }} body
- * @returns {Promise<{ user: { id: string, displayName: string, email: ?string, metadataStatus?: { email?: string }, isInstanceAdmin: boolean, isPrimaryAdministrator: boolean, disabledAt: ?string }, noticeError: ?string }>}
+ * @returns {Promise<import("orbit/lib/contract").UserAddressAnswer>}
  */
 export async function setUserAddress(userId, body) {
   return json(
@@ -3865,7 +3680,7 @@ export async function transferOwnership(householdId, userId) {
  *
  * @param {string} requestId
  * @param {string} action  "approve" or "decline"
- * @returns {Promise<{ request: JoinRequest }>}
+ * @returns {Promise<import("orbit/lib/contract").JoinDecidedAnswer>}
  */
 export async function decideJoinRequest(requestId, action) {
   return json(await csrfFetch(`/api/join-requests/${requestId}`, { body: { action } }));
@@ -3882,7 +3697,7 @@ export async function decideJoinRequest(requestId, action) {
  *
  * @param {string} householdId
  * @param {string} confirmation  the name as typed; the SERVER compares it
- * @returns {Promise<{ deleteAfter: string }>}
+ * @returns {Promise<import("orbit/lib/contract").DeletionRequestedAnswer>}
  */
 export async function requestHouseholdDeletion(householdId, confirmation) {
   return json(await csrfFetch(`/api/households/${householdId}/lifecycle`, {
@@ -3899,14 +3714,7 @@ export async function requestHouseholdDeletion(householdId, confirmation) {
  * shape, and there never will be: the link exists in the mail and nowhere
  * else, and a screen that could show it could also leak it.
  *
- * @typedef {object} Invitation
- * @property {string} id
- * @property {string} householdId
- * @property {string} email
- * @property {string} createdAt
- * @property {?string} sentAt      null while a send has failed
- * @property {?string} sendError   a bounded class, never a provider message
- * @property {string} expiresAt
+ * @typedef {import("orbit/lib/contract").Invitation} Invitation
  */
 
 /**
@@ -4012,14 +3820,14 @@ export async function discardStagedDocument(documentId) {
 /* ── the portable archive (#1002, #1122) ─────────────────────────────────── */
 
 /**
- * @typedef {{ id: string, expiresAt: string, includesDocuments: boolean, downloadUrl: string, keepPerHousehold?: number }} WrittenArchive
- * @typedef {{ householdName: string, sections: number, items: number, documents: number, conflicts: { id: string, title: string }[], documentsExcluded: boolean }} ArchivePreview
+ * @typedef {import("orbit/lib/contract").WrittenArchive} WrittenArchive
+ * @typedef {import("orbit/lib/contract").ArchivePreview} ArchivePreview
  */
 
 /**
  * The export as a background job (#1774, ADR-0047): the job the card shows.
- * @typedef {{ id: string, status: "pending" | "processing" | "retry" | "completed" | "failed" | "cancelled", bytesDone: number | null, bytesTotal: number | null, createdAt: string, failureCode: string | null, failureMessage: string | null, canRetry: boolean }} ArchiveExportJob
- * @typedef {{ export: ArchiveExportJob | null, latest: WrittenArchive | null }} ArchiveExportState
+ * @typedef {import("orbit/lib/contract").ArchiveExportJob} ArchiveExportJob
+ * @typedef {import("orbit/lib/contract").ArchiveExportAnswer} ArchiveExportState
  */
 
 /**
@@ -4108,7 +3916,7 @@ export async function previewPortableArchive(householdId, { file, passphrase, cu
  * as one field holding a JSON array.
  * @param {string} householdId
  * @param {{ file: File, passphrase: string, skip: string[], currentPassword?: string }} request
- * @returns {Promise<{ importedItems: number, documentsExcluded: number }>}
+ * @returns {Promise<import("orbit/lib/contract").ArchiveImportAnswer>}
  */
 export async function importPortableArchive(householdId, { file, passphrase, skip, currentPassword }) {
   return json(await csrfFetch("/api/portable-archives/import", {

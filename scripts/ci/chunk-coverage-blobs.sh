@@ -1,26 +1,29 @@
 #!/usr/bin/env bash
 #
 # Every coverage chunk's Vitest blob, in .vitest/blob/, before `fast_coverage`
-# merges them (#2128 addendum, items 9-11; the pattern of the retired
-# fast-coverage-blobs.sh, keyed by chunk name instead of shard index).
+# merges them (#2128 step 3, points 18 and 19).
+#
+# The chunks run in the child pipeline, whose files this pipeline cannot take
+# through `needs`, or they did not run at all because their inputs did not
+# change. Either way the plan made after `chunks:run` calls each one SKIP and
+# names the green job that did the work, so every blob is fetched from that
+# job, with the job token.
 #
 # The coverage chunks are the jobs in ci/chunks-jobs.yml (generated from the
 # manifest, so there is no list here to drift) with CHUNK_COVERAGE "true";
-# each writes .vitest/blob/<CHUNK_SLUG>.json. A chunk that ran in this
-# pipeline left that file as an artefact. A chunk that stood on an earlier
-# run (reuse-gate.sh) left none, so its blob is fetched, under its own file
-# name, from the job that really did the work, whose id the reuse verdict
-# names (ORBIT_REUSE_<CHUNK>). The job token reads this project's artefacts;
-# the reuse lookup's read-only token is never used here (ADR-0028 keeps it
-# out of the job side). Removed with the chunk reuse gate when the step-3
-# plan job decides (#2128).
+# each writes .vitest/blob/<CHUNK_SLUG>.json. A coverage chunk, or any other
+# chunk that extends .chunk_node, that is not green is a failure: merging what
+# is there would measure the floors on part of the suite. The rest (docker,
+# integration) are printed with their decision; `chunks:run` answers for them,
+# except that a `revoked` record is a failure for every chunk: a run of it failed
+# after the pass this pipeline skipped it on.
+# A file already in the folder fails too: `--merge-reports` merges every file.
 #
-# A chunk with neither blob is a failure, not a skip: merging what is there
-# would measure the floors on part of the suite. So is any other file in the
-# folder: `--merge-reports` merges every file, and a second copy of one chunk
-# would double-count.
+# All faults are reported, then it exits 1 and takes back what it fetched, so
+# a second run in the same checkout does not find strays of its own.
 #
-# Usage: chunk-coverage-blobs.sh   (from the checkout root; no arguments)
+# Usage: chunk-coverage-blobs.sh <plan>   (from the checkout root; <plan> is
+# what `chunks plan --plan` wrote)
 set -Eeuo pipefail
 
 script_dir="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -28,29 +31,74 @@ repo_root="$(CDPATH='' cd -- "${script_dir}/../.." && pwd -P)"
 readonly script_dir repo_root
 cd "${repo_root}"
 
-# shellcheck source=scripts/ci/reuse-env.sh
-. "${script_dir}/reuse-env.sh"
+if [[ "$#" -ne 1 || -z "${1:-}" ]]; then
+  printf 'chunk-coverage-blobs: one argument is needed, the plan; usage: chunk-coverage-blobs.sh <plan>\n' >&2
+  exit 1
+fi
+plan="$1"
+if [[ ! -f "${plan}" ]]; then
+  printf 'chunk-coverage-blobs: the plan %s does not exist\n' "${plan}" >&2
+  exit 1
+fi
+if ! node -e 'JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"))' "${plan}" 2> /dev/null; then
+  printf 'chunk-coverage-blobs: the plan %s is not valid JSON\n' "${plan}" >&2
+  exit 1
+fi
 
 jobs_file="ci/chunks-jobs.yml"
 blob_dir=".vitest/blob"
-rerun="rerun the pipeline with the \`ci: rerun\` label or ORBIT_REUSE=off"
 
-# name<TAB>slug for every job whose variables set CHUNK_COVERAGE "true".
+# <base job> <coverage: true or -> <slug or -> <name> for every chunk job.
 chunks="$(awk '
-  function emit() { if (name != "" && cov == "true" && slug != "") print name "\t" slug }
-  /^"[^"]+":[[:space:]]*$/ { emit(); name = $0; sub(/^"/, "", name); sub(/":[[:space:]]*$/, "", name); slug = ""; cov = ""; next }
+  function emit() { if (name != "") print base, cov, slug, name }
+  /^"[^"]+":[[:space:]]*$/ { emit(); name = $0; sub(/^"/, "", name); sub(/":[[:space:]]*$/, "", name); base = "-"; slug = "-"; cov = "-"; next }
   /^[^[:space:]#]/ { emit(); name = ""; next }
-  /^    CHUNK_SLUG: "[^"]*"/ { slug = $0; sub(/^    CHUNK_SLUG: "/, "", slug); sub(/".*$/, "", slug) }
+  /^  extends: / { base = $2 }
+  /^    CHUNK_SLUG: "[^"]+"/ { slug = $0; sub(/^    CHUNK_SLUG: "/, "", slug); sub(/".*$/, "", slug) }
   /^    CHUNK_COVERAGE: "true"/ { cov = "true" }
   END { emit() }
 ' "${jobs_file}")"
 
-if [[ -z "${chunks}" ]]; then
+if ! grep -q '^[^ ]* true [^-]' <<< "${chunks}"; then
   printf 'chunk-coverage-blobs: %s names no coverage chunk\n' "${jobs_file}" >&2
   exit 1
 fi
 
+# One line per chunk: `fetch <job id> <slug> <name>`, or `fault <text>`, or
+# `note <text>` (also a green node chunk that writes no coverage).
+# shellcheck disable=SC2016  # the dollar signs are JavaScript's
+verdicts="$(node -e '
+  const [planFile, chunks] = process.argv.slice(1);
+  const plan = JSON.parse(require("node:fs").readFileSync(planFile, "utf8"));
+  const rows = new Map((Array.isArray(plan?.chunks) ? plan.chunks : []).map((row) => [row?.chunk, row]));
+  for (const line of chunks.split("\n")) {
+    const [base, coverage, slug, name] = line.split(" ");
+    const row = rows.get(name);
+    if (!row) {
+      console.log(`fault ${name} is not in the plan`);
+      continue;
+    }
+    const reason = typeof row.reason === "string" ? row.reason : "no reason given";
+    const text = `${name}: ${row.decision} (${reason})`.replace(/[\r\n]+/g, " ");
+    const green = /^green: job ([0-9]+), pipeline [0-9]+, commit [0-9a-f]{12}$/.exec(reason);
+    const held = coverage === "true" || base === ".chunk_node";
+    if (held && !(row.decision === "SKIP" && green)) console.log(`fault ${text}: no green run of this chunk to take the coverage of; rerun its job in this pipeline\x27s child pipeline, then retry fast_coverage`);
+    else if (reason === "revoked") console.log(`fault ${text}: a later run of this chunk failed; rerun its job in this pipeline\x27s child pipeline, then retry fast_coverage`);
+    else if (coverage === "true") console.log(`fetch ${green[1]} ${slug} ${name}`);
+    else console.log(`note ${text}`);
+  }
+' "${plan}" "${chunks}")"
+
 mkdir -p "${blob_dir}"
+
+failed=0
+
+# Nothing may be there before the first download.
+while IFS= read -r file; do
+  [[ -n "${file}" ]] || continue
+  printf 'chunk-coverage-blobs: stray file %s: the folder must be empty, every coverage file is fetched\n' "${file}" >&2
+  failed=1
+done < <(find "${blob_dir}" -mindepth 1 -maxdepth 1 | sort)
 
 # The job token goes to curl in a header file, never on its command line,
 # where the process list would show it (as fetch-tested-manifest.sh does).
@@ -65,75 +113,50 @@ job_token_header() {
   fi
 }
 
-failed=0
-count=0
-declare -A expected=()
-
-while IFS=$'\t' read -r name slug; do
-  count=$((count + 1))
-  blob="${blob_dir}/${slug}.json"
-  expected["${slug}.json"]="${name}"
-  if [[ -f "${blob}" ]]; then
-    printf '%s: blob from this pipeline\n' "${name}"
-    continue
-  fi
-  suffix="$(printf '%s' "${name}" | tr '[:lower:]' '[:upper:]' | tr -c 'A-Z0-9' '_')"
-  job_id="$(orbit_reuse_value "ORBIT_REUSE_${suffix}")"
-  if [[ -z "${job_id}" ]]; then
-    printf 'chunk-coverage-blobs: %s left no blob and stood on no earlier run; %s\n' "${name}" "${rerun}" >&2
-    failed=1
-    continue
-  fi
-  if ! [[ "${job_id}" =~ ^[0-9]+$ ]]; then
-    printf 'chunk-coverage-blobs: %s stood on "%s", which is not a job id; %s\n' "${name}" "${job_id}" "${rerun}" >&2
-    failed=1
-    continue
-  fi
-  printf '%s: stood on job %s; fetching its blob\n' "${name}" "${job_id}"
+# fetch_blob <job id> <slug> <name>
+fetch_blob() {
+  local job_id="$1" blob="${blob_dir}/$2.json" name="$3" partial why=""
   partial="${blob}.part"
+  printf '%s: green in job %s; fetching its coverage file\n' "${name}" "${job_id}"
+  job_token_header
   # No --location: curl would send the JOB-TOKEN header on to whatever host a
   # redirect names. 500 MB and five minutes bound a runaway download.
-  job_token_header
   if ! curl --fail --silent --show-error --max-time 300 --max-filesize 500000000 \
     --header @"${header_file}" \
     "${CI_API_V4_URL:?}/projects/${CI_PROJECT_ID:?}/jobs/${job_id}/artifacts/${blob}" \
     -o "${partial}"; then
-    rm -f "${partial}"
-    printf 'chunk-coverage-blobs: %s has no blob: job %s'"'"'s artefact %s could not be fetched (expired?); %s\n' \
-      "${name}" "${job_id}" "${blob}" "${rerun}" >&2
-    failed=1
-    continue
-  fi
+    why="${blob} could not be fetched from job ${job_id} (expired?)"
   # curl calls an unfollowed redirect or a sign-in page a success too, so the
   # body has to parse as the JSON that Vitest writes before it may be merged.
-  if ! node -e 'JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"))' "${partial}" 2> /dev/null; then
+  elif ! node -e 'JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"))' "${partial}" 2> /dev/null; then
+    why="what job ${job_id} returned for ${blob} is not a coverage file"
+  fi
+  if [[ -n "${why}" ]]; then
     rm -f "${partial}"
-    printf 'chunk-coverage-blobs: %s has no blob: what job %s returned for %s is not a coverage file; %s\n' \
-      "${name}" "${job_id}" "${blob}" "${rerun}" >&2
-    failed=1
-    continue
+    printf "chunk-coverage-blobs: %s: %s; play that chunk's manual job in this pipeline's child pipeline, then retry fast_coverage\n" "${name}" "${why}" >&2
+    return 1
   fi
   mv "${partial}" "${blob}"
-done <<< "${chunks}"
+  fetched+=("${blob}")
+}
 
-# Anything else in the folder would be merged too.
-while IFS= read -r file; do
-  [[ -n "${file}" ]] || continue
-  base="${file##*/}"
-  [[ -n "${expected[${base}]:-}" ]] && continue
-  owner=""
-  for known in "${!expected[@]}"; do
-    if [[ "${base}" == "${known%.json}"[!a-z0-9]* ]]; then owner="${expected[${known}]}"; fi
-  done
-  if [[ -n "${owner}" ]]; then
-    printf 'chunk-coverage-blobs: stray blob %s, a second blob for %s; expected exactly one per coverage chunk\n' "${base}" "${owner}" >&2
-  else
-    printf 'chunk-coverage-blobs: stray blob %s belongs to no coverage chunk; expected exactly one per coverage chunk\n' "${base}" >&2
-  fi
-  failed=1
-done < <(find "${blob_dir}" -maxdepth 1 -type f | sort)
+fetched=()
+while read -r verdict rest; do
+  case "${verdict}" in
+    note) printf '%s\n' "${rest}" ;;
+    fetch)
+      read -r job_id slug name <<< "${rest}"
+      fetch_blob "${job_id}" "${slug}" "${name}" || failed=1
+      ;;
+    *)
+      printf 'chunk-coverage-blobs: %s\n' "${rest}" >&2
+      failed=1
+      ;;
+  esac
+done <<< "${verdicts}"
 
 if [[ "${failed}" -ne 0 ]]; then
+  rm -f "${fetched[@]}"
   exit 1
 fi
-printf 'chunk-coverage-blobs: %s blobs ready to merge\n' "${count}"
+printf 'chunk-coverage-blobs: %s blobs ready to merge\n' "${#fetched[@]}"

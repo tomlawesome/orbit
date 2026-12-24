@@ -209,6 +209,9 @@ if command -v pnpm >/dev/null 2>&1 && [[ ! -L node_modules && ! -L web/node_modu
   use_pnpm=true
 fi
 if [[ "$use_pnpm" == true ]]; then
+  # The tests that run this script put a stub pnpm on PATH that only logs its
+  # arguments, so the package scripts below read nothing but package.json.
+  # chunk-inputs: package.json
   if [[ "$run_checks" == true ]]; then
     pnpm typecheck
     pnpm lint

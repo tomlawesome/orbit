@@ -23,6 +23,8 @@ import {
  * longer means what the table says.
  */
 
+// Which scripts and cited files it checks is what the catalogue names (#2128).
+// chunk-inputs: **
 const catalogue = readFileSync(new URL("../docs/installer-guarantees.md", import.meta.url), "utf8").replaceAll(
   "\r\n",
   "\n",

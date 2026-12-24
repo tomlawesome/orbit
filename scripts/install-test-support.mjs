@@ -1712,6 +1712,55 @@ export function runInstallSignalled(targetDir, envOverrides, { signal, marker, s
   });
 }
 
+/**
+ * Runs install.sh asynchronously (own process group, watchdog) and calls `onStderr(textSoFar)` on every stderr
+ * chunk, so a test can act the moment a line appears (age a lock once the waiting line is printed) rather than
+ * after a guessed delay. Resolves with status, stdout, stderr, logDir and calls.
+ */
+export function runInstallOnStderr(targetDir, envOverrides, { args = ["--plain"], onStderr }) {
+  const binDir = makeFakeBin();
+  const logDir = scratchDir("log");
+  return new Promise((resolve, reject) => {
+    const child = spawn("bash", [installScript, ...args], {
+      cwd: targetDir,
+      env: { ...baseEnvironment(binDir, logDir), ...envOverrides },
+      detached: true,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    const killGroup = (name) => {
+      try {
+        process.kill(-child.pid, name);
+      } catch {
+        // already gone
+      }
+    };
+    let stdout = "";
+    let stderr = "";
+    const watchdog = processWatchdog({ label: "runInstallOnStderr", kill: () => killGroup("SIGKILL") });
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => {
+      stdout += chunk;
+      watchdog.touch();
+    });
+    child.stderr.on("data", (chunk) => {
+      stderr += chunk;
+      watchdog.touch();
+      onStderr(stderr);
+    });
+    child.on("error", reject);
+    child.on("close", (status) => {
+      watchdog.stop();
+      killGroup("SIGKILL");
+      if (watchdog.reason) {
+        reject(watchdog.error({ stdout, stderr }));
+        return;
+      }
+      resolve({ status, stdout, stderr, logDir, calls: readOptional(join(logDir, "calls.log")) });
+    });
+  });
+}
+
 /** Runs install.sh with its stdout and/or stderr read end closed early, as a launcher that went away does. */
 export function runInstallWithClosedPipes(targetDir, envOverrides, closed) {
   const binDir = makeFakeBin();

@@ -9,9 +9,8 @@ import { describe, expect, it } from "vitest";
  * recovery-bundle line, not the card it replaced. Read as text: those two
  * files are Playwright scripts, which this fast suite does not run.
  *
- * `.card.wide.rotation` is still the right selector for the cards that really
- * carry it (an open key rotation, locked details), and the script keeps
- * those. What it must not do is find the recovery-bundle one by that class.
+ * Since #2131 that line is a row under “Needs you” (`.ad-needrow`); the script
+ * must not find it by `.card.wide.rotation`, the class of the card it replaced.
  */
 const read = (/** @type {string} */ name) =>
   readFileSync(fileURLToPath(new URL(`../../web/tests/fidelity/${name}`, import.meta.url)), "utf8");
@@ -23,7 +22,7 @@ const statementsWith = (/** @type {string} */ source, /** @type {RegExp} */ need
   [...source.matchAll(/[^;]*;/gu)].map((m) => m[0]).filter((one) => needle.test(one));
 
 describe("the docs screenshot script no longer looks for the recovery-bundle card by the old class", () => {
-  const bundleStatements = statementsWith(capture, /No recovery bundle exported/u);
+  const bundleStatements = statementsWith(capture, /No recovery bundle saved/u);
 
   it("still photographs the recovery-bundle line, by its heading", () => {
     expect(bundleStatements.length).toBeGreaterThan(0);
@@ -33,9 +32,9 @@ describe("the docs screenshot script no longer looks for the recovery-bundle car
     for (const statement of bundleStatements) expect(statement).not.toContain(".card.wide.rotation");
   });
 
-  it("finds it by a selector that includes warncard, the class the line carries", () => {
+  it("finds it by a selector that includes ad-needrow, the class of the line under “Needs you”", () => {
     expect(bundleStatements.length).toBeGreaterThan(0);
-    for (const statement of bundleStatements) expect(statement).toMatch(/\.warncard\b/u);
+    for (const statement of bundleStatements) expect(statement).toMatch(/\.ad-needrow\b/u);
   });
 });
 

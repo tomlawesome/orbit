@@ -343,7 +343,7 @@ node -e '
 git -C "$repo_dir" add -A -- "$copy_rel" "$record_rel"
 # `git add` skips, without a word, anything .gitignore matches. A copy that is
 # not all committed would leave door.upstream.json's tree hash out of step with
-# what the merge request carries, and `fast` would fail on it for ever.
+# what the merge request carries, and `fast_checks` would fail on it for ever.
 left_out="$(
   comm -z -23 \
     <(cd "$repo_dir" && find "$copy_rel" "$record_rel" -type f -print0 | LC_ALL=C sort -z) \

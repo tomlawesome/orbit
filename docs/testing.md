@@ -405,6 +405,7 @@ Each script's own header holds its full usage.
 | `scripts/test-backup-restore.sh` | Backup and restore acceptance drill. Locally run it with `--own-stack`: it builds the working tree, installs a throwaway deployment (Compose project `orbit-backup-drill`) and removes it on every exit (#1273). Needs a host with no Orbit stack and no `*orbit-db-data` volume. With `--own-stack` it also uploads a real document through the app (`scripts/ci/upgrade-seed.sh seed`) and downloads it after every restore the drill expects to succeed and after the recovery-bundle import, so a document is proved to decrypt (#1199); needs `jq`. Without the flag it borrows the deployment `.env-orbit` names and never removes it; that path needs a deployment already running, which CI does not start. CI's nightly `backup_drill` job runs it with `--own-stack` (#1927; the borrowed path was #1241's). |
 | `scripts/test-repair-journeys.sh` | Live repair journeys: installs a real stack, breaks it, and proves `repair.sh` recovers it (`--list` shows which journeys are live and which are still absent). |
 | `scripts/test-malware-scanner.sh` | ClamAV detection. |
+| `scripts/test-scanner-container.sh` | By hand, not in CI: the ClamAV service from `docker-compose.yml` on its own, under its own names. Proves the container comes back when clamd is killed, keeps running when the updater dies, starts offline and stops quickly (#2123). Offline and without pulling; `--online` adds the first download into an emptied volume. |
 | `scripts/test-secret-scan.sh` | Proves the `gitleaks` CI job's full-history scan fires: plants a synthetic secret in a throwaway `mktemp -d` git repo (never committed to Orbit) and asserts detection and redaction. |
 | `scripts/test-tika-processor.mjs` | Tika document extraction. |
 | `scripts/installer-simulation.sh` | Installer command centre UI, no Docker. |
@@ -427,13 +428,13 @@ This procedure moved here from
 [Administrator operations](administrator-operations.md#mailbox-provider-operation).
 The mailbox (IMAP) password is not a mounted file: it is entered on the
 administration screen and stored encrypted in the database, and so is the
-sending password (the Sending half of the Mail card, #1629). The deprecated
+sending password (the Sending part of Administration → Mail, #1629). The deprecated
 `SMTP_*` lines and `.orbit-secrets/smtp-password` are only read once, to copy
-an older install's set into the card.
+an older install's set into Sending.
 
 Acceptance against a real provider is release evidence, not an ordinary CI
 secret. Use provider identities set aside for it, keep their credentials only
-in the administration screen (the Mail card's two halves), and deploy the exact build under test by its
+in the administration screen (Mailbox and Sending under Mail), and deploy the exact build under test by its
 digest (the fingerprint that names one build and nothing else). Record the
 image's `org.opencontainers.image.revision` label and require it to match the
 accepted source revision.

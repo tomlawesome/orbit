@@ -49,15 +49,15 @@ export function fixtureApi(overrides = {}) {
        that reads them treats that as "no card" */
     "GET /api/admin/users": () => structuredClone(ADMIN_USERS_FIXTURE),
     "GET /api/admin/mailbox": () => ({ mailbox: null }),
-    "GET /api/admin/contact": () => ({ contact: { address: null, version: 1, updatedAt: null } }),
+    "GET /api/admin/contact": () => ({ contact: { address: null, version: 1, updatedAt: "2026-08-13T12:00:00.000Z" } }),
     "GET /api/admin/upload-limit": () => ({ uploadLimit: {
       maxBytes: 50 * 1_048_576, defaultBytes: 50 * 1_048_576, overrideBytes: null,
       minBytes: 1 * 1_048_576, ceilingBytes: 100 * 1_048_576, /* the bounds are the engine's; no card here reads them */
-      version: 1, updatedAt: null } }),
+      version: 1, updatedAt: "2026-08-13T12:00:00.000Z" } }),
     "GET /api/admin/mail-limit": () => ({ mailLimit: {
       maxBytes: 25 * 1_048_576, defaultBytes: 25 * 1_048_576, overrideBytes: null,
       minBytes: 1 * 1_048_576, ceilingBytes: 50 * 1_048_576,
-      version: 1, updatedAt: null } }),
+      version: 1, updatedAt: "2026-08-13T12:00:00.000Z" } }),
     ...overrides,
   };
   /**

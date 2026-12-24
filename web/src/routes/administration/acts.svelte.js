@@ -108,9 +108,9 @@ export async function inviteLocalUser(draft, password, { card, actorHasPassword,
  * `refused` hears any refusal: with no password the step-up proof was spent
  * by the request whatever the answer, so the layout must not send another on
  * it (#1959, the #1633 shape).
- * @param {{ card: Card, lock?: Card, actorHasPassword: boolean, landed: (delivery: Delivery) => void, refused?: () => void, wake?: Wake }} on
+ * @param {{ card: Card, lock?: Card, actorHasPassword: boolean, landed: (delivery: Delivery) => void, refused?: () => void, reread?: Reread, wake?: Wake }} on
  */
-export async function issueSetupLink(userId, days, password, { card, lock, actorHasPassword, landed, refused = quiet, wake = quiet }) {
+export async function issueSetupLink(userId, days, password, { card, lock, actorHasPassword, landed, refused = quiet, reread, wake = quiet }) {
   if (card.busy || lock?.busy) return;
   card.busy = true;
   if (lock) lock.busy = true;
@@ -123,6 +123,8 @@ export async function issueSetupLink(userId, days, password, { card, lock, actor
     landed(answer);
     if (answer.sendError) wake(sendWords(answer.sendError), { failure: true });
     else wake(`setup link sent · lapses ${lapsesShort(answer.expiresAt)}`);
+    /* The old link's day, or that it had run out, is on the screen until this. */
+    if (reread) await rereadAfterLanded(reread, unreadOn(card, wake));
   } catch (error) {
     card.problem = setupWords(error, actorHasPassword);
     /* With no password the band closes on a refusal, so the wake is where it is said. */
@@ -205,11 +207,9 @@ export async function makeSystem(name, owner, password, { card, actorHasPassword
  * The Sign-in providers card's preview (#1676, ADR-0041): each linked issuer
  * with its members and who removal would leave with no other way in, who the
  * primary administrator is, and whether the viewer is them and has a password.
- * @typedef {{ userId: string, displayName: string }} ProviderPerson
- * @typedef {{ issuer: string, configured: boolean, members: ProviderPerson[], stranded: ProviderPerson[] }} Provider
- * @typedef {{ providers: Provider[], primary: ProviderPerson | null, viewerIsPrimary: boolean, viewerHasPassword: boolean }} ProviderLinks
- * @typedef {{ userId: string, mailed: boolean, reason: string | null }} ProviderRecipient
- * @typedef {{ removed: number, members: number, mailed: number, mailFailed: number, sessionsEnded: number, recipients: ProviderRecipient[] }} ProviderRemoval
+ * @typedef {import("orbit/lib/contract").ProviderLinks} ProviderLinks
+ * @typedef {ProviderLinks["providers"][number]} Provider
+ * @typedef {import("orbit/lib/contract").ProviderRemoval} ProviderRemoval
  */
 
 /** @returns {Promise<ProviderLinks>} */
@@ -356,14 +356,15 @@ export async function deleteSystemNow(row, typedName, { gone, reread, landed, re
  * Sets or clears the public contact address (#860).
  * @param {{ version: number } | null | undefined} current
  * @param {{ action: "set", address: string } | { action: "clear" }} partial
- * @param {{ card: Card, reread: Reread, landed?: () => void, settled?: () => void, wake?: Wake }} on
+ * @param {{ card: Card, reread: Reread, landed?: () => void, settled?: () => void, wake?: Wake, shown?: (value: any) => void }} on
  */
-export async function setContact(current, partial, { card, reread, landed = quiet, settled = quiet, wake = quiet }) {
+export async function setContact(current, partial, { card, reread, landed = quiet, settled = quiet, wake = quiet, shown }) {
   if (!current || card.busy) return;
   card.busy = true;
   card.problem = null;
+  let contact;
   try {
-    await commandContact({ ...partial, expectedVersion: current.version });
+    contact = (await commandContact({ ...partial, expectedVersion: current.version }))?.contact;
   } catch (error) {
     card.problem = wordsOf(error);
     card.busy = false;
@@ -371,6 +372,7 @@ export async function setContact(current, partial, { card, reread, landed = quie
   }
   try {
     landed();
+    if (contact) shown?.(contact);
     wake(partial.action === "clear" ? "the public contact is cleared" : `the public contact is ${partial.address}`);
     await rereadAfterLanded(reread, unreadOn(card, wake));
     /* Settled whether or not the read landed: the contact is saved, and an
@@ -387,10 +389,10 @@ export async function setContact(current, partial, { card, reread, landed = quie
  * unless the layout passes its own.
  * @param {{ version: number } | null | undefined} current
  * @param {{ action: "set", megabytes: number } | { action: "default" }} partial
- * @param {{ card: Card, reread: Reread, landed: () => void, wake?: Wake, unread?: (error: unknown) => string }} on
+ * @param {{ card: Card, reread: Reread, landed: () => void, wake?: Wake, unread?: (error: unknown) => string, shown?: (value: any) => void }} on
  */
 export async function setUploadLimit(current, partial, on) {
-  return setSizeLimit(current, partial, on, async (command) => (await commandUploadLimit(command)).uploadLimit, (limit) => `the upload size limit is ${megabytes(limit.maxBytes)}`);
+  return setSizeLimit(current, partial, on, async (command) => (await commandUploadLimit(command)).uploadLimit, (limit) => (limit ? `the upload size limit is ${megabytes(limit.maxBytes)}` : "the upload size limit is saved"));
 }
 
 /**
@@ -398,10 +400,10 @@ export async function setUploadLimit(current, partial, on) {
  * same steps as the upload limit's.
  * @param {{ version: number } | null | undefined} current
  * @param {{ action: "set", megabytes: number } | { action: "default" }} partial
- * @param {{ card: Card, reread: Reread, landed: () => void, wake?: Wake, unread?: (error: unknown) => string }} on
+ * @param {{ card: Card, reread: Reread, landed: () => void, wake?: Wake, unread?: (error: unknown) => string, shown?: (value: any) => void }} on
  */
 export async function setMailLimit(current, partial, on) {
-  return setSizeLimit(current, partial, on, async (command) => (await commandMailLimit(command)).mailLimit, (limit) => `the largest mail message is ${megabytes(limit.maxBytes)}`);
+  return setSizeLimit(current, partial, on, async (command) => (await commandMailLimit(command)).mailLimit, (limit) => (limit ? `the largest mail message is ${megabytes(limit.maxBytes)}` : "the largest mail message is saved"));
 }
 
 /**
@@ -410,7 +412,7 @@ export async function setMailLimit(current, partial, on) {
  * the same steps as the upload limit's.
  * @param {{ version: number } | null | undefined} current
  * @param {{ action: "set", retentionHours: number, keepPerHousehold: number, maxTotalGigabytes: number } | { action: "default" }} partial
- * @param {{ card: Card, reread: Reread, landed: () => void, wake?: Wake, unread?: (error: unknown) => string }} on
+ * @param {{ card: Card, reread: Reread, landed: () => void, wake?: Wake, unread?: (error: unknown) => string, shown?: (value: any) => void }} on
  */
 export async function setArchiveStorage(current, partial, on) {
   return setSizeLimit(current, partial, on, async (command) => (await commandArchiveStorage(command)).archiveStorage,
@@ -418,14 +420,17 @@ export async function setArchiveStorage(current, partial, on) {
 }
 
 /**
+ * "Update from the save's answer, then refresh" (#2012): `shown` puts the
+ * answer on the screen first, because the re-read waits on the slowest of the
+ * screen's reads, so the saved value would otherwise lag behind the save.
  * @template T
  * @param {{ version: number } | null | undefined} current
  * @param {object} partial
- * @param {{ card: Card, reread: Reread, landed: () => void, wake?: Wake, unread?: (error: unknown) => string }} on
+ * @param {{ card: Card, reread: Reread, landed: () => void, wake?: Wake, unread?: (error: unknown) => string, shown?: (value: any) => void }} on
  * @param {(command: any) => Promise<T>} send
  * @param {(answer: T) => string} said  the phone's wake line once it lands
  */
-async function setSizeLimit(current, partial, { card, reread, landed, wake, unread = () => DONE_UNREAD }, send, said) {
+async function setSizeLimit(current, partial, { card, reread, landed, wake, shown, unread = () => DONE_UNREAD }, send, said) {
   if (!current || card.busy) return;
   card.busy = true;
   card.problem = null;
@@ -440,6 +445,7 @@ async function setSizeLimit(current, partial, { card, reread, landed, wake, unre
   }
   try {
     landed();
+    if (limit) shown?.(limit);
     if (wake) wake(said(/** @type {T} */ (limit)));
     await rereadAfterLanded(reread, (words) => { card.problem = unread(words); wake?.(card.problem); });
   } finally {
@@ -487,9 +493,9 @@ export async function commandMail(label, command, { card, reread, landed }) {
  * it stores anything, so only `verified` closes the editor; a refusal keeps
  * what was typed, minus the password, so a host or a user can be corrected.
  * @param {Parameters<typeof commandSending>[0]} command
- * @param {{ card: { busy: boolean, problem: string | null, outcome: string | null }, reread: Reread, landed: (closes: boolean) => void, wake?: Wake }} on
+ * @param {{ card: { busy: boolean, problem: string | null, outcome: string | null }, reread: Reread, landed: (closes: boolean) => void, wake?: Wake, shown?: (value: any) => void }} on
  */
-export async function saveSending(command, { card, reread, landed, wake = quiet }) {
+export async function saveSending(command, { card, reread, landed, wake = quiet, shown }) {
   if (card.busy) return;
   card.busy = true;
   card.problem = null;
@@ -507,7 +513,10 @@ export async function saveSending(command, { card, reread, landed, wake = quiet 
   card.outcome = answer.outcome ?? null;
   const closes = answer.outcome === "verified";
   landed(closes);
-  if (closes) wake("sending is set");
+  if (closes) {
+    if (answer.sending) shown?.(answer.sending);
+    wake("sending is set");
+  }
   try {
     await rereadAfterLanded(reread, unreadOn(card, wake));
   } finally {
@@ -516,28 +525,31 @@ export async function saveSending(command, { card, reread, landed, wake = quiet 
 }
 
 /**
- * One of the two live mail tests (#1071). The server keeps each one's last
- * answer, so the result is read off the re-read, not kept here. `busy` names
- * the test that is out.
+ * One of the two live mail tests (#1071). Answers this test's own result, or
+ * nothing if it could not be made: a save made meanwhile can drop the re-read,
+ * and the screen then still holds the test before. `busy` names the test that
+ * is out.
  * @param {"mailbox" | "relay"} which
  * @param {{ card: { busy: "mailbox" | "relay" | null, problem: string | null }, reread: Reread }} on
  */
 export async function runMailTest(which, { card, reread }) {
-  if (card.busy) return;
+  if (card.busy) return undefined;
   card.busy = which;
   card.problem = null;
+  let result;
   try {
-    await testMail(which);
+    ({ result } = await testMail(which));
   } catch (error) {
     card.problem = wordsOf(error);
     card.busy = null;
-    return;
+    return undefined;
   }
   try {
     await rereadAfterLanded(reread, unreadOn(card));
   } finally {
     card.busy = null;
   }
+  return result;
 }
 
 /** Job ids whose retry request is in flight (#1605 W-Q3). */

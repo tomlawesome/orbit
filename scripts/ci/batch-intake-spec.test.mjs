@@ -188,8 +188,8 @@ describe.skipIf(SKIP)("#1720/#1776 merge requests into a batch run the static ch
   rmSync(tmp, { force: true });
   const allJobs = Object.entries(after).filter(([n, d]) => isJob(n, d)).map(([n]) => n);
   // The unit tests and everything they need, transitively (#1776); optional needs are not needs (#2066).
-  // Since #2128 the unit tests are the node chunk jobs (ci/chunks-jobs.yml), which
-  // `fast_coverage` needs exactly (the ones that write coverage), so its closure stands where `fast`'s did.
+  // Since #2128 step 3 the unit tests run in the child pipeline of `chunks:run`, which
+  // `fast_coverage` needs, so its closure stands where `fast`'s did.
   const needClosure = (name, seen = new Set()) => {
     for (const need of after[name]?.needs ?? []) {
       // GitLab drops an optional need whose job is not in the pipeline, so only hard needs count.
@@ -202,12 +202,14 @@ describe.skipIf(SKIP)("#1720/#1776 merge requests into a batch run the static ch
   const FAST_NEEDS = [...needClosure("fast_coverage")];
   // #1831: `fast_checks` is the static half of what `fast` was, so it runs here too.
   // #1933: `fast_coverage` carries `fast`'s rules (it holds its floor check).
-  const BATCH_JOBS = [...STATIC_JOBS, "fast_checks", "fast_coverage", ...FAST_NEEDS];
+  // #2128, ADR 0052: a stale chunk manifest must not reach a batch unchecked, and a changed
+  // test-image Dockerfile (`test_image` runs on nothing else) needs its digests on the same merge request.
+  const BATCH_JOBS = [...STATIC_JOBS, "chunks:plan", "fast_checks", "fast_coverage", "chunks_inputs_check", "test_image", ...FAST_NEEDS];
 
-  it("sanity: the merged file has the four static jobs, fast_coverage, the node chunks, classify and many heavy ones", () => {
+  it("sanity: the merged file has the four static jobs, fast_coverage, the chunk run, classify and many heavy ones", () => {
     for (const name of [...STATIC_JOBS, "fast_coverage"]) expect(allJobs).toContain(name);
     expect(FAST_NEEDS).toContain("classify");
-    expect(FAST_NEEDS.filter((name) => name.startsWith("test:node:")).length).toBeGreaterThan(10);
+    expect(FAST_NEEDS).toContain("chunks:run");
     expect(allJobs.length).toBeGreaterThan(20);
   });
 
@@ -218,7 +220,7 @@ describe.skipIf(SKIP)("#1720/#1776 merge requests into a batch run the static ch
         expect(run, "workflow:rules must still create a pipeline").not.toBeNull();
         expect(run.env.BATCH_INTAKE).toBe("true");
       });
-      it("runs the static checks, the node chunks and what they need, and nothing else (#1776)", () => {
+      it("runs the static checks, the chunk run and what it needs, and nothing else (#1776)", () => {
         const { jobs } = jobsIn(after, env);
         for (const name of ["gitleaks", "private-details", "flake_check", "fast_coverage", ...FAST_NEEDS]) expect(jobs).toContain(name);
         expect(jobs.filter((j) => !BATCH_JOBS.includes(j))).toEqual([]);
@@ -231,6 +233,9 @@ describe.skipIf(SKIP)("#1720/#1776 merge requests into a batch run the static ch
     for (const name of allJobs) {
       if (BATCH_JOBS.includes(name)) continue;
       const rules = flat(after[name].rules);
+      // #2128: `chunks:kit`, from the chunks template, can only be in the child pipeline, never in a merge request's own.
+      const adds = rules.filter((r) => r.when !== "never");
+      if (adds.length > 0 && adds.every((r) => r.if === '$CI_PIPELINE_SOURCE == "parent_pipeline"')) continue;
       const stop = rules.findIndex((r) => r.when === "never" && /\$BATCH_INTAKE\s*==\s*"true"/.test(String(r.if ?? "")));
       const firstAdd = rules.findIndex((r) => r.when !== "never");
       if (stop === -1 || (firstAdd !== -1 && firstAdd < stop)) bad.push(name);

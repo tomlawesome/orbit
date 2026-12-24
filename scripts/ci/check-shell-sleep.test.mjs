@@ -39,6 +39,8 @@ function fixture(files) {
   }
   return root;
 }
+// The checker walks the whole checkout for test files (#2128).
+// chunk-inputs: **
 const run = (root) => spawnSync(process.execPath, [checker, "--root", root], { encoding: "utf8" });
 
 function passes(files) {

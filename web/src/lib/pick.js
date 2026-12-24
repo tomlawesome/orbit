@@ -77,5 +77,6 @@ export function dismissImportanceOffer() {
 /** An administrator's dismissal of the "No recovery bundle exported" line (#1508): the time now, saved on the server; it stops counting at the next completed key rotation. */
 export function dismissRecoveryBundleWarning() {
   picks += 1;
-  return save({ recoveryBundleWarningDismissedAt: new Date().toISOString() });
+  /* A failure is the row's to say: it stays where it is (#2131). */
+  return savePreferences({ recoveryBundleWarningDismissedAt: new Date().toISOString() });
 }

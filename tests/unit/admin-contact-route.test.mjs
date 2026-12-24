@@ -92,7 +92,7 @@ describe("GET /api/admin/contact", () => {
   it("answers 'settable, not yet set' under fixtures without the engine", async () => {
     vi.stubEnv("ORBIT_FIXTURES", "1");
     const response = await GET(getEvent());
-    expect(await response.json()).toEqual({ contact: { address: null, version: 1, updatedAt: null } });
+    expect(await response.json()).toEqual({ contact: { address: null, version: 1, updatedAt: "2026-08-13T12:00:00.000Z" } });
     expect(response.headers.get("cache-control")).toBe("no-store");
     expect(mocks.readInstanceContactSettings).not.toHaveBeenCalled();
   });

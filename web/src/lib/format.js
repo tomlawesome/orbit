@@ -153,6 +153,14 @@ export const longDate = (value, zone) =>
 export const monthOnly = (value, zone) => render(value, zone, { month: "long" });
 
 /**
+ * "28 December": a day as a sentence says it, the year left out.
+ *
+ * @param {string} value
+ * @param {string} [zone]
+ */
+export const dayMonthLong = (value, zone) => render(value, zone, { day: "numeric", month: "long" });
+
+/**
  * "Thu": the weekday, short.
  * @param {string} value
  * @param {string} [zone]
@@ -284,3 +292,10 @@ export const agoLong = (iso, now) => `${elapsed(iso, now)} ago`;
  * @returns {string}
  */
 export const todayIso = () => new Date().toLocaleDateString("en-CA");
+
+/**
+ * The calendar date of an instant in a zone, as YYYY-MM-DD: for telling
+ * whether two instants fall on the same day there.
+ * @param {string} instant @param {string} zone @returns {string}
+ */
+export const isoDayOf = (instant, zone) => new Date(instant).toLocaleDateString("en-CA", { timeZone: zone });

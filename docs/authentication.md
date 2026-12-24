@@ -20,9 +20,11 @@ Do it in this order:
    provider is still the configured one (`provider_still_configured`), because
    its next sign-in would link members to it again.
 2. **Remove the links under Administration.** Only the primary
-   administrator can do this, from the provider's row in the Sign-in
-   providers card under People; the row appears only once the provider is
-   off and members still have links to it. This deletes every member's link
+   administrator can do this. Open **Administration → People**. Under "Old
+   sign-in provider" the provider has a row with a **remove links…** button.
+   The row appears only once the provider is off and members still have links
+   to it. Other administrators see "Only <name>, the primary admin, can remove
+   these." instead of the button. This deletes every member's link
    to the old provider and signs out every session they started through it;
    password sessions stay. A member left with no password and no link to the
    configured provider has no way in, so each of them is emailed the usual
@@ -32,9 +34,10 @@ Do it in this order:
    their links go too, and the result lists them as disabled rather than
    waiting on a link.
    A mail that fails does not undo the removal: the result names who was not
-   mailed, with "send again" beside each. The action asks for your password
-   first, and the audit log records only counts. A primary administrator
-   with no password sets one in Settings first.
+   mailed, with **send again** beside each. The action asks you to confirm
+   ("Remove the links to …?"), with your password, and the audit log records only
+   counts. A primary administrator with no password sees "Set a password
+   first, in Settings, Sign-in methods" in place of the button.
 3. **Revoke or delete the client at the provider.**
 
 ## Claiming a fresh install
@@ -107,8 +110,8 @@ ask a second time.
 **Setup and recovery links are not challenged either — they are the factor.**
 Opening one sets a password and signs you in with no approval mail, which is
 also the way past a broken mailbox: if approval mail is not reaching somebody,
-an administrator sends them a new setup link (Administration → the person's
-row → "send a new setup link"), and that gets them in.
+an administrator sends them a new setup link (Administration → People → the person's
+row → **Send a new setup link**), and that gets them in.
 
 The link lasts ten minutes and works once. You can ask for another after a
 minute, and up to five in an hour; past that, the answer is to read the mail

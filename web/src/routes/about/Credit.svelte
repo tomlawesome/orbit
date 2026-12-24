@@ -21,6 +21,6 @@
 
 <div class="credit" id={entry.id}>
   <b>{title}</b>
-  <small>{entry.author ? `${entry.author} · ` : ""}{#each entry.licence as part, i (i)}{#if part.key}<!-- A same-page anchor to the Licences card, not a route. --><!-- eslint-disable-next-line svelte/no-navigation-without-resolve --><a href="#{licenceId(part.key)}">{part.text}</a>{:else}{part.text}{/if}{/each}{#if entry.sourceHost}{SEPARATOR}<a rel="external" href={entry.sourceUrl}>{entry.sourceHost}</a>{/if}</small>
+  <small>{entry.author ? `${entry.author} · ` : ""}{#each entry.licence as part, i (i)}{#if part.key}<!-- A same-page anchor to the Licences card, not a route. --><!-- eslint-disable-next-line svelte/no-navigation-without-resolve --><a href="#{licenceId(part.key)}">{part.text}</a>{:else}{part.text}{/if}{/each}{#if entry.sourceHost}{SEPARATOR}<a rel="external noreferrer" href={entry.sourceUrl}>{entry.sourceHost}</a>{/if}</small>
   {#if entry.changes}<small>changed: {entry.changes}</small>{/if}
 </div>

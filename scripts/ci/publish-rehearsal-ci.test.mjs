@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import { BATCH_EVENTS, OTHER_EVENTS, evaluate, verdictOf } from "../test-support/ci-simulate.mjs";
-import { effectiveRules, jobBlock, jobBlocks, jobNamesOf, ruleEntries, readCi } from "../test-support/gitlab-ci.mjs";
+import { effectiveRules, jobBlock, jobBlocks, ruleEntries, readCi } from "../test-support/gitlab-ci.mjs";
 
 /*
  * #1231, architecture ruling 2026-11-27 and its amendment (same day): the publish rehearsal is one job,
@@ -384,30 +384,6 @@ describe("the build jobs' lane and reach guards, with and without ORBIT_BUILD_FO
       const line = scriptItems(jobBlock(job, ci)).find((item) => item.trim() === `orbit_lane_admits ${job} || exit 0`);
       expect(line, `${job}: its lane check`).toBeDefined();
       const result = spawnSync("sh", ["-c", `${anchorText("reach_helpers")}\n${line}\necho REACHED`], {
-        encoding: "utf8",
-        timeout: 30_000,
-        env: { PATH: process.env.PATH, ORBIT_LANE: "ci", ORBIT_BUILD_FOR_REHEARSAL: "true" },
-      });
-      expect(result.stdout, job).toContain("skipped:");
-      expect(result.stdout, job).not.toContain("REACHED");
-    }
-  });
-
-  // #2128: `integration` is the integration chunk jobs (ci/chunks-jobs.yml). Their lane
-  // check is the gate at the head of their before_script, which readCi() writes out.
-  it("the integration chunks' lane gate still stops them in the ci lane, with the variable set", () => {
-    const names = jobNamesOf(ci).filter((name) => name.startsWith("test:integration:"));
-    expect(names.length).toBeGreaterThan(0);
-    for (const job of names) {
-      const lines = jobBlock(job, ci).split("\n");
-      const at = lines.findIndex((line) => /^ {2}before_script:\s*$/u.test(line));
-      expect(lines[at + 1], `${job}: its gate is the first before_script entry`).toBe("    - |");
-      const gate = [];
-      for (const line of lines.slice(at + 2)) {
-        if (!line.startsWith("      ")) break;
-        gate.push(line.slice(6));
-      }
-      const result = spawnSync("sh", ["-c", `CHUNK_KIND=integration\n${gate.join("\n")}\necho REACHED`], {
         encoding: "utf8",
         timeout: 30_000,
         env: { PATH: process.env.PATH, ORBIT_LANE: "ci", ORBIT_BUILD_FOR_REHEARSAL: "true" },

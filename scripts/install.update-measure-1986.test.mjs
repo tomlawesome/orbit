@@ -395,7 +395,7 @@ describe("install.sh --update: an interrupt while measuring is acted on at once 
     const result = await interruptedWhileMeasuring(signal);
     expect(result.started, "the signal was sent while the one-off hung").toBe(true);
     expect(result.elapsedMs, "ended within a few seconds, with no time limit to wait for").toBeLessThan(8000);
-    expect(result.code).toBe(status);
+    expect(result.code, `${result.stdout}\n${result.stderr}`).toBe(status);
     const name = oneOffName(measureCall(result.calls));
     expect(name, "the measuring one-off was named").toBeTruthy();
     expect(removals(result.calls)).toEqual([`docker rm -f ${name}`]);
@@ -415,7 +415,7 @@ describe("an interrupt while measuring an update the menu chose (#2001)", () => 
   ])("%s: the one-off is stopped and removed, the exit status is the signal's, the choosing run was the only engine run, nothing changed", async (signal, status) => {
     const result = await interruptedWhileMeasuring(signal, ["--plain"], { FAKE_AUTO_PLAN_RESOLVES: "update" });
     expect(result.started, "the signal was sent while the one-off hung").toBe(true);
-    expect(result.code).toBe(status);
+    expect(result.code, `${result.stdout}\n${result.stderr}`).toBe(status);
     const name = oneOffName(measureCall(result.calls));
     expect(name, "the measuring one-off was named").toBeTruthy();
     expect(removals(result.calls)).toEqual([`docker rm -f ${name}`]);

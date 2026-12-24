@@ -48,10 +48,11 @@ household screen.
 ![The create form in the belong card's drawer: a name, a time zone and a currency, with a note that four sections come to start](images/first-run-sections-step.png)
 
 Instance administrators can see every household and add any person to any
-household. The People card in Administration shows each person as "admin",
-"user" or "primary admin". To make someone an administrator, press "give admin
-access…" on their row (on a phone, open the row and tap "make admin"); to take
-it away, press "remove admin access…" ("remove admin" on a phone). Orbit asks
+household: open a person's card under **Administration → People** and press
+**Place in a system**. The list under People marks each administrator "admin"
+or "primary admin". To make someone an administrator, open their row and press
+**Give admin access**; to take it away, press **Remove admin access**. It is
+the same on a phone. Orbit asks
 for your current password first, or sends you back to your identity provider
 if you sign in only through one. The primary administrator's access cannot be
 removed, you cannot remove your own, and a disabled account has to be enabled
@@ -217,9 +218,9 @@ including what to do if putting the old version back cannot finish.
    your identity provider.
 2. Set up email. Password sign-ins are approved by an emailed link (see
    [Authentication](authentication.md#every-password-sign-in-is-approved-by-email)),
-   and reminders go by email too. The administration screen's
-   [provider tests](administrator-operations.md#provider-tests) check the
-   connection.
+   and reminders go by email too. The **test this mailbox** and **test outgoing mail** buttons under
+   **Administration → Mail** (the [provider tests](administrator-operations.md#provider-tests))
+   check the connection.
 3. Schedule `bash scripts/backup.sh`, keep copies off this machine, and try
    a restore. [Upgrades and backups](upgrades-and-backups.md) shows how to back
    up, check and restore.

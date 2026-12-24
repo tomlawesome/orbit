@@ -31,10 +31,12 @@ const before = Object.fromEntries(Object.entries(OTHER_EVENTS).map(([event, env]
 const STATIC_CHECKS = ["flake_check", "gitleaks", "private-details"];
 
 // #1776 (owner 14a): a batch merge request also runs the unit tests, and whatever
-// they need. Since #2128 the unit tests are the node chunk jobs (ci/chunks-jobs.yml)
-// and `fast_coverage` needs exactly the ones that write coverage, so its closure
-// stands where `fast`'s did. Read from the file, so a changed `needs:` is followed.
+// they need. Since #2128 step 3 the unit tests run in the child pipeline of
+// `chunks:run`, which `fast_coverage` needs, so its closure stands where `fast`'s
+// did. Read from the file, so a changed `needs:` is followed.
 function needsOf(name, text) {
+  // A need on a job the file does not define has no needs of its own to follow.
+  if (!jobNamesOf(text).includes(name)) return [];
   const block = jobBlock(name, text);
   const m = /^ {2}needs:\s*(\[\])?\s*\n((?: {4}.*\n?)*)/mu.exec(block);
   if (!m || m[1]) return [];
@@ -55,7 +57,10 @@ const FAST_NEEDS = [...closureOf("fast_coverage", ci)];
 // batch merge request it sees a narrowed run and stops at once.
 // #2128 gate 2: `chunks_inputs_check` runs wherever a chunk runs, so a stale
 // chunk manifest cannot reach a batch unchecked.
-const BATCH_JOBS = [...STATIC_CHECKS, "chunks_inputs_check", "fast_checks", "fast_coverage", ...FAST_NEEDS].sort();
+// #2128: `test_image` too, but only when its Dockerfile changed (the simulated
+// diff matches every path): the change is finished with the digests it pushes.
+// Step 3: `chunks:plan` and `chunks:run` carry fast_coverage's rules, so they run too.
+const BATCH_JOBS = [...new Set([...STATIC_CHECKS, "chunks_inputs_check", "chunks:plan", "fast_checks", "fast_coverage", "test_image", ...FAST_NEEDS])].sort();
 
 describe("a merge request into a batch branch (#1720)", () => {
   for (const [event, env] of Object.entries(BATCH_EVENTS)) {
@@ -65,9 +70,10 @@ describe("a merge request into a batch branch (#1720)", () => {
       expect(variables).toMatchObject({ BATCH_INTAKE: "true" });
     });
 
-    it(`${event}: runs exactly the static checks, the node chunks and what they need, automatically (#1776)`, () => {
+    it(`${event}: runs exactly the static checks, the chunk run and what it needs, automatically (#1776, #2128)`, () => {
       expect(FAST_NEEDS, "fast_coverage needs classify").toContain("classify");
-      expect(FAST_NEEDS.filter((name) => name.startsWith("test:node:")).length, "fast_coverage needs the coverage-writing chunks").toBeGreaterThan(10);
+      expect(FAST_NEEDS, "fast_coverage needs the chunk run, which holds the unit tests").toContain("chunks:run");
+      expect(FAST_NEEDS.filter((name) => name.startsWith("test:")), "no chunk job is in the main pipeline").toEqual([]);
       const { jobs } = pipelineOf(env, ci, templates);
       expect(Object.keys(jobs).sort()).toEqual(BATCH_JOBS);
       for (const name of BATCH_JOBS) expect(jobs[name], name).toBe("run");
@@ -141,14 +147,16 @@ describe("the rule is documented (#1720)", () => {
     expect(Math.abs(at1720 - at113), "the #1720 note sits beside the #113 rule").toBeLessThan(3000);
   });
 
-  it("in docs/releasing.md: a batch merge request runs the static checks and the test:node chunks (#1776, #2128)", () => {
+  it("in docs/releasing.md: a batch merge request runs the static checks and the tests whose inputs changed (#1776, #2128)", () => {
     const page = readFileSync(new URL("../../docs/releasing.md", import.meta.url), "utf8");
     const doc = page.replace(/\s+/gu, " ");
     expect(doc).toMatch(/#1720/u);
     expect(doc).toMatch(/#1776/u);
     // Only the bullet about batch merge requests counts: the page names the chunks elsewhere too.
     const [bullet = ""] = /^- A merge request into `batch-a` or `batch-b` runs .*\n(?: {2}.*\n)*/mu.exec(page) ?? [];
-    expect(bullet.replace(/\s+/gu, " ")).toContain("every `test:node:*` chunk except `test:node:docker`, with the `classify` job they need");
+    // Step 3: chunks of every kind run there when their inputs changed, in chunks:run's child pipeline.
+    expect(bullet.replace(/\s+/gu, " ")).toMatch(/the tests whose inputs changed \(`chunks:plan`, `chunks:run`, `fast_coverage`; #2128\), with the `classify` job they need/u);
+    expect(bullet, "no chunk is a job of the main pipeline").not.toMatch(/`test:(node|integration)/u);
     expect(bullet, "the `fast` job is gone").not.toContain("`fast`");
     expect(doc).toMatch(/`batch-a`/u);
     expect(doc).toMatch(/`batch-b`/u);

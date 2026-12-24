@@ -136,7 +136,7 @@ test.describe("reduced motion", () => {
     /** @type {string[]} */
     const problems = [];
     /* The fixture states for /create and /administration wait for pocket-only
-       elements (`#pocket-entry`, `.ad-pocket`), so a desk takes their address. */
+       elements (`#pocket-entry`, administration's list), so a desk takes their address. */
     const routes = [
       { path: "/home", state: "rest" },
       { path: "/inbox", state: "rest" },

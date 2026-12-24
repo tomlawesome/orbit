@@ -149,24 +149,23 @@ For a promotion into `preview` (`--target preview`):
   three stable tags on GitLab.
 - `slow-gates-green`: on the newest `dev` pipeline (nightly or merge request)
   whose commit has the same tree as the source branch and that ran them,
-  `screens_chromium`, `smoke`, every `test:node:*` chunk except
-  `test:node:docker`, and `fast_coverage` (the
-  coverage floors and headroom, measured on the merged chunks since #1933) are
+  `screens_chromium`, `smoke` and `fast_coverage` (which runs after every unit
+  and integration test, and holds the coverage floors and headroom) are
   green and no `rig_*` job failed. A gate job whose log has a line starting
   `skipped: ` (a lane, the system gate or the nightly stopped it, though GitLab
   shows it as success), or whose log cannot be read or is over the size cap,
   does not count as run, and the check looks at an older pipeline. A browser
   gate or `rig_*` job that failed with `allow_failure` true (the quarantine
   exit 3) counts as passed, and the result names it as passed with quarantined
-  failures; those chunks and `fast_coverage` get no such pass. The browser gates (`screens_chromium` and
+  failures; `fast_coverage` gets no such pass. The browser gates (`screens_chromium` and
   `smoke`) may instead stand on an earlier `dev` pipeline from the last 7 days
   when every file changed since it is one the browsers cannot see
   ([ADR-0050](adr/0050-readiness-accepts-earlier-browser-run.md)); a merged
   landing's merge request pipeline into `dev` counts for that too when its
   commit is an ancestor of the source
   ([ADR-0051](adr/0051-readiness-accepts-release-landing-pipeline.md)). Both
-  lists of pipelines are read back over the whole 7 days, up to 200 each. The
-  same chunks and `fast_coverage` still need a pipeline on
+  lists of pipelines are read back over the whole 7 days, up to 200 each.
+  `fast_coverage` still needs a pipeline on
   exactly the source tree. With none, it says which pipeline to run first.
 
   The release landing is the usual evidence (#2122; interim until the #2128
@@ -288,10 +287,13 @@ record names each one's evidence:
   `repair_journeys`.
 - After every promotion, back-merge (`preview` into `dev`, `main` into
   `preview`), and an empty back-merge MR runs only `backmerge-check` (#1698).
+  The push after an empty `main` -> `preview` back-merge publishes nothing
+  either: see "The push after an empty back-merge" below.
 - A merge request into `batch-a` or `batch-b` runs the static checks,
-  `gitleaks`, `private-details` and `flake_check` (#1720), and the unit tests,
-  every `test:node:*` chunk except `test:node:docker`, with the `classify` job
-  they need (#1776, owner 14a, 2026-11-07): about 11 to 12 minutes, so a batch never takes in a failing unit test unseen.
+  `gitleaks`, `private-details` and `flake_check` (#1720), and the
+  tests whose inputs changed (`chunks:plan`, `chunks:run`, `fast_coverage`; #2128),
+  with the `classify` job they need (#1776, owner 14a, 2026-11-07), so a batch
+  never takes in a failing unit test unseen.
   The batch's own merge request into `dev`, after its audit, runs the full
   pipeline, so nothing reaches `dev` untested. "Pipelines must succeed" still
   holds: the small pipeline is what lets the batch merge request merge.
@@ -325,7 +327,10 @@ gate and it signs the evidence; the steps after it only avoid repeating that.
    any error, runs the full lane. The gate never fails the pipeline.
 3. **If promoted,** every test, build and publish job ends at the top of its
    script, before any reuse evidence is written, except `gitleaks`,
-   `private-details`, `flake_check` and `publish_channel`. `handoff_to_github` is not re-run.
+   `private-details`, `flake_check` and `publish_channel`. `handoff_to_github`
+   only tells GitHub there is nothing to publish, and `record_image` ends with
+   exit code 86, shown as an allowed failure, so the next push does not take it
+   for a recorded build (#2127).
    Nothing new is signed, no `sha-<merge commit>` tag is made and no new release
    manifest is written. `publish_channel` moves the GitLab `preview` tag to the
    hotfix image: it finds the tested commit as promote-stable does (the second
@@ -338,19 +343,37 @@ gate and it signs the evidence; the steps after it only avoid repeating that.
    `imageDigest` to equal the digest being promoted, and checks its `updateFrom`
    (#2097); on a rerun (the release's tag already exists) that check compares
    against the stable tags from before the release's own tag (#2107). GHCR's
-   `preview` already moved on the hotfix push, so nothing is done there.
+   `preview` is not moved here: that is the job of the hotfix push's own GitHub
+   run. What the merge's run checks is under "The release handoff".
 4. **Merge `preview` into `main`.** `promote_stable` follows identical-tree
    second parents up to three hops: `main`, then the preview merge commit (no
-   image), then the hotfix tip (the image). For a `hotfix/*` source,
-   `promote-stable` finds the signed release manifest by commit, not by
-   branch: it looks up the tested commit's pipeline and fetches the manifest
-   from its successful `record_image` job, because a hotfix branch is deleted
-   when it merges.
+   image), then the hotfix tip (the image). `promote-stable` finds the
+   signed release manifest by commit, not by branch, for every source: it looks
+   up the tested commit's pipeline and fetches the manifest from its successful
+   `record_image` job. A hotfix branch is deleted when it merges, and the newest
+   `preview` pipeline has no manifest after an empty back-merge.
 5. **Back-merge `preview` into `dev`.** If it changes any file it runs `smoke`,
    `smoke_webkit`, `smoke_webkit_mobile`, `acceptance`, `repair_journeys` and
    `screens_chromium`, the suites the hotfix skipped. A failure files the same
    issue, titled for the back-merge and naming its merge request and head commit (`nightly_report`, the existing token); it never touches the nightly issue. An
    empty back-merge still runs only `backmerge-check`.
+
+### The push after an empty back-merge (#2127)
+
+Merging `main` back into `preview` after a release usually changes no file. On
+that push `hotfix_promotion_gate` also asks whether `preview` already published
+these files, and says yes only if all of these hold:
+
+- HEAD is a merge with two parents, and both have HEAD's tree;
+- the GitLab registry's `:preview` image was built from `preview` or `hotfix/*`,
+  from a commit in HEAD's history with HEAD's tree;
+- that commit's `sha-` tag names the same image; and
+- `scripts/ci/verify-validation-evidence.sh` accepts its evidence, so an image
+  tested over seven days ago is built and tested again.
+
+Then the push ends as a promoted hotfix's does, and `publish_channel` ends too:
+`:preview` keeps naming the tested image, so a `promote_stable` not yet pressed
+still works. Any other case, or any error, runs the full lane.
 
 ## Automatic preview version
 
@@ -526,6 +549,36 @@ The job is not allowed to fail: a build GitHub cannot publish is not
 releasable, and this is where that shows. It fails at once, naming the
 variable, if `GITHUB_HANDOFF_TOKEN` or `GITHUB_HANDOFF_REPO` is unset.
 
+After a merged hotfix or an empty back-merge there is nothing to publish
+(#2127). The job then hands over one file, `already-published.json`
+(`scripts/ci/handoff-already-published.sh`). GitHub's `wait` job checks that the
+commit really is a two-parent merge holding exactly the files of the branch it
+merged, and that GHCR's `:preview` image was built from the same files. The
+earlier build's own GitHub run may still be going, so it waits for that within
+its two hours. If a newer commit with other files has reached `preview`
+meanwhile, that commit's run owns the tag and this one accepts; GitHub must
+say that the newer commit descends from this one. Then the run
+ends green with `publish` skipped. A push GitLab does build sends no such file,
+so its publish is not skipped.
+
+Known limit: nothing here checks that the newer commit's run published. If that
+run was skipped or cancelled, this one is still green while `:preview` holds an
+older build. Rerun the newer commit's run.
+
+If it ends red saying GHCR's preview image is still another build, look at the
+commit it names:
+
+- **An older one:** the earlier build's own GitHub run failed. Rerun that one
+  first, then this one. If it was a hotfix whose branch is already deleted,
+  restore the branch at the same commit first, pushing it to GitLab with
+  `git push -o ci.skip`: without the branch the run cannot move `:preview`, and
+  a plain push starts a GitLab pipeline that can move the digest.
+- **A newer hotfix, published before it was merged:** nothing failed. Leave
+  `:preview` alone, and do not rerun the earlier build, which would move it back.
+
+If it says instead that GHCR or GitHub could not be read, that says nothing about
+the earlier build: rerun this run.
+
 The handoff release is only the carrier, not a trust anchor: anyone can read
 it, and each file must be under 2 GiB. Trust stays in the key:
 
@@ -556,7 +609,11 @@ it, and each file must be under 2 GiB. Trust stays in the key:
   job holds the group, never cancelling, and covers only the GHCR writes; it
   loads the handoff itself. Just before the channel tag moves,
   `scripts/ci/github-channel-tags.sh` gives `:preview` to a commit that is the
-  branch head or has the head's tree (a back-merge that changed no file); a
+  branch head or has the head's tree (a back-merge that changed no file),
+  unless `:preview` already names the image of `sha-<head>` (#2134): the head's
+  own run has moved it, so that late run gets its `sha-` tag only, with a
+  workflow warning. GHCR is asked with `crane digest`; only "not found" counts
+  as no image, and any other failure stops the step before a tag is chosen. A
   different head tree gets the `sha-` tag only, with a workflow warning.
 - `release-on-tag.yml` takes the launcher archives, manifest and `.sig` from
   the same handoff release, read-only, and runs every check it ran before.
@@ -783,7 +840,10 @@ after a rotation.
 
 `record_image` also saves the build before this one, its signed release
 manifest and signature, as `.orbit-supply-chain/previous/`, so the launcher's
-live update test can find the previous preview build by branch.
+live update test can find the previous preview build by branch. After an empty
+back-merge or a merged hotfix the newest `preview` pipeline recorded no build
+(#2127), so a lookup by branch finds nothing until the next build; use the job
+ids of the last pipeline whose `record_image` passed.
 `scripts/ci/carry-previous-release.sh` does it in two calls. `--prepare` runs
 before the image is pushed: it finds the predecessor, fetches its manifest and
 signature, verifies them against `cosign.pub` and stages them, so a failure
@@ -1002,8 +1062,7 @@ list the matrix uses (#1667), and the installer allows an update only from a
 release `updateFrom` names; it refuses any other and names the release to
 update to first. Retracted tags are in neither list. `record_image` needs the
 tags fetched to write them. `promote_stable` downloads the signed manifest of
-the build it promotes (the newest `record_image` copy on the tested branch, or
-on a hotfix the tested commit's), checks its signature, requires its
+the build it promotes (from the tested commit's own pipeline), checks its signature, requires its
 `imageDigest` to be the promoted digest, and refuses when its `updateFrom` is
 no longer the newest three stable tags less blocked ones, when its
 `blockedFrom` is not the stops of the blocked releases among the tags, or when
@@ -1349,6 +1408,10 @@ What each side reads:
 | Orbit | `orbit-launcher_linux_amd64.tar.gz`, `orbit-launcher_linux_arm64.tar.gz` | `build_launcher`, built from the pinned tag |
 | Launcher | `orbit-release-manifest.json` | the `record_image` job artifact of the `preview` pipeline (`.orbit-supply-chain/orbit-release-manifest.json`) |
 | Launcher | `orbit-release-manifest.json.sig` | the `sign_evidence` job artifact of the same pipeline (`.orbit-supply-chain/orbit-release-manifest.json.sig`) |
+
+"The `preview` pipeline" is the newest one whose `record_image` job passed: after
+an empty back-merge or a merged hotfix the newest pipeline has neither file
+(#2127).
 
 The launcher never needs an Orbit release to tag, and Orbit never needs a
 launcher run to promote: the launcher's proof follows the preview run rather

@@ -1,31 +1,27 @@
 import { expect, test } from "@playwright/test";
-import { APP, SIGNED_IN, openRow, settle } from "./pocket-states.js";
+import { APP, SIGNED_IN, settle } from "./pocket-states.js";
 
 /* Same app the fidelity gate photographs (playwright.config.js webServer). */
 
 /*
- * ADMINISTRATION ON A PHONE (#1123, proposal §2.12 and §2.11; owner decisions
- * §25 and §19; review round §1.1, §2.6), in a real browser at 390x844 with
- * touch on. What the page shows and what its acts are called (rows shut at
- * rest and a tap opens them, disable arming, a system on the clock, a failed
- * document job, row meta, alerts and the jump strip, the invite sheet) are
- * proved on the mounted page in tests/unit/pocket-administration.test.mjs
- * (#1613, ADR-0039). What stays here needs computed style or geometry:
- *   · every shared text field is 16px (20px at extra-large), so iOS Safari
- *     does not zoom on focus
- *   · the opened row's three acts fit at 360
+ * ADMINISTRATION ON A PHONE (#1123, redesigned by #2131), in a real browser
+ * at 390x844 with touch on. What the page says and does is proved in
+ * tests/unit/administration-*-2131.test.mjs and web/tests/rig/
+ * v19-administration-*-2131.spec.js. What stays here needs computed style or
+ * geometry:
+ *   · every text field is 16px (20px at extra-large), so iOS Safari does not
+ *     zoom on focus
+ *   · an opened person's actions fit at 360
  */
 test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
 /** @param {import("@playwright/test").Page} page */
 async function open(page) {
   await page.goto(`${APP}/administration`, { waitUntil: "load" });
-  await page.waitForSelector(".ad-pocket [data-ad=people] .p-row");
+  await page.getByRole("button", { name: /^People/ }).click();
+  await expect(page.getByRole("button", { name: /^Emma Harlow/ })).toBeVisible();
   await settle(page);
 }
-
-/** @param {import("@playwright/test").Page} page @param {string} scope @param {string} text */
-const row = (page, scope, text) => page.locator(`${scope} .p-row`, { hasText: text }).first();
 
 /*
  * A text field is 16px or more at the standard text size, so iOS Safari does
@@ -41,11 +37,12 @@ async function fieldSizesAt(page, selector, size) {
 test("every shared text field is 16px at standard text size, 20px at extra-large", async ({ page }) => {
   await open(page);
   await page.getByRole("button", { name: "invite someone" }).click();
-  await expect(page.getByRole("dialog", { name: "Invite someone" })).toBeVisible();
-  const standard = await fieldSizesAt(page, ".p-input", "standard");
-  expect(standard.length, "the screen shows .p-input fields").toBeGreaterThan(0);
+  await expect(page.getByLabel("Their email")).toBeVisible();
+  const FIELDS = "form input:visible, form select:visible";
+  const standard = await fieldSizesAt(page, FIELDS, "standard");
+  expect(standard.length, "the form shows its fields").toBeGreaterThan(0);
   expect(standard.filter((px) => !(px >= 16)), `sizes at standard: ${standard}`).toEqual([]);
-  const extra = await fieldSizesAt(page, ".p-input", "extra-large");
+  const extra = await fieldSizesAt(page, FIELDS, "extra-large");
   expect(extra.filter((px) => !(px >= 20)), `sizes at extra-large: ${extra}`).toEqual([]);
 });
 
@@ -62,20 +59,18 @@ test("settings' password field is 16px at standard text size, 20px at extra-larg
   expect(extra.filter((px) => !(px >= 20)), `sizes at extra-large: ${extra}`).toEqual([]);
 });
 
-/* The panel is tightest at 360: three acts must still sit wholly on the row
-   once opened, none spilling past its edge. */
+/* The card is tightest at 360: every action must still sit wholly inside it. */
 test.describe("at 360", () => {
   test.use({ viewport: { width: 360, height: 780 } });
-  test("people's three acts fit the opened row", async ({ page }) => {
+  test("an opened person's actions fit their page", async ({ page }) => {
     await open(page);
-    await expect(page.locator(".ad-pocket [data-row-panel]:not([hidden])")).toHaveCount(0);
-    const emma = row(page, "[data-ad=people]", "Emma Harlow");
-    await openRow(page, emma);
-    await expect(emma.getByRole("button", { name: "Place Emma Harlow in a system" })).toBeVisible();
-    await expect(emma.getByRole("button", { name: "Send Emma Harlow a new setup link" })).toBeVisible();
-    await expect(emma.getByRole("button", { name: "Disable Emma Harlow" })).toBeVisible();
-    const spill = await emma.locator("[data-row-acts]").evaluate((tray) =>
-      [...tray.querySelectorAll("button")].some((b) => b.getBoundingClientRect().right > tray.getBoundingClientRect().right + 0.5));
-    expect(spill).toBe(false);
+    await page.getByRole("button", { name: /^Emma Harlow/ }).click();
+    const card = page.getByRole("complementary", { name: "Emma Harlow" });
+    for (const name of [/^Place in a system/, /^Send a new setup link/, /^Disable/]) {
+      const box = await card.getByRole("button", { name }).boundingBox();
+      expect(box, String(name)).not.toBeNull();
+      expect((box?.x ?? 0) + (box?.width ?? 999), String(name)).toBeLessThanOrEqual(360);
+      expect(box?.x ?? -1, String(name)).toBeGreaterThanOrEqual(0);
+    }
   });
 });

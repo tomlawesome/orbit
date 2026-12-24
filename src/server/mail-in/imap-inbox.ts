@@ -248,7 +248,7 @@ export async function listImapInbox(userId: string) {
   // read does: an `approving` receipt is in the "still reading" lane, which
   // never opens the card, so nothing else would reach an abandoned one.
   await reclaimAbandonedMailboxApproval(getDb(), { userId });
-  const filedAt = sql<Date | null>`coalesce(${imapIngestionMessages.approvedAt}, ${imapIngestionMessages.approvalStartedAt})`;
+  const filedAt = sql<Date | null>`coalesce(${imapIngestionMessages.approvedAt}, ${imapIngestionMessages.approvalStartedAt})`.mapWith(imapIngestionMessages.approvedAt);
   const [receipts, choices, attachmentRows, filedRows] = await Promise.all([
     getDb().select({
       id: imapIngestionMessages.id,
