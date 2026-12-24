@@ -117,9 +117,9 @@ export function api(
  * The handler receives the session it already had to establish, so no route
  * reads it twice.
  *
- * A harness answers before any of that, exactly as `read`'s does: the
- * pre-attachment document routes (#1245) use it so the fixture harness's
- * create form reads a file without an engine, or a session, behind it.
+ * A harness answers before any of that, exactly as `read`'s does. The
+ * router passes it in, no route opts in: the create form's document routes
+ * (#1245) read a file without an engine, or a session, behind them.
  */
 export function write(
   handler: (event: ApiEvent, session: AuthenticatedSession) => Answer,

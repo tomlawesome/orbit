@@ -22,7 +22,7 @@ import { describe, expect, it } from "vitest";
  *    them yet (the subscribe control is #763), but the back end works and the
  *    routes are not to be dropped for being unreferenced today.
  *
- * The list is all 46 families, not the 24 ported first. ADR-0012's amendment
+ * The list is every family, not the 24 ported first. ADR-0012's amendment
  * was clarified by the owner on 2026-09-03: the cut keeps what the new front
  * end NEEDS, not what it currently calls, and a working back end whose screen
  * is merely undrawn is needed -- #410 defers sixteen such surfaces to M9
