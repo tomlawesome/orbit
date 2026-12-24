@@ -45,6 +45,9 @@ function event(path, params) {
    admin-systems-route.test.mjs for why a copy imported at the top would turn
    every refusal into a 500. */
 async function routes() {
+  // First, alone: Vitest registers the vi.mock calls during the first import, and
+  // another started at the same moment can load the real modules instead.
+  await import("orbit/lib/app-error");
   const [stored, staged, errors] = await Promise.all([
     import("../../web/src/routes/api/documents/[documentId]/preview/+server.js"),
     import("../../src/server/http/routes/imap-inbox/[receiptId]/attachments/[attachmentId]/preview.ts"),

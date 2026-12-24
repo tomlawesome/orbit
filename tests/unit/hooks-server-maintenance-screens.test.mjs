@@ -173,7 +173,7 @@ describe("hooks.server handle: screens during a maintenance window (#526)", () =
   }, COLD_IMPORT_TIMEOUT_MS);
 
   it("leaves the API to its own guard and envelope: the hook does not intercept /api/*", async () => {
-    const { event, resolve, response } = await handleRoute("/api/workspace");
+    const { event, resolve, response } = await handleRoute("/api/auth/session");
 
     expect(response.status).toBe(200);
     expect(await response.text()).toBe(PAGE_HTML);

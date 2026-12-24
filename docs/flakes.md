@@ -1374,4 +1374,4 @@ timeout on this one case rather than a global raise.
 
 ## tests/unit/whats-new-routes.test.mjs "GET /api/whats-new > answers the engine's { version, releases }, no-store, for the session's own user and the running version" (host)
 
-- 2026-12-23 · e6a0832de (#1326) · local, full coverage run, load average about 50 · failed after 1.8 s, not a timeout; the run was killed at its two-hour limit before it printed the error, so the cause is unknown. Passed alone, six times with coverage, and in a full run of the unit tests on 65c5506cd. First sighting.
+- 2026-12-23 · e6a0832de (#1326) · local, full coverage run, load average about 50 · failed after 1.8 s, not a timeout; the run was killed at its two-hour limit before it printed the error, so the cause is unknown. Passed alone, six times with coverage, and in a full run of the unit tests on 65c5506cd. First sighting. Probable cause, found on 2026-12-24 in document-preview-page-route, which failed in 3 of 5 runs: several first imports started at once, before Vitest had registered the mocks. This file had the same shape and was changed with it; delete this heading if it stays quiet.

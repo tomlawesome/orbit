@@ -35,7 +35,9 @@
  * `item.upsert` and `sections.replace` are kept; the cookie holds a few items
  * and drops the oldest past its size.
  *
- * Fixture routes only: every caller runs behind `fixturesRequested()`.
+ * Fixture routes only: every caller runs behind `fixturesRequested()`, or is an
+ * entry of fixture-routes.js, which hooks.server.js hands to the engine only
+ * when `ORBIT_FIXTURES` is "1".
  */
 import { parseWorkspaceCommand } from "orbit/lib/workspace";
 

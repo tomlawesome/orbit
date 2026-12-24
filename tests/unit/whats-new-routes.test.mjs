@@ -38,6 +38,9 @@ const post = (body) => event("/api/whats-new/dismiss", {
 });
 
 async function routes() {
+  // First, alone: Vitest registers the vi.mock calls during the first import, and
+  // another started at the same moment can load the real modules instead.
+  await import("orbit/lib/errors");
   const [read, dismiss, errors, authErrors] = await Promise.all([
     import("../../src/server/http/routes/whats-new.ts"),
     import("../../src/server/http/routes/whats-new/dismiss.ts"),
