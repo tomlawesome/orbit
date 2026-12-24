@@ -109,7 +109,11 @@ beforeEach(() => {
     `ORBIT_INPUTS_RIG_WEBKIT_2_4=${KEY}`,
     `ORBIT_INPUTS_RIG_WEBKIT_3_4=${KEY}`,
     `ORBIT_INPUTS_RIG_WEBKIT_4_4=${KEY}`,
+    // #2163: screens_chromium is three chunks, each with its own variable.
     `ORBIT_INPUTS_SCREENS_CHROMIUM=${KEY}`,
+    `ORBIT_INPUTS_SCREENS_CHROMIUM_1_3=${KEY}`,
+    `ORBIT_INPUTS_SCREENS_CHROMIUM_2_3=${KEY}`,
+    `ORBIT_INPUTS_SCREENS_CHROMIUM_3_3=${KEY}`,
     `ORBIT_SOURCE_SMOKE=${SOURCE}`,
     "",
   ].join("\n"));
@@ -642,14 +646,44 @@ describe("sharded candidates (#1546)", () => {
   });
 
   it("still looks up an unsharded candidate by its own name", async () => {
+    // #2163: screens_chromium is sharded now; fast_checks is one that is not.
     await start({
-      pipelines: [{ id: 299, ref: "dev", jobs: [shardPass(9501, "screens_chromium")] }],
-      evidence: evidenceFor(9501, "screens-chromium"),
+      pipelines: [{ id: 299, ref: "dev", jobs: [shardPass(9501, "fast_checks")] }],
+      evidence: evidenceFor(9501, "fast-checks"),
     });
 
     await run({ env: environment(), envFile, now: NOW, log });
 
-    expect(emitted()).toContain("ORBIT_REUSE_SCREENS_CHROMIUM=9501");
-    expect(lines()).toContain("screens_chromium: stands on job 9501 from pipeline 299");
+    expect(emitted()).toContain("ORBIT_REUSE_FAST_CHECKS=9501");
+    expect(lines()).toContain("fast_checks: stands on job 9501 from pipeline 299");
+  });
+
+  // #2163 point 10: each screens_chromium chunk reads and reuses its own evidence, under its own name.
+  it("stands on one screens_chromium chunk's pass for that chunk only, and runs the other two", async () => {
+    await start({
+      pipelines: [{ id: 299, ref: "dev", jobs: [shardPass(9601, "screens_chromium 2/3")] }],
+      evidence: evidenceFor(9601, "screens-chromium-2-3"),
+    });
+
+    await run({ env: environment(), envFile, now: NOW, log });
+
+    expect(emitted()).toContain("ORBIT_REUSE_SCREENS_CHROMIUM_2_3=9601");
+    expect(emitted()).not.toMatch(/ORBIT_REUSE_SCREENS_CHROMIUM_1_3|ORBIT_REUSE_SCREENS_CHROMIUM_3_3|ORBIT_REUSE_SCREENS_CHROMIUM=/u);
+    expect(lines()).toContain("screens_chromium 2/3: stands on job 9601 from pipeline 299");
+    expect(lines()).toContain("screens_chromium 1/3: runs");
+    expect(lines()).toContain("screens_chromium 3/3: runs");
+    expect(seen.paths).toContain("/api/v4/projects/49/jobs/9601/artifacts/ci-evidence/screens-chromium-2-3.json");
+  });
+
+  it("does not let the old single screens_chromium job's pass stand for any chunk", async () => {
+    await start({
+      pipelines: [{ id: 299, ref: "dev", jobs: [shardPass(9602, "screens_chromium")] }],
+      evidence: evidenceFor(9602, "screens-chromium"),
+    });
+
+    await run({ env: environment(), envFile, now: NOW, log });
+
+    expect(emitted()).not.toMatch(/ORBIT_REUSE_SCREENS_CHROMIUM/u);
+    for (const n of [1, 2, 3]) expect(lines()).toContain(`screens_chromium ${n}/3: runs`);
   });
 });
