@@ -15,11 +15,18 @@ import { INBOX_FIXTURE } from "../../web/src/lib/data/fixtures/inbox.js";
 import { INVITATIONS_FIXTURE, MEMBERS_FIXTURE } from "../../web/src/lib/data/fixtures/household.js";
 import { RELAY_FIXTURE } from "../../web/src/lib/data/fixtures/relay.js";
 import { REMINDERS_FIXTURE, SENT_LATELY_FIXTURE } from "../../web/src/lib/data/fixtures/settings.js";
-import { WORKSPACE_FIXTURE, WORKSPACE_FIXTURE_TODAY } from "../../web/src/lib/data/fixtures/workspace.js";
-import { placeholderPageSvg } from "../../web/src/lib/server/document-content-fixture.js";
+import {
+  ARCHIVED_DOCUMENTS_FIXTURE,
+  ARCHIVED_ITEM_FIXTURE,
+  DOCUMENTS_FIXTURE,
+  PROVING_DOCUMENTS_FIXTURE,
+  WORKSPACE_FIXTURE,
+  WORKSPACE_FIXTURE_TODAY,
+} from "../../web/src/lib/data/fixtures/workspace.js";
+import { placeholderDownloadBytes, placeholderPageSvg } from "../../web/src/lib/server/document-content-fixture.js";
 import { fixtureRoutes, harness } from "../../web/src/lib/server/fixture-routes.js";
 
-/* The collaborators of the fourteen routes of slice 3, and the three checks the
+/* The collaborators of the routes of slices 3 and 4, and the three checks the
    wrapper puts in front of a handler. Mocked at their module boundary, as the
    routes' own tests do, so a call that reaches one shows in `calls`. */
 const mocks = vi.hoisted(() => {
@@ -30,6 +37,11 @@ const mocks = vi.hoisted(() => {
     "listJoinRequests", "createJoinRequest", "decideJoinRequest",
     "listHouseholdInvitations", "sendHouseholdInvitation", "withdrawHouseholdInvitation",
     "requestHouseholdDeletion", "hardDeleteHousehold", "restoreHousehold", "pushPublicKey",
+    "openDocumentDownload", "uploadItemDocument", "listItemDocuments", "requestDocumentDeletion", "restoreDocument",
+    "readDocumentPagePreview", "previewItemDocument", "inspectItemDocument", "requireRecentAuthentication", "notifyExportWorker",
+    "authorizeDirectReviewedUpload", "completeDirectReviewedUpload", "markDirectReviewedUploadRecoverable", "recordDirectReviewedUploadPending",
+    "openPortableArchiveDownload", "previewPortableImport", "requirePortableArchiveAccess", "importPortableArchive", "inspectPortableArchiveUpload",
+    "enqueuePortableArchiveExport", "readPortableArchiveExportState", "retryPortableArchiveExport",
   ];
   return {
     ...Object.fromEntries(names.map((name) => [name, vi.fn()])),
@@ -77,6 +89,34 @@ vi.mock("orbit/server/household-lifecycle", () => ({
   restoreHousehold: mocks.restoreHousehold,
 }));
 vi.mock("orbit/server/push-keys", () => ({ pushPublicKey: mocks.pushPublicKey }));
+vi.mock("orbit/server/document-repository", () => ({
+  openDocumentDownload: mocks.openDocumentDownload,
+  uploadItemDocument: mocks.uploadItemDocument,
+  listItemDocuments: mocks.listItemDocuments,
+  requestDocumentDeletion: mocks.requestDocumentDeletion,
+  restoreDocument: mocks.restoreDocument,
+}));
+vi.mock("orbit/server/document-preview", () => ({ readDocumentPagePreview: mocks.readDocumentPagePreview }));
+vi.mock("orbit/server/item-document-preview", () => ({ previewItemDocument: mocks.previewItemDocument }));
+vi.mock("orbit/server/item-document-inspection", () => ({ inspectItemDocument: mocks.inspectItemDocument }));
+vi.mock("orbit/server/reviewed-intake", () => ({
+  authorizeDirectReviewedUpload: mocks.authorizeDirectReviewedUpload,
+  completeDirectReviewedUpload: mocks.completeDirectReviewedUpload,
+  markDirectReviewedUploadRecoverable: mocks.markDirectReviewedUploadRecoverable,
+  recordDirectReviewedUploadPending: mocks.recordDirectReviewedUploadPending,
+}));
+vi.mock("orbit/lib/auth/recent-auth", () => ({ requireRecentAuthentication: mocks.requireRecentAuthentication }));
+vi.mock("orbit/server/document-maintenance/export-jobs", () => ({ notifyExportWorker: mocks.notifyExportWorker }));
+vi.mock("orbit/server/portable-archive-repository", () => ({
+  openPortableArchiveDownload: mocks.openPortableArchiveDownload,
+  previewPortableImport: mocks.previewPortableImport,
+  requirePortableArchiveAccess: mocks.requirePortableArchiveAccess,
+  importPortableArchive: mocks.importPortableArchive,
+  inspectPortableArchiveUpload: mocks.inspectPortableArchiveUpload,
+  enqueuePortableArchiveExport: mocks.enqueuePortableArchiveExport,
+  readPortableArchiveExportState: mocks.readPortableArchiveExportState,
+  retryPortableArchiveExport: mocks.retryPortableArchiveExport,
+}));
 
 /*
  * #1326, slice 2: the administration and settings routes move into the
@@ -676,25 +716,46 @@ describe("fixture answers of the household-data routes (#1326, slice 3)", () => 
  * the fixture harness does not have; a fixture that throws gets the route's own
  * envelope; and a method with no fixture goes down the real path.
  */
+/** Where each of the 13 files of slice 4 lives in the engine (the slice itself is at the end of this file). */
+const FILES4 = {
+  "/api/documents/[documentId]": "documents/[documentId].ts",
+  "/api/documents/[documentId]/download": "documents/[documentId]/download.ts",
+  "/api/documents/[documentId]/preview": "documents/[documentId]/preview.ts",
+  "/api/documents/[documentId]/restore": "documents/[documentId]/restore.ts",
+  "/api/households/[householdId]/documents": "households/[householdId]/documents.ts",
+  "/api/households/[householdId]/item-document-inspection": "households/[householdId]/item-document-inspection.ts",
+  "/api/households/[householdId]/item-document-preview": "households/[householdId]/item-document-preview.ts",
+  "/api/households/[householdId]/items/[itemId]/documents": "households/[householdId]/items/[itemId]/documents.ts",
+  "/api/households/[householdId]/portable-archives": "households/[householdId]/portable-archives.ts",
+  "/api/households/[householdId]/portable-archives/[jobId]/retry": "households/[householdId]/portable-archives/[jobId]/retry.ts",
+  "/api/portable-archives/[archiveId]/download": "portable-archives/[archiveId]/download.ts",
+  "/api/portable-archives/import": "portable-archives/import.ts",
+  "/api/portable-archives/preview": "portable-archives/preview.ts",
+};
+
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 // chunk-inputs: src/server/http/routes/**
-const loadRoute = (id) => import(/* @vite-ignore */ join(ROOT, "src/server/http/routes", FILES[id]));
+const loadRoute = (id) => import(/* @vite-ignore */ join(ROOT, "src/server/http/routes", { ...FILES, ...FILES4 }[id]));
 const asHarness = (id, method) => (seen) => harness({ id, method }, seen);
 
+/** Every guard and collaborator refuses, so a call that reaches one shows. */
+function closeEveryDoor() {
+  for (const name of mocks.names) mocks[name].mockReset();
+  mocks.assertOutsideMaintenance.mockReset().mockRejectedValue(new Error("the maintenance guard was reached"));
+  mocks.requireSession.mockReset().mockRejectedValue(new Error("a session was asked for"));
+  mocks.assertCsrf.mockReset().mockImplementation(() => { throw new Error("the CSRF token was checked"); });
+  mocks.getDb.mockReset().mockImplementation(() => { throw new Error("the database was reached"); });
+}
+
+/** How many guards and collaborators have been reached. */
+const reached = () => [
+  mocks.assertOutsideMaintenance, mocks.requireSession, mocks.assertCsrf, mocks.getDb, ...mocks.names.map((name) => mocks[name]),
+].filter((fn) => fn.mock.calls.length > 0).length;
+
 describe("the moved routes and their fixtures (#1326, slice 3)", () => {
-  beforeEach(() => {
-    for (const name of mocks.names) mocks[name].mockReset();
-    mocks.assertOutsideMaintenance.mockReset().mockRejectedValue(new Error("the maintenance guard was reached"));
-    mocks.requireSession.mockReset().mockRejectedValue(new Error("a session was asked for"));
-    mocks.assertCsrf.mockReset().mockImplementation(() => { throw new Error("the CSRF token was checked"); });
-    mocks.getDb.mockReset().mockImplementation(() => { throw new Error("the database was reached"); });
-  });
+  beforeEach(closeEveryDoor);
 
   const HELD = INBOX_FIXTURE.receipts.find((one) => one.attachments?.some((attachment) => attachment.id === "a-insurance-1"));
-
-  const reached = () => [
-    mocks.assertOutsideMaintenance, mocks.requireSession, mocks.assertCsrf, mocks.getDb, ...mocks.names.map((name) => mocks[name]),
-  ].filter((fn) => fn.mock.calls.length > 0).length;
 
   it.each(LIST3)("%s %s answers from its fixture before the maintenance guard, the session and the CSRF check", async (id, method) => {
     const { event } = {
@@ -819,7 +880,7 @@ describe("loading fixture-routes.js loads no engine module hooks.server.js did n
     const own = reach(fixtures);
     expect(own.has(join(web, "lib/data/fixtures/admin.js"))).toBe(true);
     const others = reach(hooks, new Set([fixtures]));
-    expect(others.has(join(web, "lib/server/archive-slot.js"))).toBe(true);
+    expect(others.has(join(web, "lib/server/warm-up.js"))).toBe(true);
     expect(others.has(fixtures)).toBe(false);
     expect(staticImports(fixtures)).toContain("@sveltejs/kit");
   });
@@ -828,5 +889,306 @@ describe("loading fixture-routes.js loads no engine module hooks.server.js did n
     const already = reach(hooks, new Set([fixtures]));
     const added = [...reach(fixtures)].filter((file) => engine(file) && !already.has(file));
     expect(added.map((file) => file.replace(ROOT, ""))).toEqual([]);
+  });
+});
+
+/*
+ * #1326, slice 4: the upload and archive routes. LIST4 is the `fixture`
+ * options the 13 route files held at fc4c5dea3, read from the files: six,
+ * three on GET and three on POST. Every other method of the 13 had none. The expected answers were checked against the old
+ * handlers before the files moved.
+ */
+const DOWNLOAD_ID = "/api/documents/[documentId]/download";
+const DOCUMENT_PREVIEW_ID = "/api/documents/[documentId]/preview";
+const STAGE_ID = "/api/households/[householdId]/documents";
+const INSPECTION_ID = "/api/households/[householdId]/item-document-inspection";
+const DROPPED_PREVIEW_ID = "/api/households/[householdId]/item-document-preview";
+const ITEM_DOCUMENTS_ID = "/api/households/[householdId]/items/[itemId]/documents";
+
+const LIST4 = [
+  [DOWNLOAD_ID, "GET"],
+  [DOCUMENT_PREVIEW_ID, "GET"],
+  [STAGE_ID, "POST"],
+  [INSPECTION_ID, "POST"],
+  [DROPPED_PREVIEW_ID, "POST"],
+  [ITEM_DOCUMENTS_ID, "GET"],
+];
+
+/** Every method of the 13 files that had no `fixture`: they reach the real handler. */
+const WITHOUT4 = [
+  ["/api/documents/[documentId]", "DELETE"],
+  ["/api/documents/[documentId]/restore", "POST"],
+  [ITEM_DOCUMENTS_ID, "POST"],
+  ["/api/households/[householdId]/portable-archives", "GET"],
+  ["/api/households/[householdId]/portable-archives", "POST"],
+  ["/api/households/[householdId]/portable-archives/[jobId]/retry", "POST"],
+  ["/api/portable-archives/[archiveId]/download", "GET"],
+  ["/api/portable-archives/import", "POST"],
+  ["/api/portable-archives/preview", "POST"],
+];
+
+/** What an upload sends: its headers are the message, and its body is never read by a fixture. */
+function uploadEvent(id, { query = "", headers = {}, body = "%PDF-1.4" } = {}) {
+  const path = id.replace("[householdId]", "hh-harlow-1");
+  return {
+    cookies: jar().cookies,
+    params: { householdId: "hh-harlow-1" },
+    url: new URL(`${path}${query}`, "http://localhost"),
+    request: new Request(new URL(`${path}${query}`, "http://localhost"), { method: "POST", headers, body: new TextEncoder().encode(body) }),
+  };
+}
+
+const EVERY_DOCUMENT = [...Object.values(DOCUMENTS_FIXTURE), ...Object.values(PROVING_DOCUMENTS_FIXTURE)].flat();
+const documentEvent = (id, documentId, query = "") =>
+  eventFor(`${id.replace("[documentId]", documentId)}${query}`, { params: { documentId } }).event;
+
+describe("fixture answers of the upload and archive routes (#1326, slice 4)", () => {
+  beforeEach(closeEveryDoor);
+
+  it("holds a fixture for exactly the routes and methods that had one, and for no other of the 13", () => {
+    const held = Object.keys(fixtureRoutes).filter((id) => Object.hasOwn(FILES4, id)).sort();
+    expect(held).toEqual(LIST4.map(([id]) => id).sort());
+    for (const [id, method] of LIST4) expect(Object.keys(fixtureRoutes[id]), id).toEqual([method]);
+    expect(LIST4).toHaveLength(6);
+    expect(Object.keys(FILES4)).toHaveLength(13);
+  });
+
+  it.each(WITHOUT4)("%s %s has no fixture, so the real handler runs", (id, method) => {
+    expect(harness({ id, method }, eventFor("/").event)).toBeUndefined();
+  });
+
+  describe("GET a document's download", () => {
+    it.each(EVERY_DOCUMENT.map((doc) => [doc.id, doc]))("%s: its placeholder file, as an attachment under its own name", async (documentId, doc) => {
+      const response = await harness({ id: DOWNLOAD_ID, method: "GET" }, documentEvent(DOWNLOAD_ID, documentId));
+      const bytes = Buffer.from(await response.arrayBuffer());
+      expect(response.status).toBe(200);
+      expect(bytes.equals(Buffer.from(placeholderDownloadBytes(doc)))).toBe(true);
+      expect(Object.fromEntries(response.headers)).toEqual({
+        "cache-control": "private, no-store",
+        "content-disposition": `attachment; filename="${doc.displayName}"; filename*=UTF-8''${encodeURIComponent(doc.displayName)}`,
+        "content-length": String(bytes.byteLength),
+        "content-security-policy": "default-src 'none'; sandbox",
+        "content-type": "application/octet-stream",
+        "x-content-type-options": "nosniff",
+      });
+    });
+
+    it("answers the whole file to a Range request, and says nothing of ranges", async () => {
+      const event = documentEvent(DOWNLOAD_ID, "d-mot-cert");
+      event.request.headers.set("range", "bytes=0-3");
+      const response = await harness({ id: DOWNLOAD_ID, method: "GET" }, event);
+      expect(response.status).toBe(200);
+      expect(response.headers.get("accept-ranges")).toBeNull();
+      expect(response.headers.get("content-range")).toBeNull();
+      expect((await response.arrayBuffer()).byteLength).toBeGreaterThan(4);
+    });
+
+    /* No sample document has such a name, so one is lent for the test. */
+    it.each([
+      ["Relevé d’août.pdf", "Relev_ d_ao_t.pdf", "Relev%C3%A9%20d%E2%80%99ao%C3%BBt.pdf"],
+      ['a "quoted" back\\slash.pdf', "a _quoted_ back_slash.pdf", "a%20%22quoted%22%20back%5Cslash.pdf"],
+      ["", "document", ""],
+    ])("writes the name %j the same way in the fixture and in the real route", async (displayName, fallback, encoded) => {
+      const expected = `attachment; filename="${fallback}"; filename*=UTF-8''${encoded}`;
+      const lent = { ...EVERY_DOCUMENT[0], id: "d-lent", displayName };
+      DOCUMENTS_FIXTURE["i-lent"] = [lent];
+      try {
+        const response = await harness({ id: DOWNLOAD_ID, method: "GET" }, documentEvent(DOWNLOAD_ID, "d-lent"));
+        expect(response.headers.get("content-disposition")).toBe(expected);
+      } finally {
+        delete DOCUMENTS_FIXTURE["i-lent"];
+      }
+
+      mocks.assertOutsideMaintenance.mockResolvedValue(undefined);
+      mocks.requireSession.mockResolvedValue({ id: "s1", user: { id: "u1" } });
+      const body = new Blob(["file"]).stream();
+      mocks.openDocumentDownload.mockResolvedValue({ body, displayName, sizeBytes: 4 });
+      const { GET } = await loadRoute(DOWNLOAD_ID);
+      const real = await GET(documentEvent(DOWNLOAD_ID, "d1"), () => undefined);
+      expect(real.status).toBe(200);
+      expect(real.headers.get("content-disposition")).toBe(expected);
+      expect(real.body, "the engine's stream itself, not a copy").toBe(body);
+    });
+  });
+
+  describe("GET a document's preview", () => {
+    const one = (documentId, query) => answer(DOCUMENT_PREVIEW_ID, "GET", documentEvent(DOCUMENT_PREVIEW_ID, documentId, query));
+    const headersFor = (svg, pages) => ({
+      "cache-control": "private, no-store",
+      "content-disposition": "inline",
+      "content-length": String(Buffer.byteLength(svg)),
+      "content-security-policy": "default-src 'none'; sandbox",
+      "content-type": "image/svg+xml",
+      "x-content-type-options": "nosniff",
+      "x-orbit-page-count": pages,
+    });
+
+    it.each(EVERY_DOCUMENT.filter((doc) => doc.id !== "d-svc-three-page").map((doc) => [doc.id, doc]))("%s: a placeholder page under its name, as one page", async (documentId, doc) => {
+      const { response, text } = await one(documentId);
+      const svg = placeholderPageSvg(doc.displayName);
+      expect(response.status).toBe(200);
+      expect(text).toBe(svg);
+      expect(Object.fromEntries(response.headers)).toEqual(headersFor(svg, "1"));
+    });
+
+    it.each([["", 1], ["?page=1", 1], ["?page=2", 2], ["?page=3", 3]])("the three-page document answers %j with the page it drew in the title", async (query, page) => {
+      const { response, text } = await one("d-svc-three-page", query);
+      const svg = placeholderPageSvg(`three-page-proving.pdf (page ${page} of 3)`);
+      expect(text).toBe(svg);
+      expect(Object.fromEntries(response.headers)).toEqual(headersFor(svg, "3"));
+    });
+
+    it.each([
+      ["d-svc-three-page", "?page=4", 404, "document_preview_page_not_found"],
+      ["d-mot-cert", "?page=2", 404, "document_preview_page_not_found"],
+      ["d-mot-cert", "?page=0", 400, "document_preview_page_invalid"],
+      ["d-mot-cert", "?page=x", 400, "document_preview_page_invalid"],
+      ["d-nope", "", 404, "document_not_found"],
+      /* The page is read before the document is looked for. */
+      ["d-nope", "?page=0", 400, "document_preview_page_invalid"],
+    ])("%s%s is a %i %s in the route's own envelope", async (documentId, query, status, code) => {
+      const { GET } = await loadRoute(DOCUMENT_PREVIEW_ID);
+      const response = await GET(documentEvent(DOCUMENT_PREVIEW_ID, documentId, query), asHarness(DOCUMENT_PREVIEW_ID, "GET"));
+      expect(response.status).toBe(status);
+      expect(response.headers.get("cache-control")).toContain("no-store");
+      expect((await response.json()).error.code).toBe(code);
+      expect(reached()).toBe(0);
+    });
+  });
+
+  it("GET the download of a document it does not know is the route's own 404", async () => {
+    const { GET } = await loadRoute(DOWNLOAD_ID);
+    const response = await GET(documentEvent(DOWNLOAD_ID, "d-nope"), asHarness(DOWNLOAD_ID, "GET"));
+    expect(response.status).toBe(404);
+    expect(response.headers.get("cache-control")).toContain("no-store");
+    expect(await response.json()).toEqual({ error: { code: "document_not_found", message: "That document is not available" } });
+    expect(reached()).toBe(0);
+  });
+
+  describe("POST a document to be staged", () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-08-13T09:00:00.000Z"));
+    });
+    afterEach(() => vi.useRealTimers());
+
+    const CLEAN = {
+      lifecycle: "available", scanStatus: "clean", availableAt: "2026-08-13T09:00:00.000Z", deleteAfter: null, ready: true,
+      failureCode: null, recoverable: false, recoveryExpiresAt: null, recoveryStatus: null, alreadyHeld: null,
+    };
+
+    it("answers 201 with what the headers said, as a clean document nobody holds yet", async () => {
+      const headers = {
+        "x-orbit-document-id": "D-1", "x-orbit-item-id": "I-1", "x-orbit-filename": encodeURIComponent("Relevé d’août.pdf"),
+        "content-type": "application/pdf", "content-length": "8",
+      };
+      const event = uploadEvent(STAGE_ID, { headers });
+      const { response, text, body } = await answer(STAGE_ID, "POST", event);
+      expect(response.status).toBe(201);
+      expectJson(response, text);
+      expect(body).toEqual({ document: { id: "D-1", itemId: "I-1", displayName: "Relevé d’août.pdf", mediaType: "application/pdf", sizeBytes: 8, ...CLEAN } });
+      expect(event.request.bodyUsed, "the file is not read").toBe(false);
+    });
+
+    it("checks none of the headers: absent ones have their stand-ins, and a name that does not decode is given back as sent", async () => {
+      const bare = await answer(STAGE_ID, "POST", uploadEvent(STAGE_ID));
+      expect(bare.response.status).toBe(201);
+      expect(bare.body).toEqual({ document: { id: "", itemId: null, displayName: "", mediaType: "application/octet-stream", sizeBytes: 0, ...CLEAN } });
+      const bent = await answer(STAGE_ID, "POST", uploadEvent(STAGE_ID, { headers: { "x-orbit-filename": "%E0%A4%A" } }));
+      expect(bent.body.document.displayName).toBe("%E0%A4%A");
+    });
+  });
+
+  describe("POST a dropped file to be inspected", () => {
+    it.each([
+      ["a name", "Water%20bill%202026.pdf", [{ field: "title", value: "Water bill 2026", source: "filename", confidence: "high" }]],
+      ["no name", undefined, []],
+      ["a name that does not decode", "%E0%A4%A", []],
+    ])("with %s answers the reading-off shape", async (_what, name, suggestions) => {
+      const event = uploadEvent(INSPECTION_ID, { headers: name === undefined ? {} : { "x-orbit-filename": name } });
+      const { response, text, body } = await answer(INSPECTION_ID, "POST", event);
+      expect(response.status).toBe(200);
+      expectJson(response, text);
+      expect(body).toEqual({ extracted: false, suggestions, attachmentDisposition: "attachable", reason: "supported_structure" });
+    });
+  });
+
+  describe("POST a dropped file to be previewed", () => {
+    it.each([
+      ["its name", "Relev%C3%A9.pdf", "Relevé.pdf"],
+      ["\"document\" when it has none", undefined, "document"],
+      ["\"document\" when its name does not decode", "%E0%A4%A", "document"],
+    ])("answers two lines, not scanned and then the placeholder page under %s", async (_what, name, title) => {
+      const headers = name === undefined ? {} : { "x-orbit-filename": name };
+      for (const query of ["", "?page=1"]) {
+        const response = await harness({ id: DROPPED_PREVIEW_ID, method: "POST" }, uploadEvent(DROPPED_PREVIEW_ID, { query, headers }));
+        expect(response.status).toBe(200);
+        expect(Object.fromEntries(response.headers)).toEqual({
+          "cache-control": "private, no-store",
+          "content-type": "application/x-ndjson; charset=utf-8",
+          "x-content-type-options": "nosniff",
+        });
+        const bytes = Buffer.from(placeholderPageSvg(title), "utf8").toString("base64");
+        expect(await response.text()).toBe(
+          `{"stage":"scanned","scanned":false}\n{"stage":"preview","mediaType":"image/svg+xml","pageCount":1,"bytes":"${bytes}"}\n`,
+        );
+      }
+    });
+
+    it.each([["?page=2", 404, "document_preview_page_not_found"], ["?page=0", 400, "document_preview_page_invalid"]])("%s is a %i %s in the route's own envelope", async (query, status, code) => {
+      const { POST } = await loadRoute(DROPPED_PREVIEW_ID);
+      const response = await POST(uploadEvent(DROPPED_PREVIEW_ID, { query }), asHarness(DROPPED_PREVIEW_ID, "POST"));
+      expect(response.status).toBe(status);
+      expect((await response.json()).error.code).toBe(code);
+      expect(reached()).toBe(0);
+    });
+  });
+
+  describe("GET an item's documents", () => {
+    const list = (itemId, cookies) => answer(ITEM_DOCUMENTS_ID, "GET", eventFor(`/api/households/hh-harlow-1/items/${itemId}/documents`, { params: { householdId: "hh-harlow-1", itemId }, cookies }).event);
+
+    it.each([...new Set([...Object.keys(DOCUMENTS_FIXTURE), ...Object.keys(PROVING_DOCUMENTS_FIXTURE), "i-nothing"])])("%s: its sample list and then the proving one, or an empty list", async (itemId) => {
+      const { response, text, body } = await list(itemId);
+      expect(response.status).toBe(200);
+      expectJson(response, text);
+      expect(body).toEqual({ documents: snapshot([...(DOCUMENTS_FIXTURE[itemId] ?? []), ...(PROVING_DOCUMENTS_FIXTURE[itemId] ?? [])]) });
+    });
+
+    it("lists the archived item's document only for a browser that asked for that scene by cookie", async () => {
+      const { id } = ARCHIVED_ITEM_FIXTURE;
+      expect((await list(id, { [SCENES]: "elsewhere,archived-item" })).body).toEqual({ documents: snapshot(ARCHIVED_DOCUMENTS_FIXTURE) });
+      expect(ARCHIVED_DOCUMENTS_FIXTURE.length).toBeGreaterThan(0);
+      expect((await list(id)).body).toEqual({ documents: snapshot([...(DOCUMENTS_FIXTURE[id] ?? []), ...(PROVING_DOCUMENTS_FIXTURE[id] ?? [])]) });
+    });
+  });
+});
+
+describe("the moved routes and their fixtures (#1326, slice 4)", () => {
+  beforeEach(closeEveryDoor);
+
+  it.each(LIST4)("%s %s answers from its fixture before the maintenance guard, the session and the CSRF check", async (id, method) => {
+    const event = method === "POST"
+      ? uploadEvent(id)
+      : eventFor("/", { params: { documentId: "d-mot-cert", householdId: "hh-harlow-1", itemId: "i-mot" } }).event;
+    const route = await loadRoute(id);
+    const response = await route[method](event, asHarness(id, method));
+    expect(response.status).toBe(id === STAGE_ID ? 201 : 200);
+    expect(reached()).toBe(0);
+  });
+
+  it.each(WITHOUT4)("%s %s has no fixture: with the harness on it goes down the real path, to the maintenance guard first", async (id, method) => {
+    const route = await loadRoute(id);
+    const params = { householdId: "x", documentId: "x", itemId: "x", archiveId: "x", jobId: "x" };
+    const { event } = eventFor("/", { method, ...(method === "GET" ? {} : { body: {} }), params });
+    const response = await route[method](event, asHarness(id, method));
+    expect(response.status).toBe(500);
+    expect(mocks.assertOutsideMaintenance).toHaveBeenCalledTimes(1);
+  });
+
+  it("no engine file of the 13 imports a fixture module", () => {
+    for (const file of Object.values(FILES4)) {
+      const path = join(ROOT, "src/server/http/routes", file);
+      expect(readFileSync(path, "utf8"), file).not.toMatch(/from\s+["'][^"']*(fixture|\$lib|placeholder)[^"']*["']/i);
+    }
   });
 });

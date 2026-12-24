@@ -18,13 +18,13 @@ vi.mock("orbit/server/upload-limit", () => ({ readEffectiveUploadLimit: async ()
 
 const IMPORT = "/api/portable-archives/import";
 
-/** @type {typeof import("../../web/src/lib/server/archive-slot.js")} */
+/** @type {typeof import("../../src/server/http/archive-slot.ts")} */
 let slot;
-/** @type {typeof import("../../web/src/lib/server/body-limit.js")} */
+/** @type {typeof import("../../src/server/http/body-limit.ts")} */
 let bodyLimit;
 beforeAll(async () => {
-  slot = await import("../../web/src/lib/server/archive-slot.js");
-  bodyLimit = await import("../../web/src/lib/server/body-limit.js");
+  slot = await import("../../src/server/http/archive-slot.ts");
+  bodyLimit = await import("../../src/server/http/body-limit.ts");
 }, COLD_IMPORT_TIMEOUT_MS);
 
 /** @type {Array<{ release(): void }>} */

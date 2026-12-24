@@ -86,9 +86,9 @@ async function routes() {
   // another started at the same moment can load the real modules instead.
   await import("orbit/lib/errors");
   const [exportRoute, importRoute, previewRoute, errors, authErrors] = await Promise.all([
-    import("../../web/src/routes/api/households/[householdId]/portable-archives/+server.js"),
-    import("../../web/src/routes/api/portable-archives/import/+server.js"),
-    import("../../web/src/routes/api/portable-archives/preview/+server.js"),
+    import("../../src/server/http/routes/households/[householdId]/portable-archives.ts"),
+    import("../../src/server/http/routes/portable-archives/import.ts"),
+    import("../../src/server/http/routes/portable-archives/preview.ts"),
     import("orbit/lib/errors"),
     import("orbit/lib/auth/errors"),
   ]);

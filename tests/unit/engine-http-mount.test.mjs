@@ -431,11 +431,8 @@ describe("one copy of the body limits, and a contract of types alone", () => {
     expect(Object.keys(await engineHttp("body-limit")).sort()).toEqual(NAMES);
   });
 
-  it("the shell's module, which the archive routes use until slice 4, is the engine's and not a copy", async () => {
-    const engine = await engineHttp("body-limit");
-    const shell = await shellServer("body-limit");
-    expect(Object.keys(shell).sort()).toEqual(NAMES);
-    for (const name of NAMES) expect(shell[name], name).toBe(engine[name]);
+  it("the shell has no module of its own left, since the archive routes moved (slice 4)", () => {
+    expect(existsSync(`${ROOT}web/src/lib/server/body-limit.js`)).toBe(false);
   });
 
   it("src/lib/contract.ts has no run-time code and names ApiEvent", () => {

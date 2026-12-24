@@ -9,33 +9,33 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
  * engine-http-mount.test.mjs.
  */
 const COLD_IMPORT_TIMEOUT_MS = 30_000;
-const RESTORE = "/api/documents/[documentId]/restore";
+const REVOKE = "/api/auth/sessions/revoke";
 
 const mocks = vi.hoisted(() => ({
   steps: [],
-  restoreDocument: vi.fn(),
+  revokeUserSessionsTakingOwn: vi.fn(),
   assertOutsideMaintenance: vi.fn(),
   requireSession: vi.fn(),
   assertCsrf: vi.fn(),
 }));
-vi.mock("orbit/server/document-repository", () => ({ restoreDocument: mocks.restoreDocument }));
 vi.mock("orbit/server/maintenance", () => ({ assertOutsideMaintenance: mocks.assertOutsideMaintenance }));
-vi.mock("orbit/lib/auth/session", () => ({ requireSession: mocks.requireSession, assertCsrf: mocks.assertCsrf }));
-vi.mock("orbit/lib/env", () => ({ getAuthConfig: () => ({ secureCookies: false }) }));
+vi.mock("orbit/lib/auth/session", () => ({ requireSession: mocks.requireSession, assertCsrf: mocks.assertCsrf, revokeUserSessionsTakingOwn: mocks.revokeUserSessionsTakingOwn }));
+vi.mock("orbit/lib/auth/provider-logout", () => ({ providerLogoutFor: async () => null }));
+vi.mock("orbit/lib/env", () => ({ getAuthConfig: () => ({ secureCookies: false, appUrl: "http://orbit.invalid" }) }));
 
 let setKeyStateForTests;
 let wrappers;
-let restore;
+let revoke;
 beforeAll(async () => {
   ({ setKeyStateForTests } = await import("../../src/server/key-state"));
   wrappers = await import("../../web/src/lib/server/api.js");
-  ({ POST: restore } = await import("../../web/src/routes/api/documents/[documentId]/restore/+server.js"));
+  ({ POST: revoke } = await import("../../web/src/routes/api/auth/sessions/revoke/+server.js"));
 }, COLD_IMPORT_TIMEOUT_MS);
 
 beforeEach(() => {
   process.env.ORBIT_FIXTURES = "1";
   mocks.steps.length = 0;
-  mocks.restoreDocument.mockReset().mockResolvedValue({ id: "d1" });
+  mocks.revokeUserSessionsTakingOwn.mockReset().mockResolvedValue({ revoked: 1, taken: null });
   mocks.assertOutsideMaintenance.mockReset().mockImplementation(async () => { mocks.steps.push("maintenance"); });
   mocks.requireSession.mockReset().mockImplementation(async () => { mocks.steps.push("session"); return { user: { id: "u1" } }; });
   mocks.assertCsrf.mockReset().mockImplementation(() => { mocks.steps.push("csrf"); });
@@ -46,9 +46,9 @@ afterEach(() => {
   setKeyStateForTests(undefined);
 });
 
-const event = (id = "/api/a", params = {}) => ({
+const event = (id = "/api/a") => ({
   route: { id },
-  params,
+  params: {},
   url: new URL("http://orbit.invalid/api/a"),
   request: new Request("http://orbit.invalid/api/a", { method: "POST" }),
   cookies: { get: vi.fn(), set: vi.fn(), delete: vi.fn() },
@@ -59,19 +59,19 @@ const teapot = (error) => new Response(error.message, { status: 418 });
 
 describe("a route still in web/, with no usable key", () => {
   it("that has no fixture runs its handler under ORBIT_FIXTURES=1: only the key gate is skipped", async () => {
-    const answer = await restore(event(RESTORE, { documentId: "d1" }));
+    const answer = await revoke(event(REVOKE));
     expect(answer.status).toBe(200);
-    expect(mocks.restoreDocument).toHaveBeenCalledTimes(1);
+    expect(mocks.revokeUserSessionsTakingOwn).toHaveBeenCalledTimes(1);
     expect(mocks.steps).toEqual(["maintenance", "session", "csrf"]);
   });
 
   it.each([undefined, "", "0", "true"])("is closed when ORBIT_FIXTURES is %j", async (value) => {
     if (value === undefined) delete process.env.ORBIT_FIXTURES;
     else process.env.ORBIT_FIXTURES = value;
-    const answer = await restore(event(RESTORE, { documentId: "d1" }));
+    const answer = await revoke(event(REVOKE));
     expect(answer.status).toBe(503);
     expect(await answer.json()).toEqual({ error: "encryption_key_unavailable" });
-    expect(mocks.restoreDocument).not.toHaveBeenCalled();
+    expect(mocks.revokeUserSessionsTakingOwn).not.toHaveBeenCalled();
     expect(mocks.steps).toEqual([]);
   });
 });

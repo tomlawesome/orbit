@@ -1699,6 +1699,7 @@ chunks:kit:
       tests/unit/editing-item-draft.test.js
       tests/unit/encryption-at-rest-doc.test.mjs
       tests/unit/engine-browser-parity.test.mjs
+      tests/unit/engine-http-archive-watchdog-1326.test.mjs
       tests/unit/engine-http-cookies.test.mjs
       tests/unit/engine-http-mount.test.mjs
       tests/unit/engine-http-router.test.mjs

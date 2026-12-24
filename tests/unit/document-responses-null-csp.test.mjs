@@ -61,7 +61,7 @@ describe("document previews and downloads keep `default-src 'none'; sandbox` (#1
       displayName: "bill.pdf",
       sizeBytes: 3,
     });
-    const { GET } = await import("../../web/src/routes/api/documents/[documentId]/download/+server.js");
+    const { GET } = await import("../../src/server/http/routes/documents/[documentId]/download.ts");
     const response = await GET({
       cookies: { get: () => undefined, set: () => {} },
       params: { documentId: DOCUMENT },
