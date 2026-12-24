@@ -190,6 +190,7 @@ function checkUpgradeMatrix(state) {
  * included, fails, naming each cell at fault and why.
  */
 function checkUpgradeProof(proof) {
+  const pipelineId = isIdValue(proof?.pipeline) ? `pipeline ${proof.pipeline}` : "the promotion's pipeline";
   const entries = proof !== null && typeof proof === "object" && Array.isArray(proof.cells) ? proof.cells : null;
   const problems = [];
   if (entries === null) problems.push("the lookup gave no list of cells");
@@ -204,8 +205,10 @@ function checkUpgradeProof(proof) {
   if (stray.length > 0) problems.push(`${stray.length} verdict(s) for cells that are not upgrade cells`);
   return problems.length === 0
     ? { ok: true, message: `all ${UPGRADE_CELLS.length} upgrade cells show a pass on the promotion, or on a pass it stands on` }
-    : { ok: false, message: `${problems.join("; ")}. Run the cell again on the promotion merge request (label \`ci: rerun\`), then re-run this check` };
+    : { ok: false, message: `${problems.join("; ")}. Retry each of these jobs in ${pipelineId}, make a new promotion if a job only skips again, then run this check again` };
 }
+
+const isIdValue = (value) => Number.isSafeInteger(value) && value > 0;
 
 const NO_SLOW_GATES_PIPELINE =
   "no dev pipeline (nightly or merge request) has the same tree as the source branch, so screens_chromium, smoke and fast_coverage are unproven for it: run a pipeline on dev with ORBIT_NIGHTLY_BROWSERS=true (or wait for the nightly, or put `Cut: release` on the landing) on this exact commit, then re-run this check";
@@ -640,7 +643,8 @@ function gitlabApi(repoDir, remote) {
   const token = process.env.ORBIT_REUSE_TOKEN || process.env.GITLAB_TOKEN;
   if (!token) throw new Error("no GitLab credential to read pipelines with (ORBIT_REUSE_TOKEN in CI; GITLAB_TOKEN with read_api locally)");
   const get = async (path, options) =>
-    fetchJson(`${base.replace(/\/+$/u, "")}/projects/${project}${path}`, { "PRIVATE-TOKEN": token }, `GitLab API ${path.split("?")[0]}`, options);
+    // The token goes to this API only: a redirect would carry the header to another host.
+    fetchJson(`${base.replace(/\/+$/u, "")}/projects/${project}${path}`, { "PRIVATE-TOKEN": token }, `GitLab API ${path.split("?")[0]}`, { ...options, redirect: "error" });
   return { get };
 }
 
@@ -807,7 +811,6 @@ async function slowGateEvidence({ repoDir, remote, sourceSha }) {
 
 const UPGRADE_PAGE_CAP = 50;
 const UPGRADE_FILE_MAX_BYTES = 64 * 1024;
-const PROMOTION_SOURCE = "dev";
 const PROMOTION_TARGET = "preview";
 const FULL_SHA = /^[0-9a-f]{40}$/u;
 const VERSION_TAG = "v\\d+\\.\\d+\\.\\d+";
@@ -835,8 +838,8 @@ function verdictLines(text) {
 }
 
 /**
- * Whether each upgrade cell shows a real pass on the merged `dev` -> `preview`
- * promotion whose merge commit is `sourceSha`. Returns `{ cells: [{ name, ok,
+ * Whether each upgrade cell shows a real pass on the merged
+ * promotion whose merge commit is `sourceSha`. Returns `{ pipeline, cells: [{ name, ok,
  * reason }] }`; throws when there is no promotion or pipeline to judge. A cell
  * is never ok on doubt: whatever is missing, unreadable, unexpected or an API
  * error fails that cell, naming it and why. Reads GitLab only, with ids and
@@ -868,12 +871,10 @@ async function upgradeProofEvidence({ repoDir, remote, sourceSha, remoteTags }) 
 
   // The promotion: the merged merge request from dev into preview whose merge commit is the tip.
   const holding = await listAll(`/repository/commits/${sourceSha}/merge_requests`, "the merge requests of the preview tip");
-  const promotions = holding.filter(
-    (mr) => mr.source_branch === PROMOTION_SOURCE && mr.target_branch === PROMOTION_TARGET && mr.state === "merged" && mr.merge_commit_sha === sourceSha,
-  );
+  const promotions = holding.filter((mr) => mr.target_branch === PROMOTION_TARGET && mr.state === "merged" && mr.merge_commit_sha === sourceSha);
   if (promotions.length !== 1 || !isId(promotions[0].iid) || !FULL_SHA.test(String(promotions[0].sha))) {
     throw new Error(
-      `no single merged promotion (merge request from ${PROMOTION_SOURCE} into ${PROMOTION_TARGET}) has the preview tip ${sourceSha} as its merge commit (found ${promotions.length}): an older promotion's passes do not stand in for it`,
+      `no single merged promotion (merge request into ${PROMOTION_TARGET}) has the preview tip ${sourceSha} as its merge commit (found ${promotions.length}): an older promotion's passes do not stand in for it`,
     );
   }
   const { iid, sha: promotedSha } = promotions[0];
@@ -893,10 +894,20 @@ async function upgradeProofEvidence({ repoDir, remote, sourceSha, remoteTags }) 
   });
   const latestOf = (name) => jobs.filter((job) => job.name === name).sort((a, b) => b.id - a.id)[0];
 
+  // The remote's tags are read once per run; a failure is kept and fails every cell that asks.
   let stable;
-  const latestThree = () => {
-    stable ??= stableReleases({ tags: remoteTags(), retractedTags: retractedTagList(repoDir) });
-    return stable[2];
+  const slotRelease = (slot) => {
+    stable ??= (() => {
+      try {
+        return { list: stableReleases({ tags: remoteTags(), retractedTags: retractedTagList(repoDir) }) };
+      } catch (error) {
+        return { error };
+      }
+    })();
+    if (stable.error) throw new Error(`the release in ${slot} cannot be known: ${errorText(stable.error)}`);
+    const release = stable.list[Number(/^latest-(\d+)$/u.exec(slot)?.[1]) - 1];
+    if (typeof release !== "string") throw new Error(`the release tags give no release for ${slot}`);
+    return release;
   };
 
   const artefact = (id, cell, extension, options) => once(`/jobs/${id}/artifacts/upgrade-cells/${cell.slot}-${cell.shape}.${extension}`, `job ${id}'s ${extension} file`, options);
@@ -912,6 +923,8 @@ async function upgradeProofEvidence({ repoDir, remote, sourceSha, remoteTags }) 
     const id = asId(jobText);
     const pipelineId = asId(pipelineText);
     if (id === null || pipelineId === null || link[1] !== jobText) throw new Error(`job ${own.id}'s SKIP names no usable job`);
+    const release = slotRelease(cell.slot);
+    if (version !== release) throw new Error(`job ${own.id} skipped for ${version}, but the release in ${cell.slot} is ${release}`);
     const refuse = (why) => {
       throw new Error(`job ${id}, which the SKIP of job ${own.id} names, ${why}`);
     };
@@ -926,16 +939,17 @@ async function upgradeProofEvidence({ repoDir, remote, sourceSha, remoteTags }) 
     const commit = named.commit?.id;
     if (typeof commit !== "string" || !FULL_SHA.test(commit) || commit.slice(0, 12) !== commit12) refuse("is not on the commit the SKIP names");
     if (named.pipeline?.id !== pipelineId) refuse("is not in the pipeline the SKIP names");
-    // The four that always run stand only on a pass from a merge-request pipeline of a merge request into preview.
+    // Only a merge-request pipeline is free of variables a caller could set.
+    let pipeline;
+    try {
+      pipeline = object(await once(`/pipelines/${pipelineId}`, `pipeline ${pipelineId}`), `pipeline ${pipelineId}`);
+    } catch (error) {
+      return refuse(`has a pipeline that could not be read (${errorText(error)})`);
+    }
+    if (pipeline.id !== pipelineId || pipeline.sha !== commit) refuse("is not in a pipeline of that commit");
+    if (pipeline.source !== "merge_request_event") refuse("did not run in a merge-request pipeline");
+    // The four that always run stand only on a merge request into preview.
     if (cell.always) {
-      let pipeline;
-      try {
-        pipeline = object(await once(`/pipelines/${pipelineId}`, `pipeline ${pipelineId}`), `pipeline ${pipelineId}`);
-      } catch (error) {
-        return refuse(`has a pipeline that could not be read (${errorText(error)})`);
-      }
-      if (pipeline.id !== pipelineId || pipeline.sha !== commit) refuse("is not in a pipeline of that commit");
-      if (pipeline.source !== "merge_request_event") refuse("did not run in a merge-request pipeline, and this cell always runs on the promotion");
       const mr = MERGE_REQUEST_REF.exec(String(pipeline.ref))?.[1];
       if (!mr) refuse("is in a pipeline that names no merge request, and this cell always runs on the promotion");
       let mergeRequest;
@@ -977,13 +991,17 @@ async function upgradeProofEvidence({ repoDir, remote, sourceSha, remoteTags }) 
     }
     const lines = verdictLines(written);
     if (lines === null) return `job ${own.id} left no readable verdict line`;
-    if (lines.length === 1 && passLine(cell.shape).test(lines[0])) return "";
+    const passed = lines.length === 1 ? passLine(cell.shape).exec(lines[0]) : null;
+    if (passed) {
+      const release = slotRelease(cell.slot);
+      return passed[1] === release ? "" : `job ${own.id} passed for ${passed[1]}, but the release in ${cell.slot} is ${release}`;
+    }
     if (lines.length === 1 && cell.id === "upgrade_cell_rollback-latest-3-rollback") {
       const none = NO_ROLLBACK_LINE.exec(lines[0]);
       if (none && none[1] === none[2]) {
         try {
           if (isBlockedStartingRelease(none[1]) !== false) return `job ${own.id} says latest-3 ${none[1]} needs no rollback, but it is, or may be, a blocked starting release`;
-          if (latestThree() !== none[1]) return `job ${own.id} says latest-3 is ${none[1]}, but the release tags give ${latestThree() ?? "no third release"}`;
+          if (slotRelease("latest-3") !== none[1]) return `job ${own.id} says latest-3 is ${none[1]}, but the release tags give ${slotRelease("latest-3")}`;
         } catch (error) {
           return `job ${own.id} says latest-3 ${none[1]} needs no rollback, which could not be confirmed (${errorText(error)})`;
         }
@@ -1007,7 +1025,7 @@ async function upgradeProofEvidence({ repoDir, remote, sourceSha, remoteTags }) 
       }
     }),
   );
-  return { cells };
+  return { pipeline: promotionPipeline, cells };
 }
 
 function resolveDigest(reference) {
