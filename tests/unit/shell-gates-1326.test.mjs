@@ -96,6 +96,23 @@ describe.each(FAILURES)("the state call %s: no usable key (#1326)", (_how, fail)
   });
 });
 
+describe.each([["missing", undefined], ["null", null]])("a readable state with a usable key and maintenance %s: no usable key (#1326)", (_how, maintenance) => {
+  it.each(["/", "/home", "/login", "/maintenance"])("closes %s, and the session is never read", async (id) => {
+    const { maintenance: _dropped, ...rest } = open;
+    const event = eventFor(id, engine(maintenance === undefined ? rest : { ...rest, maintenance }));
+    const { response, resolve } = await visit(event);
+
+    expect(response.status).toBe(503);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(response.headers.get("etag")).toBeNull();
+    expect(response.headers.get("retry-after")).toBeNull();
+    expect(resolve).toHaveBeenCalledTimes(id === "/maintenance" ? 1 : 0);
+    expect(event.fetch).toHaveBeenCalledTimes(id === "/maintenance" ? 0 : 1);
+    expect(linesAsked(event)).toEqual([`GET ${STATE}`]);
+    expect(mocks.readSession).not.toHaveBeenCalled();
+  });
+});
+
 describe.each([...FAILURES, ["is refused with a 401", () => Response.json({ authenticated: false }, { status: 401 })]])("the session call %s: no session (#1326)", (_how, fail) => {
   const answers = (state) => ({ ...engine(state), [SESSION]: fail });
 
