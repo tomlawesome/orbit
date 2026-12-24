@@ -582,9 +582,10 @@ describe("the retired private-names job is named nowhere it would mislead (D-F10
 describe("sharded candidates (#1546)", () => {
   const raw = JSON.parse(readFileSync(new URL("./job-inputs.json", import.meta.url), "utf8"));
 
-  it("declares the shard counts of the design: rig_chromium 3, rig_firefox 2, rig_webkit 4, rig_webkit_phone 5, film_webkit 2, screens_chromium 3 (#2163), smoke 2 (#2166), smoke_webkit 2 (#2165)", () => {
+  it("declares the shard counts of the design: rig_chromium 3, rig_firefox 2, rig_webkit 4, rig_webkit_phone 5, film_webkit 2, screens_chromium 3 (#2163), smoke 2 (#2166), smoke_webkit 2 (#2165), launcher_install_compat 2 (#1741)", () => {
     expect(raw.jobs.smoke.shards).toBe(2);
     expect(raw.jobs.smoke_webkit.shards).toBe(2);
+    expect(raw.jobs.launcher_install_compat.shards).toBe(2);
     expect(raw.jobs.rig_chromium.shards).toBe(3);
     expect(raw.jobs.screens_chromium.shards).toBe(3);
     expect(raw.jobs.rig_firefox.shards).toBe(2);
@@ -596,7 +597,7 @@ describe("sharded candidates (#1546)", () => {
   it("shards nothing else (#2163: screens_chromium is three chunks, as rig_chromium is three shards)", () => {
     const sharded = Object.entries(raw.jobs).filter(([, job]) => job.shards !== undefined).map(([name]) => name).sort();
     // #2128: `fast` (five Vitest shards, #1933) and `integration` (five) are chunk jobs, which forbid `parallel:`.
-    expect(sharded).toEqual(["film_webkit", "rig_chromium", "rig_firefox", "rig_webkit", "rig_webkit_phone", "screens_chromium", "smoke", "smoke_webkit"]);
+    expect(sharded).toEqual(["film_webkit", "launcher_install_compat", "rig_chromium", "rig_firefox", "rig_webkit", "rig_webkit_phone", "screens_chromium", "smoke", "smoke_webkit"]);
   });
 
   it("lists screens_chromium as a source-keyed candidate with no deny-list, like the rig jobs", () => {
@@ -635,6 +636,11 @@ describe("sharded candidates (#1546)", () => {
   // #2165 points 1 and 6: the two WebKit chunks are each the unit of evidence under their own name.
   it("names the two chunks of smoke_webkit, in order (#2165)", () => {
     expect(shardNames(config, "smoke_webkit")).toEqual(["smoke_webkit 1/2", "smoke_webkit 2/2"]);
+  });
+
+  // #1741: the two chunks of the install check are each the unit of evidence under their own name.
+  it("names the two chunks of launcher_install_compat, in order (#1741)", () => {
+    expect(shardNames(config, "launcher_install_compat")).toEqual(["launcher_install_compat 1/2", "launcher_install_compat 2/2"]);
   });
 
   it("follows the declared count", () => {

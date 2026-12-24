@@ -2567,7 +2567,8 @@ exit 0
   // #2128: the node chunks replace those shards and chunks use no `parallel:` (see the next test).
   // #2166: `smoke` is two chunks (`parallel: 2`), each with its own stack; its artefact is the Playwright report, not a blob.
   // #2165: `smoke_webkit` is two chunks, one per device, each on its own stack.
-  const SHARDED = { ...BROWSER_SHARDED, smoke: 2, smoke_webkit: 2 };
+  // #1741: `launcher_install_compat` is two chunks too (the two longest installs, then everything else).
+  const SHARDED = { ...BROWSER_SHARDED, smoke: 2, smoke_webkit: 2, launcher_install_compat: 2 };
   const inputsJson = () => JSON.parse(readFileSync(new URL("./ci/job-inputs.json", import.meta.url), "utf8"));
   const parallelOf = (name) => allBlocks.get(name).match(/^ {2}parallel: (\S+)\s*(?:#.*)?$/mu)?.[1];
 

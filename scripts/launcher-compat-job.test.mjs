@@ -91,8 +91,10 @@ describe("launcher install compatibility gate", () => {
     // #1824: the handoff token (write access to the handoff repository) is
     // stripped too, wherever in the list it sits; the rest of the line is as before.
     expect(job).toMatch(/ -u GITHUB_HANDOFF_TOKEN\b/u);
-    expect(job.replace(" -u GITHUB_HANDOFF_TOKEN", "")).toContain(
-      "(cd .orbit-launcher-src && setpriv --reuid=orbit-ci --regid=orbit-ci --init-groups -- env -u CI_JOB_TOKEN -u CI_BUILD_TOKEN -u CI_REGISTRY_PASSWORD -u CI_DEPENDENCY_PROXY_PASSWORD -u CI_REPOSITORY_URL -u CI_DEPLOY_PASSWORD -u GITLAB_RELEASE_TOKEN -u GHCR_PUBLISH_TOKEN -u BASE_REPIN_TOKEN -u DOOR_IMPORT_TOKEN -u RENOVATE_TOKEN -u GITHUB_COM_TOKEN -u SIDECAR_ISSUE_TOKEN -u ORBIT_REGISTRY_TOKEN -u ORBIT_READ_TOKEN HOME=/home/orbit-ci go test -tags live -count=1 -v -timeout 30m ./test/live/...)",
+    // #1741: the suite's limit is 15 minutes and the selection of tests (-run or
+    // -skip, by chunk) sits after the limit; everything before it is as it was.
+    expect(job.replace(" -u GITHUB_HANDOFF_TOKEN", "")).toMatch(
+      /\(cd \.orbit-launcher-src && setpriv --reuid=orbit-ci --regid=orbit-ci --init-groups -- env -u CI_JOB_TOKEN -u CI_BUILD_TOKEN -u CI_REGISTRY_PASSWORD -u CI_DEPENDENCY_PROXY_PASSWORD -u CI_REPOSITORY_URL -u CI_DEPLOY_PASSWORD -u GITLAB_RELEASE_TOKEN -u GHCR_PUBLISH_TOKEN -u BASE_REPIN_TOKEN -u DOOR_IMPORT_TOKEN -u RENOVATE_TOKEN -u GITHUB_COM_TOKEN -u SIDECAR_ISSUE_TOKEN -u ORBIT_REGISTRY_TOKEN -u ORBIT_READ_TOKEN HOME=\/home\/orbit-ci go test -tags live -count=1 -v -timeout 15m[\s\S]*?\.\/test\/live\/\.\.\.\)/u,
     );
   });
 
@@ -117,9 +119,9 @@ describe("launcher install compatibility gate", () => {
     expect(job).not.toContain("job_token");
     // Named only where the unprivileged run drops it (#1560), never used.
     expect(job.replaceAll("-u CI_JOB_TOKEN ", "")).not.toContain("CI_JOB_TOKEN");
-    // The job must outlive the suite's own 30-minute limit.
-    expect(job).toMatch(/timeout: 35m/u);
-    expect(job).toContain("-timeout 30m");
+    // The job must outlive the suite's own limit: 15 minutes, in a job of 23 (#1741, rule 83a).
+    expect(job).toMatch(/timeout: 23m/u);
+    expect(job).toContain("-timeout 15m");
   });
 
   it("serves the whole configuration tree the launcher stages, at the paths it derives (#957)", () => {
@@ -284,7 +286,7 @@ describe("launcher install compatibility gate", () => {
     expect(job).toContain(".orbit-launcher-diagnostics/");
     // The whole artifacts: block this after_script output belongs to must be
     // collected win or lose, the same way the raw log already is.
-    expect(job).toMatch(/artifacts:\s*\n\s*name: orbit-launcher-compat-live-raw-log\s*\n\s*paths:\s*\n\s*(?:#[^\n]*\n\s*)?- \.orbit-launcher-live\/\s*\n\s*- \.orbit-launcher-diagnostics\/\s*\n(?:\s*- \S+\s*\n)*\s*expire_in: 7 days\s*\n\s*when: always/u);
+    expect(job).toMatch(/artifacts:\s*\n\s*name: orbit-launcher-compat-live-raw-log-\$\{?CI_NODE_INDEX\}?\s*\n\s*paths:\s*\n\s*(?:#[^\n]*\n\s*)?- \.orbit-launcher-live\/\s*\n\s*- \.orbit-launcher-diagnostics\/\s*\n(?:\s*- \S+\s*\n)*\s*expire_in: 7 days\s*\n\s*when: always/u);
   });
 
   it("classifies scripts/install.sh and its own job definition as launcher-compat scope", async () => {

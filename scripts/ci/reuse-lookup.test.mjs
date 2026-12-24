@@ -629,6 +629,80 @@ describe("the image jobs' keys", () => {
     });
   });
 
+  // #1741: launcher_install_compat is two chunks, `launcher_install_compat 1/2` and `launcher_install_compat 2/2`,
+  // each the unit of evidence under its own name, as the two smoke jobs are: a pass of chunk 1 never lets chunk 2 be skipped.
+  describe("launcher_install_compat in two chunks (#1741)", () => {
+    const compatKey = () => compositeKey("launcher_install_compat", SOURCE, CONTENT_ID);
+    const withSource = () => writeFileSync(envFile, `ORBIT_SOURCE_LAUNCHER_INSTALL_COMPAT=${SOURCE}\n`);
+
+    it("writes one key per chunk and none under the bare name", async () => {
+      withSource();
+      await start({ pipelines: [] });
+
+      await run({ env: environmentWithImage(), envFile, artefact: "image", outFile, now: NOW, log });
+
+      expect(emittedImage()).toContain(`ORBIT_INPUTS_LAUNCHER_INSTALL_COMPAT_1_2=${compatKey()}`);
+      expect(emittedImage()).toContain(`ORBIT_INPUTS_LAUNCHER_INSTALL_COMPAT_2_2=${compatKey()}`);
+      expect(emittedImage()).not.toMatch(/^ORBIT_INPUTS_LAUNCHER_INSTALL_COMPAT=/mu);
+      expect(lines()).toContain("launcher_install_compat 1/2: runs");
+      expect(lines()).toContain("launcher_install_compat 2/2: runs");
+    });
+
+    it("stands on a chunk that passed with its own evidence, and runs the other", async () => {
+      withSource();
+      await start({
+        pipelines: [{ id: 299, ref: "dev", jobs: [passed(9001, "launcher_install_compat 1/2")] }],
+        evidence: { 9001: { "launcher-install-compat-1-2": { inputs: compatKey(), job_id: 9001 } } },
+      });
+
+      await run({ env: environmentWithImage(), envFile, artefact: "image", outFile, now: NOW, log });
+
+      expect(emittedImage()).toContain("ORBIT_REUSE_LAUNCHER_INSTALL_COMPAT_1_2=9001");
+      expect(emittedImage()).not.toMatch(/ORBIT_REUSE_LAUNCHER_INSTALL_COMPAT_2_2|ORBIT_REUSE_LAUNCHER_INSTALL_COMPAT=/u);
+      expect(lines()).toContain("launcher_install_compat 2/2: runs");
+    });
+
+    it("stands on both chunks when each passed with its own evidence", async () => {
+      withSource();
+      await start({
+        pipelines: [{ id: 299, ref: "dev", jobs: [passed(9001, "launcher_install_compat 1/2"), passed(9002, "launcher_install_compat 2/2")] }],
+        evidence: {
+          9001: { "launcher-install-compat-1-2": { inputs: compatKey(), job_id: 9001 } },
+          9002: { "launcher-install-compat-2-2": { inputs: compatKey(), job_id: 9002 } },
+        },
+      });
+
+      await run({ env: environmentWithImage(), envFile, artefact: "image", outFile, now: NOW, log });
+
+      expect(emittedImage()).toContain("ORBIT_REUSE_LAUNCHER_INSTALL_COMPAT_1_2=9001");
+      expect(emittedImage()).toContain("ORBIT_REUSE_LAUNCHER_INSTALL_COMPAT_2_2=9002");
+    });
+
+    it("runs chunk 1 when only chunk 2 passed, and chunk 2 when only chunk 1 passed, and when chunk 2's job carries chunk 1's evidence file", async () => {
+      withSource();
+      await start({
+        pipelines: [{ id: 299, ref: "dev", jobs: [passed(9002, "launcher_install_compat 2/2")] }],
+        evidence: { 9002: { "launcher-install-compat-1-2": { inputs: compatKey(), job_id: 9002 } } },
+      });
+
+      await run({ env: environmentWithImage(), envFile, artefact: "image", outFile, now: NOW, log });
+
+      expect(emittedImage()).not.toMatch(/ORBIT_REUSE_LAUNCHER_INSTALL_COMPAT/u);
+    });
+
+    it("does not stand on the old single launcher_install_compat job's pass for either chunk", async () => {
+      withSource();
+      await start({
+        pipelines: [{ id: 299, ref: "dev", jobs: [passed(9001, "launcher_install_compat")] }],
+        evidence: { 9001: { "launcher-install-compat": { inputs: compatKey(), job_id: 9001 } } },
+      });
+
+      await run({ env: environmentWithImage(), envFile, artefact: "image", outFile, now: NOW, log });
+
+      expect(emittedImage()).not.toMatch(/ORBIT_REUSE_LAUNCHER_INSTALL_COMPAT/u);
+    });
+  });
+
   it("leaves a job out when classify published no source key for it", async () => {
     writeFileSync(envFile, `ORBIT_INPUTS_FAST_COVERAGE=${KEY}\n`);
     await start({ pipelines: [] });
