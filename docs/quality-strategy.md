@@ -353,8 +353,9 @@ on them (owner answer 125, #1763). The other five run in full:
   browsers (#1546);
 - every night on `dev`, from a pipeline schedule that sets
   `ORBIT_NIGHTLY_BROWSERS=true`, 02:00 Europe/London every night except
-  Monday. That pipeline holds only `classify`, the test chunks whose inputs changed, `fast_checks`, `fast_coverage`, `build_image` and the
-  nine, plus `nightly_report`. It does nothing when `dev` has not moved since the
+  Monday. That pipeline holds only `classify`, the test chunks whose inputs changed, `fast_checks`, `fast_coverage`, `build_image`, the
+  ten, `pocket_measure`, `backup_drill` (the backup and restore drill, in two chunks one after
+  the other, #1927, #2167) and `browser_report`, plus `nightly_report`. It does nothing when `dev` has not moved since the
   last nightly run (`classify` asks `scripts/ci/nightly-browsers.mjs`; the
   jobs stop on the `nightly_idle` lane; a night that yielded or sat idle is
   not the last run, so the commit is still tested the next night), and it
@@ -422,7 +423,7 @@ this table is what runs.
 | Merge request into `dev` | every test chunk whose inputs changed, and the coverage floors over all of them (`fast_coverage`, #2128); lint and type check; `rig_chromium` (journeys, web changes; three shards) once it measures under 10 minutes on three runs (the rule is written and switched off until then) |
 | Push to `dev` | `gitleaks` and `private-details` only (#1737): the merge request already tested what lands |
 | Promotion (push to `preview`) | everything but the nightly browser suite and the tap-floor measurement: the full Vitest run and the Chromium pixel screens (`screens_chromium`, three chunks of one worker each, #2163), then `browser_report`, the stack on Chromium desktop and phone (`smoke`, `smoke_local_only`) plus the WebKit sign-in sliver (`smoke_webkit`, `smoke_webkit_mobile`) |
-| Nightly | the same, plus the full tap-floor measurement (`pocket_measure`), which never fails the pipeline for a miss: a miss ends it as a warning, and `pocket_measure_filing`, which installs nothing and alone holds the filing token, files the screens that missed as one issue labelled `priority: low`; a failure that names no screen fails the filing job and is the night's ordinary failure |
+| Nightly | the same, plus the backup and restore drill (`backup_drill`, two chunks of 30 minutes at most, on the image `build_image` built, #2167), and the full tap-floor measurement (`pocket_measure`), which never fails the pipeline for a miss: a miss ends it as a warning, and `pocket_measure_filing`, which installs nothing and alone holds the filing token, files the screens that missed as one issue labelled `priority: low`; a failure that names no screen fails the filing job and is the night's ordinary failure |
 
 The rig runs `fullyParallel` with workers sized to its runner, because it
 shares no state. The stack suite keeps two workers and the reset gate; #949's
