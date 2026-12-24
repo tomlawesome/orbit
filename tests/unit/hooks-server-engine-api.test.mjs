@@ -86,8 +86,8 @@ describe("a path under /api/", () => {
     expect(await (await handle({ event: eventFor("/api/about", { id: null }), resolve: kit() })).text()).toBe("engine");
   });
 
-  it.each([["one still in web/", "/api/auth/session"], ["one nobody has", null]])("goes on to Kit when the engine answers null: %s", async (_what, id) => {
-    const event = eventFor("/api/auth/session", { id });
+  it.each([["one Kit serves", "/api/stand-in"], ["one nobody has", null]])("goes on to Kit when the engine answers null: %s", async (_what, id) => {
+    const event = eventFor("/api/stand-in", { id });
     const resolve = kit();
     expect(await (await handle({ event, resolve })).text()).toBe("kit");
     expect(mocks.handle).toHaveBeenCalledTimes(1);

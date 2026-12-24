@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 /**
  * #1405: no route can be added that forgets the encryption-key gate.
  *
- * The gate lives in the `api()` wrapper (web/src/lib/server/api.js, which
+ * The gate lives in the `api()` wrapper (src/server/http/wrap.ts, which
  * `read()` and `write()` build on), so a route is covered by being built with
  * one of the three. This is the same idea as ADR-0013's exact file list, not a
  * pattern: every route file either uses the wrapper or is named here, and the
@@ -34,7 +34,9 @@ import { describe, expect, it } from "vitest";
 
 const routesRoot = new URL("../../web/src/routes/api/", import.meta.url).pathname;
 
+/** Every +server.js under the shell's old folder; none, and no folder, once the last has moved. */
 function routeFiles(directory) {
+  if (!existsSync(directory)) return [];
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
     const path = join(directory, entry.name);
     if (entry.isDirectory()) return routeFiles(path);

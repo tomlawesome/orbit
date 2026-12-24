@@ -41,13 +41,11 @@ const { GET: sessionStatus } = await loadRoute("auth/session");
 const { GET: listSessions } = await loadRoute("auth/sessions");
 // #1151 A1-R7: the route's own cap, read back from its own module rather
 // than duplicated as a literal here, so this test fails the moment the two
-// drift apart. Not a route export -- SvelteKit refuses a `+server.js` export
-// that isn't an HTTP method, one of its own options, or `_`-prefixed -- so
-// this crosses the same tsc/web boundary loadRoute does, once more, for the
-// one constant rather than the whole route.
-// chunk-inputs: web/src/lib/server/session-limits.js
+// drift apart. Not a route export: a route module exports nothing but its
+// methods. Reached by a computed path, as loadRoute reaches the routes.
+// chunk-inputs: src/server/http/session-limits.ts
 const SESSION_LIST_LIMIT = (await import(
-  /* @vite-ignore */ new URL("../../web/src/lib/server/session-limits.js", import.meta.url).href
+  /* @vite-ignore */ new URL("../../src/server/http/session-limits.ts", import.meta.url).href
 ) as { SESSION_LIST_LIMIT: number }).SESSION_LIST_LIMIT;
 const { POST: revokeSessions } = await loadRoute("auth/sessions/revoke");
 const { POST: revokeOneSession } = await loadRoute("auth/sessions/[sessionId]/revoke");

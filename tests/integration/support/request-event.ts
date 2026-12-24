@@ -2,7 +2,7 @@
  *
  * The ruling on #735 keeps `tests/integration/` where it is and replaces the
  * `NextRequest` construction with this. The suites call the real ported route
- * modules under `web/src/routes/api/`, so what they need is the event those
+ * modules under `src/server/http/routes/`, so what they need is the event those
  * handlers read — and they read very little of it: `request`, `params`,
  * `cookies` and `url`, and nothing else. Building only those four is
  * deliberate: a fuller fake would invite a test to lean on a property no
@@ -16,8 +16,6 @@
  * response that never carried one. `readSetCookie` in `./set-cookie` then
  * reads it back off the header a browser would actually receive.
  */
-import { existsSync } from "node:fs";
-
 import type { CookieSink } from "@/lib/http";
 import { sessionHeaders, type IntegrationSession } from "./fixtures";
 
@@ -172,10 +170,7 @@ export async function callRouteForSession(
  * merged, so the boundary is crossed once, here, instead of in 18 suites.
  */
 export async function loadRoute(family: string): Promise<Record<string, RouteHandler>> {
-  /* A route is in one of two folders while they move, area by area (#1326). */
-  const shell = new URL(`../../../web/src/routes/api/${family}/+server.js`, import.meta.url);
-  const engine = new URL(`../../../src/server/http/routes/${family}.ts`, import.meta.url);
-  const specifier = (existsSync(shell) ? shell : engine).href;
-  // chunk-inputs: web/src/routes/api/**/+server.js src/server/http/routes/**
+  const specifier = new URL(`../../../src/server/http/routes/${family}.ts`, import.meta.url).href;
+  // chunk-inputs: src/server/http/routes/**
   return (await import(/* @vite-ignore */ specifier)) as Record<string, RouteHandler>;
 }

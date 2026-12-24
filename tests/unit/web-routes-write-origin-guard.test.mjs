@@ -14,7 +14,7 @@ import { describe, expect, it } from "vitest";
  * is only worth making while no write route can skip Orbit's check. So every
  * `POST`, `PUT`, `PATCH` or `DELETE` export under web/src/routes/**\/+server.*
  * is either
- *  - built with `write()` from `$lib/server/api.js`, whose body calls
+ *  - built with `write()` from src/server/http/wrap.ts, whose body calls
  *    `assertCsrf` and so `assertSameOrigin`, or
  *  - an `api()` handler that calls `assertSameOrigin(` itself (sign-in and
  *    sign-out, which have no session to check a token against).

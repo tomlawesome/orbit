@@ -188,8 +188,10 @@ const EXPECTED_ROUTES = [
 
 // Walks web/src/routes/api recursively and returns every +server.js file,
 // paired with the URL path SvelteKit's file-based router derives from its
-// location ([param] directories included, +server.js stripped).
+// location ([param] directories included, +server.js stripped). None once the
+// last handler has moved, and the folder is gone.
 function collectServerFiles(dir, routePrefix = "/api") {
+  if (!existsSync(dir)) return [];
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const entryPath = join(dir, entry.name);
     if (entry.isDirectory()) {

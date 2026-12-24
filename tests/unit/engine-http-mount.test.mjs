@@ -373,7 +373,7 @@ describe("the routes of slice 1, through handle", () => {
     }
   });
 
-  it("answers null for a route still in web/, and for one nobody has", async () => {
+  it("answers null for a route nobody has", async () => {
     expect(await get("/api/nothing-here")).toBeNull();
   });
 });

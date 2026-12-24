@@ -7,7 +7,7 @@ import { sessionCookieName } from "orbit/lib/auth/cookies";
  * is a plain ESM module once its imports are aliased, so the gate's decisions
  * need no browser and no stack.
  *
- * The API refuses a signed-out request itself (web/src/lib/server/api.js, and
+ * The API refuses a signed-out request itself (src/server/http/wrap.ts, and
  * tests/integration/authorization-matrix.test.ts); the screens are gated by
  * this hook, and it fails CLOSED:
  *   - a gated screen answers 303 to the door before any of it is rendered

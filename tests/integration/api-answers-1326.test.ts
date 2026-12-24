@@ -255,7 +255,7 @@ afterAll(async () => {
  * and code the old stack answered. Written from the engine's rules (the access
  * checks of src/server/workspace-access.ts, invitations.ts, workspace-repository.ts,
  * household-lifecycle.ts, join-requests.ts and mail-in/imap-inbox.ts, and the
- * session and CSRF checks of web/src/lib/server/api.js), then compared with the
+ * session and CSRF checks of src/server/http/wrap.ts), then compared with the
  * recording. A refusal is any answer with an error code, or a dry run's
  * `refusal` (status 200, as that route answers); a caller who is let in has no
  * row, and the test holds that such a probe answered 200 with neither.

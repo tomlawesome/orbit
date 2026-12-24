@@ -5,7 +5,7 @@ import { ask, context, countedBody, engineHttp, route } from "../support/engine-
 
 /*
  * #1326, ADR-0035 D and F: the engine's wrapper, run the way a request runs
- * it, through the router. The order is the one web/src/lib/server/api.js had:
+ * it, through the router. The order is:
  * JSON-body guard, the harness, the key gate, then maintenance, session and
  * CSRF. The real key-state module is used, as in api-key-gate.test.mjs.
  */
@@ -217,6 +217,35 @@ describe("the harness", () => {
     expect(await answer.text()).toBe("planted");
     expect((await send("/api/a", { POST: api(handler) }, post(), { harness })).status, "the shared one otherwise").toBe(500);
     expect(handler).not.toHaveBeenCalled();
+  });
+
+  /* Each of the three wrappers by name; held for the shell's own wrapper in
+     api-fixture-adapter.test.mjs until the last route left web/ (#1326). */
+  describe.each(["api", "read", "write"])("over %s()", (name) => {
+    const wrapped = (...args) => ({ api, read, write })[name](...args);
+
+    it.each([
+      ["an answer", fixture],
+      ["a promise of one", async () => fixture()],
+    ])("gives %s before the key gate and everything after it", async (_what, harness) => {
+      setKeyStateForTests(UNUSABLE);
+      const handler = vi.fn(ok);
+      expect(await (await send("/api/a", { POST: wrapped(handler) }, post(), { harness })).json()).toEqual({ from: "harness" });
+      expect(handler).not.toHaveBeenCalled();
+      expect(mocks.steps).toEqual([]);
+    });
+
+    it.each([
+      ["throws", () => { throw new Error("planted"); }],
+      ["rejects", async () => { throw new Error("planted"); }],
+    ])("one that %s gets the route's own error envelope", async (_what, harness) => {
+      const handler = vi.fn(ok);
+      const errorResponse = (error) => new Response(error.message, { status: 418 });
+      const answer = await send("/api/a", { POST: wrapped(handler, { errorResponse }) }, post(), { harness });
+      expect(answer.status).toBe(418);
+      expect(await answer.text()).toBe("planted");
+      expect(handler).not.toHaveBeenCalled();
+    });
   });
 
   it("is asked for a HEAD as for a GET", async () => {

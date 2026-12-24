@@ -4,14 +4,13 @@ import { describe, expect, it, vi } from "vitest";
    route, in the shared envelope and in the auth routes' own, and is not
    logged as Orbit failing. */
 const logged = vi.hoisted(() => []);
-vi.mock("$env/dynamic/private", () => ({ env: {} }));
 vi.mock("orbit/server/key-state", () => ({ assertKeyUsable: () => {}, noteRefusedSignIn: () => {} }));
 vi.mock("orbit/lib/logger", async (importOriginal) => {
   const actual = await importOriginal();
   return { ...actual, log: { ...actual.log, error: (entry) => logged.push(entry), warn: () => {}, info: () => {} } };
 });
 
-const { api } = await import("../../web/src/lib/server/api.js");
+const { api } = await import("../../src/server/http/wrap.ts");
 const { authErrorResponse } = await import("orbit/lib/auth/http");
 
 const event = (body) => ({

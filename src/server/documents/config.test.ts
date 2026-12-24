@@ -83,7 +83,7 @@ describe("documentRetentionDays", () => {
   });
 
   it("is what the session route reads, not the whole document config", () => {
-    const route = readFileSync(new URL("../../../web/src/routes/api/auth/session/+server.js", import.meta.url), "utf8");
+    const route = readFileSync(new URL("../http/routes/auth/session.ts", import.meta.url), "utf8");
     expect(route).not.toMatch(/getDocumentConfig/);
     expect(route).toMatch(/documentRetentionDays\(\)/);
   });

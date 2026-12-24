@@ -1608,7 +1608,6 @@ chunks:kit:
       tests/unit/administration-systems-2131.test.mjs
       tests/unit/administration-words-v038.test.mjs
       tests/unit/adr-0022-claim-position.test.mjs
-      tests/unit/api-fixture-adapter.test.mjs
       tests/unit/api-fixture-routes-1326.test.mjs
       tests/unit/api-key-gate-coverage.test.mjs
       tests/unit/api-key-gate.test.mjs
@@ -1702,7 +1701,9 @@ chunks:kit:
       tests/unit/engine-http-archive-watchdog-1326.test.mjs
       tests/unit/engine-http-cookies.test.mjs
       tests/unit/engine-http-mount.test.mjs
+      tests/unit/engine-http-route-table-1326.test.mjs
       tests/unit/engine-http-router.test.mjs
+      tests/unit/engine-http-sign-in-routes-1326.test.mjs
       tests/unit/engine-http-wrap.test.mjs
       tests/unit/engine-owns-every-rule.bounds.test.mjs
       tests/unit/engine-owns-every-rule.test.mjs

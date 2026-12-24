@@ -20,13 +20,14 @@ import {
   ARCHIVED_ITEM_FIXTURE,
   DOCUMENTS_FIXTURE,
   PROVING_DOCUMENTS_FIXTURE,
+  SESSION_FIXTURE,
   WORKSPACE_FIXTURE,
   WORKSPACE_FIXTURE_TODAY,
 } from "../../web/src/lib/data/fixtures/workspace.js";
 import { placeholderDownloadBytes, placeholderPageSvg } from "../../web/src/lib/server/document-content-fixture.js";
 import { fixtureRoutes, harness } from "../../web/src/lib/server/fixture-routes.js";
 
-/* The collaborators of the routes of slices 3 and 4, and the three checks the
+/* The collaborators of the routes of slices 3 to 5, and the three checks the
    wrapper puts in front of a handler. Mocked at their module boundary, as the
    routes' own tests do, so a call that reaches one shows in `calls`. */
 const mocks = vi.hoisted(() => {
@@ -50,11 +51,12 @@ const mocks = vi.hoisted(() => {
     requireSession: vi.fn(),
     assertCsrf: vi.fn(),
     getDb: vi.fn(),
+    getAuthConfig: vi.fn(() => ({})),
   };
 });
 vi.mock("orbit/server/maintenance", async (original) => ({ ...(await original()), assertOutsideMaintenance: mocks.assertOutsideMaintenance }));
 vi.mock("orbit/lib/auth/session", async (original) => ({ ...(await original()), requireSession: mocks.requireSession, assertCsrf: mocks.assertCsrf }));
-vi.mock("orbit/lib/env", async (original) => ({ ...(await original()), getAuthConfig: () => ({}) }));
+vi.mock("orbit/lib/env", async (original) => ({ ...(await original()), getAuthConfig: mocks.getAuthConfig }));
 vi.mock("orbit/db", async (original) => ({ ...(await original()), getDb: mocks.getDb }));
 vi.mock("orbit/server/workspace-repository", () => ({
   readWorkspace: mocks.readWorkspace,
@@ -77,6 +79,7 @@ vi.mock("orbit/server/join-requests", () => ({
   listJoinRequests: mocks.listJoinRequests,
   createJoinRequest: mocks.createJoinRequest,
   decideJoinRequest: mocks.decideJoinRequest,
+  listVisibleHouseholds: vi.fn(),
 }));
 vi.mock("orbit/server/invitations", () => ({
   listHouseholdInvitations: mocks.listHouseholdInvitations,
@@ -105,7 +108,7 @@ vi.mock("orbit/server/reviewed-intake", () => ({
   markDirectReviewedUploadRecoverable: mocks.markDirectReviewedUploadRecoverable,
   recordDirectReviewedUploadPending: mocks.recordDirectReviewedUploadPending,
 }));
-vi.mock("orbit/lib/auth/recent-auth", () => ({ requireRecentAuthentication: mocks.requireRecentAuthentication }));
+vi.mock("orbit/lib/auth/recent-auth", async (original) => ({ ...(await original()), requireRecentAuthentication: mocks.requireRecentAuthentication }));
 vi.mock("orbit/server/document-maintenance/export-jobs", () => ({ notifyExportWorker: mocks.notifyExportWorker }));
 vi.mock("orbit/server/portable-archive-repository", () => ({
   openPortableArchiveDownload: mocks.openPortableArchiveDownload,
@@ -733,9 +736,36 @@ const FILES4 = {
   "/api/portable-archives/preview": "portable-archives/preview.ts",
 };
 
+/** Where each of the 23 files of slice 5 lives in the engine (the slice itself is at the end of this file). */
+const FILES5 = {
+  "/api/auth/approve": "auth/approve.ts",
+  "/api/auth/availability": "auth/availability.ts",
+  "/api/auth/bootstrap/claim": "auth/bootstrap/claim.ts",
+  "/api/auth/bootstrap/local": "auth/bootstrap/local.ts",
+  "/api/auth/callback": "auth/callback.ts",
+  "/api/auth/link/oidc/start": "auth/link/oidc/start.ts",
+  "/api/auth/local/login": "auth/local/login.ts",
+  "/api/auth/local/login/new-password": "auth/local/login/new-password.ts",
+  "/api/auth/local/login/pending": "auth/local/login/pending.ts",
+  "/api/auth/local/login/resend": "auth/local/login/resend.ts",
+  "/api/auth/local/password": "auth/local/password.ts",
+  "/api/auth/local/setup": "auth/local/setup.ts",
+  "/api/auth/login": "auth/login.ts",
+  "/api/auth/logout": "auth/logout.ts",
+  "/api/auth/methods": "auth/methods.ts",
+  "/api/auth/methods/local": "auth/methods/local.ts",
+  "/api/auth/methods/oidc/[identityId]": "auth/methods/oidc/[identityId].ts",
+  "/api/auth/session": "auth/session.ts",
+  "/api/auth/sessions": "auth/sessions.ts",
+  "/api/auth/sessions/[sessionId]/revoke": "auth/sessions/[sessionId]/revoke.ts",
+  "/api/auth/sessions/revoke": "auth/sessions/revoke.ts",
+  "/api/auth/sign-in-notice": "auth/sign-in-notice.ts",
+  "/api/auth/step-up/start": "auth/step-up/start.ts",
+};
+
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 // chunk-inputs: src/server/http/routes/**
-const loadRoute = (id) => import(/* @vite-ignore */ join(ROOT, "src/server/http/routes", { ...FILES, ...FILES4 }[id]));
+const loadRoute = (id) => import(/* @vite-ignore */ join(ROOT, "src/server/http/routes", { ...FILES, ...FILES4, ...FILES5 }[id]));
 const asHarness = (id, method) => (seen) => harness({ id, method }, seen);
 
 /** Every guard and collaborator refuses, so a call that reaches one shows. */
@@ -1187,6 +1217,194 @@ describe("the moved routes and their fixtures (#1326, slice 4)", () => {
 
   it("no engine file of the 13 imports a fixture module", () => {
     for (const file of Object.values(FILES4)) {
+      const path = join(ROOT, "src/server/http/routes", file);
+      expect(readFileSync(path, "utf8"), file).not.toMatch(/from\s+["'][^"']*(fixture|\$lib|placeholder)[^"']*["']/i);
+    }
+  });
+});
+
+/*
+ * #1326, slice 5: the sign-in routes. LIST5 is the `fixture` options the 23
+ * route files held at 772223b03, read from the files: three, each on GET.
+ * Every other method of the 23 had none. The expected answers were checked
+ * against the old handlers before the files moved.
+ */
+const SESSION_ID = "/api/auth/session";
+const SESSIONS_ID = "/api/auth/sessions";
+const NOTICE_ID = "/api/auth/sign-in-notice";
+
+const LIST5 = [[SESSION_ID, "GET"], [SESSIONS_ID, "GET"], [NOTICE_ID, "GET"]];
+
+/** With no fixture, and a session asked for: the maintenance guard is the first thing reached. */
+const GUARDED5 = [
+  ["/api/auth/link/oidc/start", "POST"],
+  ["/api/auth/local/password", "POST"],
+  ["/api/auth/methods", "GET"],
+  ["/api/auth/methods/local", "DELETE"],
+  ["/api/auth/methods/oidc/[identityId]", "DELETE"],
+  ["/api/auth/sessions/[sessionId]/revoke", "POST"],
+  ["/api/auth/sessions/revoke", "POST"],
+  ["/api/auth/step-up/start", "POST"],
+];
+
+/** With no fixture, and signed out: the handler's own first answer to a bare request, with no provider set up. */
+const OPEN5 = [
+  ["/api/auth/approve", "POST", 403, "csrf_failed"],
+  ["/api/auth/bootstrap/claim", "POST", 403, "csrf_failed"],
+  ["/api/auth/bootstrap/local", "POST", 403, "csrf_failed"],
+  ["/api/auth/local/login", "POST", 403, "csrf_failed"],
+  ["/api/auth/local/login/new-password", "POST", 403, "csrf_failed"],
+  ["/api/auth/local/login/pending", "POST", 403, "csrf_failed"],
+  ["/api/auth/local/login/resend", "POST", 403, "csrf_failed"],
+  ["/api/auth/local/setup", "POST", 403, "csrf_failed"],
+  ["/api/auth/login", "GET", 503, "auth_not_configured"],
+  ["/api/auth/logout", "POST", 403, "csrf_failed"],
+];
+
+/** The two that are not wrapped: a harness means nothing to them. */
+const UNWRAPPED5 = [["/api/auth/availability", "GET"], ["/api/auth/callback", "GET"]];
+
+const WITHOUT5 = [...GUARDED5, ...OPEN5.map(([id, method]) => [id, method]), ...UNWRAPPED5];
+const NO_PROVIDER = { appUrl: new URL("https://orbit.example"), secureCookies: false, oidc: null };
+
+describe("fixture answers of the sign-in routes (#1326, slice 5)", () => {
+  beforeEach(closeEveryDoor);
+
+  it("holds a fixture for exactly the three routes that had one, on GET only, and for no other of the 23", () => {
+    const held = Object.keys(fixtureRoutes).filter((id) => id.startsWith("/api/auth/")).sort();
+    expect(held).toEqual(LIST5.map(([id]) => id).sort());
+    for (const [id, method] of LIST5) expect(Object.keys(fixtureRoutes[id]), id).toEqual([method]);
+    expect([...LIST5, ...WITHOUT5].map(([id]) => id).sort()).toEqual(Object.keys(FILES5).sort());
+  });
+
+  it.each(WITHOUT5)("%s %s has no fixture, so the real handler runs", (id, method) => {
+    expect(harness({ id, method }, eventFor("/").event)).toBeUndefined();
+  });
+
+  describe("GET /api/auth/session", () => {
+    const EVERY_COOKIE = {
+      "orbit-fixture-label-days": "90",
+      "orbit-fixture-sky-driver": "warning",
+      "orbit-fixture-planet-size": "importance",
+      "orbit-fixture-importance-offer-dismissed": "true",
+      "orbit-fixture-recovery-bundle-warning-dismissed-at": "2026-08-10T09:00:00.000Z",
+    };
+    /** The sample session, with these fields added to its user; no cookie is ever written. */
+    async function expectSession(cookies, kept) {
+      const { event, sets } = eventFor(SESSION_ID, { cookies });
+      const { response, text, body } = await answer(SESSION_ID, "GET", event);
+      expect(response.status).toBe(200);
+      expectJson(response, text);
+      expect(body).toEqual({ ...snapshot(SESSION_FIXTURE), user: { ...SESSION_FIXTURE.user, ...kept } });
+      expect(sets).toEqual([]);
+    }
+
+    it("answers the sample session: signed in, with a token, 200 and no-store", async () => {
+      await expectSession({}, {});
+      expect(SESSION_FIXTURE).toMatchObject({ authenticated: true, csrfToken: "fixture-csrf-token", user: { id: "u-fixture" } });
+    });
+
+    it("says nothing more for a browser that keeps saves and has saved nothing", async () => {
+      await expectSession(keepSaves, {});
+    });
+
+    it("tells a browser that keeps saves everything it last saved", async () => {
+      await expectSession({ ...keepSaves, ...EVERY_COOKIE }, {
+        labelDays: 90,
+        skyDriver: "warning",
+        planetSize: "importance",
+        importanceOfferDismissed: true,
+        recoveryBundleWarningDismissedAt: "2026-08-10T09:00:00.000Z",
+      });
+    });
+
+    it("ignores the same cookies from any other browser", async () => {
+      await expectSession(EVERY_COOKIE, {});
+      await expectSession({ [SCENES]: "archived-item", ...EVERY_COOKIE }, {});
+    });
+
+    it.each([
+      ["orbit-fixture-label-days", "0", { labelDays: 0 }],
+      ["orbit-fixture-label-days", "365", { labelDays: 365 }],
+      ["orbit-fixture-label-days", "366", {}],
+      ["orbit-fixture-label-days", "-1", {}],
+      ["orbit-fixture-label-days", "1.5", {}],
+      ["orbit-fixture-label-days", "", {}],
+      ["orbit-fixture-sky-driver", "due", { skyDriver: "due" }],
+      ["orbit-fixture-sky-driver", "both", {}],
+      ["orbit-fixture-planet-size", "cost", { planetSize: "cost" }],
+      ["orbit-fixture-planet-size", "large", {}],
+      ["orbit-fixture-importance-offer-dismissed", "false", { importanceOfferDismissed: false }],
+      ["orbit-fixture-importance-offer-dismissed", "yes", {}],
+      ["orbit-fixture-recovery-bundle-warning-dismissed-at", "not a date", {}],
+    ])("keeps %s=%j only when it is a value the setting has", async (name, value, kept) => {
+      await expectSession({ ...keepSaves, [name]: value }, kept);
+    });
+  });
+
+  it("GET /api/auth/sessions answers this browser and one other device", async () => {
+    const { response, text, body } = await answer(SESSIONS_ID, "GET", eventFor(SESSIONS_ID).event);
+    expect(response.status).toBe(200);
+    expectJson(response, text);
+    expect(body).toEqual({
+      sessions: [
+        { id: "s-fixture-current", current: true, createdAt: "2026-08-01T09:00:00.000Z", lastSeenAt: "2026-08-13T08:45:00.000Z", device: "Chrome \u00b7 Linux", viaProvider: true },
+        { id: "s-fixture-phone", current: false, createdAt: "2026-07-20T18:00:00.000Z", lastSeenAt: "2026-08-10T21:12:00.000Z", device: "Safari \u00b7 iPhone", viaProvider: false },
+      ],
+    });
+  });
+
+  it("GET /api/auth/sign-in-notice answers that nothing was refused", async () => {
+    const { response, text, body } = await answer(NOTICE_ID, "GET", eventFor(NOTICE_ID).event);
+    expect(response.status).toBe(200);
+    expectJson(response, text);
+    expect(body).toEqual({ notice: null });
+  });
+});
+
+describe("the moved routes and their fixtures (#1326, slice 5)", () => {
+  beforeEach(closeEveryDoor);
+  afterEach(() => { mocks.getAuthConfig.mockReset().mockImplementation(() => ({})); });
+
+  it.each(LIST5)("%s %s answers from its fixture before the maintenance guard and the session", async (id, method) => {
+    const route = await loadRoute(id);
+    const response = await route[method](eventFor(id).event, asHarness(id, method));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject(id === SESSION_ID ? { user: { id: "u-fixture" } } : id === SESSIONS_ID ? { sessions: [{}, {}] } : { notice: null });
+    expect(reached()).toBe(0);
+  });
+
+  it.each(GUARDED5)("%s %s has no fixture: with the harness on it goes down the real path, to the maintenance guard first", async (id, method) => {
+    const route = await loadRoute(id);
+    const { event } = eventFor("/", { method, ...(method === "GET" ? {} : { body: {} }), params: { identityId: "x", sessionId: "x" } });
+    const response = await route[method](event, asHarness(id, method));
+    expect(response.status).toBeGreaterThanOrEqual(500);
+    expect(mocks.assertOutsideMaintenance).toHaveBeenCalledTimes(1);
+    expect(mocks.requireSession).not.toHaveBeenCalled();
+  });
+
+  it.each(OPEN5)("%s %s has no fixture: with the harness on the handler itself answers, %i %s", async (id, method, status, code) => {
+    mocks.getAuthConfig.mockReturnValue(NO_PROVIDER);
+    const route = await loadRoute(id);
+    const response = await route[method](eventFor("/", { method, ...(method === "GET" ? {} : { body: {} }) }).event, asHarness(id, method));
+    expect(response.status).toBe(status);
+    expect((await response.json()).error.code).toBe(code);
+    expect(mocks.assertOutsideMaintenance).not.toHaveBeenCalled();
+  });
+
+  it("callback and availability take no notice of a harness, even of one that has an answer", async () => {
+    mocks.getAuthConfig.mockReturnValue(NO_PROVIDER);
+    const seen = vi.fn(() => new Response("from the harness"));
+    const callback = await (await loadRoute("/api/auth/callback")).GET(eventFor("/api/auth/callback").event, seen);
+    expect(callback.status).toBe(303);
+    expect(callback.headers.get("location")).toBe("https://orbit.example/auth/error?code=auth_not_configured");
+    const availability = await (await loadRoute("/api/auth/availability")).GET(eventFor("/api/auth/availability").event, seen);
+    expect(await availability.json()).toMatchObject({ configured: true, claimed: true });
+    expect(seen).not.toHaveBeenCalled();
+  });
+
+  it("no engine file of the 23 imports a fixture module", () => {
+    for (const file of Object.values(FILES5)) {
       const path = join(ROOT, "src/server/http/routes", file);
       expect(readFileSync(path, "utf8"), file).not.toMatch(/from\s+["'][^"']*(fixture|\$lib|placeholder)[^"']*["']/i);
     }
