@@ -140,7 +140,9 @@ a new setup link.
 An administrator who changes their own address to one they cannot read is locked
 out once the session ends, because the next sign-in waits on an approval mailed
 to it; the change is armed and must be confirmed for that reason. The way back
-is the recovery link above, or another administrator setting the address.
+is another administrator setting the address. The primary administrator's
+address and setup link are theirs alone, so for them it is only the recovery
+link above.
 
 ## Adding OIDC later
 

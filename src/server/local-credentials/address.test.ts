@@ -4,7 +4,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  * `setUserAddress` (#1869): an administrator replaces a member's address.
  * Run against a scripted stand-in for the transaction: each awaited query
  * takes the next queued answer, and every write is recorded, so the tests can
- * assert what was refused and what was (not) written.
+ * assert what was refused and what was (not) written. The read of who the
+ * primary administrator is takes no queued answer: it finds nobody.
  */
 
 const state = vi.hoisted(() => ({
@@ -19,14 +20,18 @@ const state = vi.hoisted(() => ({
   send: vi.fn(),
 }));
 
-vi.mock("@/db", () => {
+vi.mock("@/db", async () => {
+  const { instanceAuthority } = await import("@/db/schema");
   function builder(op: string, table: unknown): Record<string, unknown> {
     const record: { op: string; table: unknown; values?: Record<string, unknown> } = { op, table };
     const self: Record<string, unknown> = {};
-    for (const name of ["from", "where", "for", "limit", "innerJoin"]) self[name] = () => self;
+    for (const name of ["where", "for", "limit", "innerJoin"]) self[name] = () => self;
+    let asksForPrimary = false;
+    self.from = (source: unknown) => { asksForPrimary = source === instanceAuthority; return self; };
     self.set = (values: Record<string, unknown>) => { record.values = values; return self; };
     self.values = (values: Record<string, unknown>) => { record.values = values; return self; };
     self.then = (resolve: (value: unknown) => unknown, reject: (reason: unknown) => unknown) => {
+      if (asksForPrimary) return Promise.resolve([]).then(resolve, reject);
       if (op === "select") return Promise.resolve(state.answers.shift() ?? []).then(resolve, reject);
       state.writes.push(record);
       if (op === "update" && state.uniqueOnUpdate && state.writes.filter((w) => w.op === "update").length === 1) {
