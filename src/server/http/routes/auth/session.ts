@@ -17,15 +17,16 @@ import { api } from "@/server/http/wrap";
 /**
  * Whether this session has a household to go to: its active one, with no
  * query, or else any that `hasOnwardHousehold` finds. A failed read answers
- * "no", as the front door's own test does (`belongsSomewhere` in
- * web/src/hooks.server.js), and the rest of the session answer stands.
+ * null, "not known", and the rest of the session answer stands. It must not
+ * answer false: a page would send a member of a household to `/`, and the
+ * arrival there would send them straight back.
  */
-async function belongsSomewhere(session: AuthenticatedSession): Promise<boolean> {
+async function belongsSomewhere(session: AuthenticatedSession): Promise<boolean | null> {
   if (session.activeHouseholdId) return true;
   try {
     return await hasOnwardHousehold(session.user.id, session.user.isInstanceAdmin);
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -56,7 +57,8 @@ async function belongsSomewhere(session: AuthenticatedSession): Promise<boolean>
  * cookie (#1326, ADR-0035 B); `POST /api/auth/session/landed` clears that one.
  *
  * `hasHousehold` is always here: whether this reader has a household to go to,
- * which `activeHouseholdId` alone cannot say (see `belongsSomewhere`).
+ * which `activeHouseholdId` alone cannot say, or null when that is not known
+ * (see `belongsSomewhere`).
  */
 export const GET = api(
   async (event) => {

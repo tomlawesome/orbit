@@ -266,6 +266,7 @@ are for people working on Orbit, not for running it.
 | `POST` | `/api/invitations/redeem` | Takes up an invitation for the signed-in user. Every outcome is a 200 with its state. |
 | `GET` | `/api/instance/state` | Public: whether the encryption key is usable, whether maintenance is on, and whether documents are read. |
 | `GET` | `/api/maintenance` | Public: what the maintenance screen shows, for an unusable key or an open window. |
+| `GET` | `/api/release-notes` | Every release this image carries, filtered by the caller's role. Records nothing, unlike `/api/whats-new`. |
 | `GET` | `/api/auth/sign-in-notice` | When a refused sign-in marked the caller's password, or null. A pure read; only a saved password clears the mark. |
 | `GET` | `/api/auth/login?returnTo=/path` | Starts OIDC sign-in and redirects to the provider (`auth_not_configured` when OIDC is off). |
 | `GET` | `/api/auth/callback` | Validates the provider response and completes sign-in, bootstrap, linking, or step-up, depending on what started the transaction. |

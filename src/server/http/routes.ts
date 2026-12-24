@@ -83,6 +83,7 @@ export const routes: ApiRoute[] = [
   { id: "/api/preferences", load: () => import("./routes/preferences") },
   { id: "/api/push/config", load: () => import("./routes/push/config") },
   { id: "/api/push/subscriptions", load: () => import("./routes/push/subscriptions") },
+  { id: "/api/release-notes", load: () => import("./routes/release-notes") },
   { id: "/api/reviewed-intake/approve", load: () => import("./routes/reviewed-intake/approve") },
   { id: "/api/settings/mail-relay", load: () => import("./routes/settings/mail-relay") },
   { id: "/api/settings/mail-relay/senders", load: () => import("./routes/settings/mail-relay/senders") },
