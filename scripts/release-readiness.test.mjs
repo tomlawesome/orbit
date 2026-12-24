@@ -739,6 +739,39 @@ describe("check: slow-gates-green", () => {
     expect(result.message).toBe(SUCCESS);
   });
 
+  // #2163 point 9: screens_chromium is three chunks, `screens_chromium 1/3` to `3/3`; every one must be green.
+  describe("screens_chromium in three chunks (#2163)", () => {
+    const CHUNKS = [1, 2, 3].map((n) => `screens_chromium ${n}/3`);
+    const gatesWith = (chunks) => exactGates({ jobs: [...chunks, ...jobsOf(["smoke", ...FAST_GATES])] });
+
+    it("passes when all three chunks are green", async () => {
+      const result = await check(gatesWith(jobsOf(CHUNKS)));
+      expect(result.ok).toBe(true);
+      expect(result.message).toBe(SUCCESS);
+    });
+
+    it.each(CHUNKS)("fails when %s failed, naming screens_chromium", async (red) => {
+      const chunks = jobsOf(CHUNKS).map((job) => (job.job === red ? { ...job, status: "failed" } : job));
+      const result = await check(gatesWith(chunks));
+      expect(result.ok).toBe(false);
+      expect(result.message).toContain("screens_chromium");
+      expect(result.message).toContain("failed");
+    });
+
+    it.each(CHUNKS)("fails when %s is absent from the pipeline, though the other two are green", async (missing) => {
+      const result = await check(gatesWith(jobsOf(CHUNKS.filter((name) => name !== missing))));
+      expect(result.ok).toBe(false);
+      expect(result.message).toContain("screens_chromium");
+    });
+
+    it("fails when a chunk was cancelled or skipped rather than green", async () => {
+      for (const status of ["canceled", "skipped", "running"]) {
+        const chunks = jobsOf(CHUNKS).map((job) => (job.job === CHUNKS[2] ? { ...job, status } : job));
+        expect((await check(gatesWith(chunks))).ok, status).toBe(false);
+      }
+    });
+  });
+
   it("passes on an earlier browser run when the change cannot reach it, naming both pipelines and the paths", async () => {
     const browser = relaxedBrowser();
     const fast = exactFast();

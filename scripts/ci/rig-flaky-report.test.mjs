@@ -27,7 +27,8 @@ import { afterEach, describe, expect, it } from "vitest";
  *   <job> comes from the project alone: rig-desktop and rig-phone ->
  *   rig_chromium, rig-firefox -> rig_firefox, rig-webkit-desktop -> rig_webkit,
  *   rig-webkit-phone -> rig_webkit_phone (#2089; the --project flags of
- *   web/package.json's rig:* scripts). The merged json carries no shard, so there is no "2/3" and nothing reads `parallel:`.
+ *   web/package.json's rig:* scripts); #2163: the `fidelity` project (the pixel
+ *   screens) -> screens_chromium, so a flaky screen shows as one beside the rig's. The merged json carries no shard, so there is no "2/3" and nothing reads `parallel:`.
  *   Stdout and out.txt hold the same text, a "Flaky (passed on retry)"
  *   section; a flaky test is never printed as passed.
  *   junit.xml, when given, is rewritten in place: each flaky test's <testcase>
@@ -227,11 +228,80 @@ describe("rig-flaky-report", () => {
     ["rig-webkit-desktop", "rig_webkit"],
     // #2089 changed this from rig_webkit: the phone project is its own job.
     ["rig-webkit-phone", "rig_webkit_phone"],
+    // #2163 point 8: the pixel screens' project is the job screens_chromium, not the rig's.
+    ["fidelity", "screens_chromium"],
   ])("maps %s to the job %s", (project, job) => {
     const json = report();
     const t = json.suites[0].suites[0].specs[0].tests[0];
     t.projectName = project;
     expect(run(json).stdout).toContain(`pipeline 4321 / ${job} ·`);
+  });
+
+  // #2163 point 8: a flaky screen test shows up wherever a flaky rig test does.
+  describe("a flaky fidelity (screens_chromium) test (#2163)", () => {
+    const SCREEN_DIR = join(ROOT, "web/tests/fidelity");
+    const screens = (extra = []) => ({
+      config: { projects: [{ name: "fidelity", testDir: SCREEN_DIR }] },
+      suites: [
+        {
+          title: "screens.spec.js",
+          file: "screens.spec.js",
+          specs: [
+            {
+              title: "the door at 1600x1000",
+              ok: true,
+              file: "screens.spec.js",
+              tests: [
+                {
+                  projectName: "fidelity",
+                  status: "flaky",
+                  results: [result("failed", 0, "Error: Screenshot comparison failed\n\n  1203 pixels differ"), result("passed", 1)],
+                },
+              ],
+            },
+            ...extra,
+          ],
+        },
+      ],
+    });
+
+    it("is listed as a sighting, under the job screens_chromium", () => {
+      const r = run(screens());
+      expect(r.status).toBe(0);
+      const lines = r.stdout.split("\n");
+      expect(lines).toContain('## web/tests/fidelity/screens.spec.js "the door at 1600x1000" [fidelity]');
+      expect(lines).toContain(
+        "- 2026-11-21 · batch-b 01234567 · pipeline 4321 / screens_chromium · passed on retry; first try: Error: Screenshot comparison failed",
+      );
+      expect(r.file).toBe(r.stdout);
+    });
+
+    it("is listed beside a flaky rig test in the same report", () => {
+      const json = report();
+      json.config.projects.push({ name: "fidelity", testDir: SCREEN_DIR });
+      json.suites.push(screens().suites[0]);
+      const out = run(json).stdout;
+      expect(out).toContain(HEADING);
+      expect(out).toContain('"the door at 1600x1000" [fidelity]');
+    });
+
+    it("gets the [flaky] prefix in junit.xml, and a test that failed twice still exits 1", () => {
+      const name = "the door at 1600x1000";
+      const twice = {
+        title: "keeps the night",
+        ok: false,
+        file: "screens.spec.js",
+        tests: [{ projectName: "fidelity", status: "unexpected", results: [result("failed", 0, "Error: a"), result("failed", 1, "Error: b")] }],
+      };
+      const before =
+        `<?xml version="1.0"?>\n<testsuites>\n<testsuite name="screens.spec.js" hostname="fidelity" tests="2" failures="1">\n` +
+        `<testcase name="${name}" classname="screens.spec.js" time="1"></testcase>\n` +
+        `<testcase name="keeps the night" classname="screens.spec.js" time="1"><failure message="x">Error: b</failure></testcase>\n` +
+        `</testsuite>\n</testsuites>\n`;
+      const r = run(screens([twice]), ENV, before);
+      expect(r.status).toBe(1);
+      expect(r.xml).toBe(before.replace(`name="${name}"`, `name="[flaky] ${name}"`));
+    });
   });
 
   it("gives one heading per project for the same test", () => {

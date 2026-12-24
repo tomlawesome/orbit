@@ -2109,7 +2109,7 @@ describe("rig jobs by runner (#1615, ADR-0039)", () => {
       // Workers are set, not taken from the host's CPU count: os.cpus() in a
       // job container sees the whole host, not the per-job cap (ADR-0039 section 5).
       // film_webkit runs the film project, which keeps its own one worker (#1692);
-      // screens_chromium runs the pixel screens, one worker by design (#1148, #1546);
+      // screens_chromium runs the pixel screens, one worker a chunk by design (#1148, #1546, #2163);
       // rig_webkit_phone's project runs one test at a time (#2089).
       if (name === "film_webkit" || name === "screens_chromium" || name === "rig_webkit_phone") expect(block, `${name}: no rig workers`).not.toMatch(/ORBIT_RIG_WORKERS/u);
       else expect(block, `${name}: the configured workers`).toMatch(/^ {4}ORBIT_RIG_WORKERS: "\d+"$/mu);
@@ -2158,7 +2158,7 @@ describe("rig jobs by runner (#1615, ADR-0039)", () => {
     const runs = (name) =>
       [...commandsOf(name).matchAll(/pnpm --filter orbit-web (\S+)/gu)].map((match) => match[1]).filter((script) => script !== "exec");
     // Chromium desktop and phone journeys; the pixel screens are their own job
-    // since #1546 (one worker cannot shard), and the measurement is another
+    // since #1546 (in three chunks since #2163), and the measurement is another
     // nightly job (next test).
     expect(runs("rig_chromium")).toEqual(["rig:chromium", "rig:chromium:quarantine"]);
     expect(runs("screens_chromium")).toEqual(["fidelity", "fidelity:quarantine"]);
@@ -2399,7 +2399,8 @@ exit 0
    * machinery expands to `name 1/N` ... `name N/N`, so the two must agree or
    * evidence would name jobs the pipeline never runs.
    */
-  const BROWSER_SHARDED = { rig_chromium: 3, rig_firefox: 2, rig_webkit: 4, rig_webkit_phone: 5, film_webkit: 2 };
+  // #2163: the pixel screens are three chunks, each one test at a time, as `parallel: 3`.
+  const BROWSER_SHARDED = { rig_chromium: 3, rig_firefox: 2, rig_webkit: 4, rig_webkit_phone: 5, film_webkit: 2, screens_chromium: 3 };
   // #1933 (103a): `fast` was Vitest shards, its blobs going to fast_coverage, not browser_report.
   // #2128: the node chunks replace those shards and chunks use no `parallel:` (see the next test).
   const SHARDED = { ...BROWSER_SHARDED };
@@ -2426,12 +2427,42 @@ exit 0
     expect(inputsJson().jobs.integration, "the replaced job has no entry").toBeUndefined();
   });
 
-  it("shards no other job by `shards`, and gives screens_chromium no `parallel:` (one worker cannot shard, #1148)", () => {
+  it("shards no other job by `shards` (#2163: screens_chromium is one of the sharded jobs)", () => {
     for (const [name, declared] of Object.entries(inputsJson().jobs)) {
       if (name in SHARDED) continue;
       expect(declared.shards, `${name}: shards`).toBeUndefined();
     }
-    expect(parallelOf("screens_chromium")).toBeUndefined();
+  });
+
+  it("splits screens_chromium into three `parallel:` chunks, each one test at a time, with its resource group and 15m limit (#2163 points 1, 2, 5)", () => {
+    const block = allBlocks.get("screens_chromium");
+    expect(parallelOf("screens_chromium")).toBe("3");
+    expect(inputsJson().jobs.screens_chromium.shards).toBe(3);
+    expect(block).toMatch(/^ {2}resource_group: rig-slot-chromium$/mu);
+    expect(block).toMatch(/^ {2}timeout: 15m\s*$/mu);
+    // No rig workers: the fidelity project's own `workers: 1` stands (web-playwright-config.test.mjs).
+    expect(block).not.toMatch(/ORBIT_RIG_WORKERS/u);
+    // Each chunk runs the project through the same scripts, which Playwright shards from CI_NODE_*.
+    expect(commandsOf("screens_chromium")).toMatch(/pnpm --filter orbit-web fidelity$/mu);
+    const { scripts } = JSON.parse(readFileSync(new URL("../web/package.json", import.meta.url), "utf8"));
+    expect(scripts.fidelity, "the script takes no --shard of its own").not.toMatch(/--shard/u);
+  });
+
+  it("no longer says in a comment that the pixel screens cannot be split (#2163 point 13)", () => {
+    const comments = (text) =>
+      text
+        .split("\n")
+        .filter((line) => /^\s*#/u.test(line))
+        .join("\n");
+    const before = (name) => {
+      const start = gitlabCi.search(new RegExp(`^${name}:`, "mu"));
+      return gitlabCi.slice(gitlabCi.lastIndexOf("\n\n", start), start + allBlocks.get(name).length);
+    };
+    for (const name of ["screens_chromium", "rig_chromium"]) {
+      expect(comments(before(name)), name).not.toMatch(/cannot shard|cannot be split|cannot be sharded|with no `parallel:`/u);
+    }
+    const strategy = readFileSync(new URL("../docs/quality-strategy.md", import.meta.url), "utf8");
+    expect(strategy).not.toMatch(/pixel screens cannot shard/u);
   });
 
   it("puts the rig's gate, rules, needs and evidence on screens_chromium as on the other rig jobs (#1546)", () => {

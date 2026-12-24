@@ -505,11 +505,14 @@ export function formatVariables(keys, shards) {
   const lines = [];
   for (const [job, computed] of keys) {
     lines.push(`${sourceVariable(job)}=${computed.source}`);
-    if (computed.key) lines.push(`${inputsVariable(job)}=${computed.key}`);
     /* One key serves every shard of a job, and each shard's gate reads the
-       variables of its own full name (#1546). */
-    if (computed.key && shards) {
-      for (const shard of shards(job)) if (shard !== job) lines.push(`${inputsVariable(shard)}=${computed.key}`);
+       variables of its own full name (#1546). A sharded job is no job of that
+       name: no gate or lookup reads it, so it publishes no whole-job variable
+       (#2163 point 10). */
+    const names = shards ? shards(job) : [job];
+    if (computed.key && names.includes(job)) lines.push(`${inputsVariable(job)}=${computed.key}`);
+    if (computed.key) {
+      for (const shard of names) if (shard !== job) lines.push(`${inputsVariable(shard)}=${computed.key}`);
     }
   }
   return lines.join("\n");
