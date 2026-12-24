@@ -150,9 +150,11 @@ export async function waitForAuthenticatedSession(page: Page): Promise<void> {
  * through the route "take the walk again" writes.
  *
  * #1077 does exactly this for the instance's FIRST administrator, before it
- * takes the seed, and its commit says why: without it the tour card goes up
- * over /home in file after file and covers the controls specs click --
- * v19-mail-review timed out twice that way. The worker identities are not in
+ * takes the seed, and its commit says why: without it the tour card went up
+ * over /home in file after file and covered the controls specs click --
+ * v19-mail-review timed out twice that way. The tour ships off now (#1254),
+ * so the record is a guard for the day it is switched on in the stack, not
+ * something a spec needs today. The worker identities are not in
  * that seed. They are made by their own first sign-in and taken away again by
  * the next reset, so each one meets /home as a reader who has never seen the
  * walk unless this puts the record back.

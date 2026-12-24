@@ -7,7 +7,7 @@
  * It answers as SvelteKit did, to the header, because no answer may change by
  * a handler moving (tests/integration/api-answers-1326.test.ts holds that).
  */
-import type { ApiContext, ApiEvent, ApiHarnessAnswer } from "@/lib/contract";
+import type { ApiContext, ApiEvent, ApiHarnessAnswer } from "@/server/http/types";
 import { DOCUMENT_MAX_BYTES_CEILING } from "@/server/documents/config";
 import { isArchiveSlotRequest, watchArchiveBody } from "@/server/http/archive-slot";
 import { bodyLimitFor, discardBody, limitRequestBody } from "@/server/http/body-limit";

@@ -45,9 +45,9 @@ and the list below it shows the same things in date order:
 - then, under **no date**, anything you keep without a date.
 
 The round button with your initials opens the menu: **Inbox**,
-**Settings** and **About**, the theme colours, **↻ watch the tour** and
-**sign out →**. The inbox button opens your inbox and shows how many
-forwarded emails are waiting for you.
+**Settings** and **About**, the theme colours and **sign out →**. The inbox
+button opens your inbox and shows how many forwarded emails are waiting for
+you.
 
 On most other screens, **← YOUR SKY** takes you back home. A household
 screen opened from Settings shows **← SETTINGS** instead.

@@ -1,6 +1,6 @@
 import { authErrorResponse } from "@/lib/auth/http";
 import { csrfTokenForSession, readSession, type AuthenticatedSession } from "@/lib/auth/session";
-import type { SessionAnswer } from "@/lib/contract";
+import type { SessionAnswer } from "@/server/http/types";
 import { getAuthConfig } from "@/lib/env";
 import { documentHouseholdQuotaBytes, documentRetentionDays } from "@/server/documents/config";
 import { listVisibleHouseholds } from "@/server/join-requests";

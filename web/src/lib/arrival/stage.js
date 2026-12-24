@@ -12,18 +12,10 @@
  * and this is the switch. See Arrival.svelte for the surfaces themselves.
  */
 
-/**
- * @typedef {object} VisibleHousehold
- * @property {string} id
- * @property {string} name
- * @property {boolean} [requested]
- * @property {Array<[number, number, number, string]>} [planets]
- */
+/** @typedef {import("orbit/lib/contract").VisibleHousehold} VisibleHousehold */
 
-/**
- * @typedef {object} Workspace
- * @property {object[]} [households]
- * @property {VisibleHousehold[]} [visibleHouseholds]
+/** What the arrival reads of a workspace.
+ * @typedef {{ households?: object[], visibleHouseholds?: VisibleHousehold[] }} Workspace
  */
 
 import { uuid } from "../uuid.js";

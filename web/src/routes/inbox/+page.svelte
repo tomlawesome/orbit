@@ -325,7 +325,7 @@
         {#each view.filed as entry (entry.itemId)}
           <a class="item" href={resolve(`/home?item=${encodeURIComponent(entry.itemId)}`)}>
             <span class="dot" style="background:var({BAND_VAR[entry.band]})" aria-hidden="true"></span>
-            <div class="flex"><b>{entry.title}</b><span>from {filedSource(entry)} · added {filedDate(/** @type {string} */ (entry.filedAt))}</span></div>
+            <div class="flex"><b>{entry.title}</b><span>from {filedSource(entry)}{entry.filedAt ? ` · added ${filedDate(entry.filedAt)}` : ""}</span></div>
           </a>
         {/each}
         {#if view.filed.length}

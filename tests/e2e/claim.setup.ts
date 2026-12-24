@@ -55,10 +55,12 @@ test("the stack is claimed before any spec depends on it", async ({ request, bro
   await claimInstanceAsAdministrator(browser, {
     /* #1077: the seed records the administrator as having already taken the
        first-run walk, through the route "take the walk again" writes.
-       Without this the reset hands every spec file an administrator who has
-       never seen it, so the tour card goes up over /home in file after file
-       and covers the controls specs click -- v19-mail-review timed out twice
-       that way. It is also the state the suite has always actually had:
+       The tour ships off (#1254), so no film goes up over /home whatever
+       this holds; the record is kept as the state the suite has always had,
+       and as the guard if the tour is ever switched on in the stack
+       (before #1254 the film went up in file after file and covered the
+       controls specs click -- v19-mail-review timed out twice that way).
+       It is also the state the suite has always actually had:
        before the reset, the first file to reach /home skipped the walk and
        the remaining twenty-four inherited a reader who had taken it.
        The three files whose subject IS the walk are unaffected, because each

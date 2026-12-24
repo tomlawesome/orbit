@@ -279,3 +279,60 @@ describe("authenticated mailbox review read boundary", () => {
     }
   });
 });
+
+/*
+ * `filedAt` is a raw coalesce of two timestamp columns. A raw `sql` value has
+ * no column decoder, so unless it is mapped the driver hands back text and the
+ * browser got "2026-06-12 12:00:00.123456+00" instead of an ISO date. Checked
+ * after the JSON round trip the route performs. Fixed moments, never `now`.
+ */
+describe("filed lane date (filedAt)", () => {
+  const filedAtOf = async (userId: string) => {
+    const answer = JSON.parse(JSON.stringify(await listImapInbox(userId))) as { filed: Array<{ itemId: string; filedAt: string | null }> };
+    return new Map(answer.filed.map((row) => [row.itemId, row.filedAt]));
+  };
+
+  const withFiled = async (label: string, run: (file: (title: string, dates: { approvedAt: Date | null; approvalStartedAt: Date | null }) => Promise<string>, member: string) => Promise<void>) => {
+    const fixture = await createIntegrationFixture(label);
+    try {
+      const member = fixture.users.member.id;
+      let uid = 9300;
+      const file = async (title: string, dates: { approvedAt: Date | null; approvalStartedAt: Date | null }) => {
+        const itemId = randomUUID();
+        await getDb().insert(items).values({
+          id: itemId, householdId: fixture.household.id, sectionId: fixture.section.id,
+          ...await encryptedItemColumns(fixture.household.id, itemId, { title }), currency: "GBP",
+        });
+        uid += 1;
+        await getDb().insert(imapIngestionMessages).values({
+          mailbox: "private", mailboxUidValidity: "filed-at", mailboxUid: uid, recipientAliasSha256: `filed-at-${uid}`,
+          userId: member, householdId: fixture.household.id, status: "completed", receiptStatus: "sent",
+          expiresAt: new Date("2030-01-01T00:00:00.000Z"), receivedAt: new Date("2026-01-01T00:00:00.000Z"),
+          approvedItemId: itemId, ...dates,
+        });
+        return itemId;
+      };
+      await run(file, member);
+    } finally {
+      await fixture.cleanup();
+    }
+  };
+
+  it("answers an ISO 8601 text of the stored moment, approvedAt before approvalStartedAt, newest first", () => withFiled("imap-filed-at-dated", async (file, member) => {
+    // approvedAt wins even though the started moment is later.
+    const approved = await file("Approved", { approvedAt: new Date("2026-06-12T12:00:00.123Z"), approvalStartedAt: new Date("2026-07-01T00:00:00.000Z") });
+    const startedOnly = await file("Started only", { approvedAt: null, approvalStartedAt: new Date("2026-06-20T08:30:00.000Z") });
+    const oldest = await file("Oldest", { approvedAt: new Date("2026-03-05T23:59:59.000Z"), approvalStartedAt: null });
+    const filedAt = await filedAtOf(member);
+    expect(filedAt.get(approved)).toBe("2026-06-12T12:00:00.123Z");
+    expect(filedAt.get(startedOnly)).toBe("2026-06-20T08:30:00.000Z");
+    expect(filedAt.get(oldest)).toBe("2026-03-05T23:59:59.000Z");
+    expect([...filedAt.keys()]).toEqual([startedOnly, approved, oldest]);
+  }));
+
+  it("answers null when neither moment is set", () => withFiled("imap-filed-at-undated", async (file, member) => {
+    // The product always stamps one of the two, so this row is made by hand.
+    const undated = await file("Undated", { approvedAt: null, approvalStartedAt: null });
+    expect((await filedAtOf(member)).get(undated)).toBeNull();
+  }));
+});

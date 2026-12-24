@@ -19,7 +19,7 @@
   };
 </script>
 
-<ActForm id="sending" go="check and save" {onsubmit}>
+<ActForm id="sending" go="check and save" going="checking…" {onsubmit}>
   <Seg label="Send through" value={s.draft.via} onpick={(via) => { s.draft.via = via; }} choices={[["mailbox", "The mailbox’s account", !mailbox], ["account", "Another account"]]} />
   {#if account}
     <div class="ad-two">

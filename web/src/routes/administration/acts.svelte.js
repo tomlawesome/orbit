@@ -207,11 +207,9 @@ export async function makeSystem(name, owner, password, { card, actorHasPassword
  * The Sign-in providers card's preview (#1676, ADR-0041): each linked issuer
  * with its members and who removal would leave with no other way in, who the
  * primary administrator is, and whether the viewer is them and has a password.
- * @typedef {{ userId: string, displayName: string }} ProviderPerson
- * @typedef {{ issuer: string, configured: boolean, members: ProviderPerson[], stranded: ProviderPerson[] }} Provider
- * @typedef {{ providers: Provider[], primary: ProviderPerson | null, viewerIsPrimary: boolean, viewerHasPassword: boolean }} ProviderLinks
- * @typedef {{ userId: string, mailed: boolean, reason: string | null }} ProviderRecipient
- * @typedef {{ removed: number, members: number, mailed: number, mailFailed: number, sessionsEnded: number, recipients: ProviderRecipient[] }} ProviderRemoval
+ * @typedef {import("orbit/lib/contract").ProviderLinks} ProviderLinks
+ * @typedef {ProviderLinks["providers"][number]} Provider
+ * @typedef {import("orbit/lib/contract").ProviderRemoval} ProviderRemoval
  */
 
 /** @returns {Promise<ProviderLinks>} */

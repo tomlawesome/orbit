@@ -23,7 +23,7 @@
   /**
    * `releaseNotes` (#1713) is the server load's read, already filtered by role
    * and newest first; the page only draws it and records nothing.
-   * @type {{ data: { libraries: import("$lib/about/group.js").Library[] | null, releaseNotes?: import("orbit/lib/whats-new").WhatsNewAnswer | null } }}
+   * @type {{ data: { libraries: import("$lib/about/group.js").Library[] | null, releaseNotes?: import("orbit/lib/contract").WhatsNewAnswer | null } }}
    */
   let { data } = $props();
 

@@ -10,7 +10,7 @@
  * The parsing and serialising rules are those of the `cookie` package (MIT),
  * which Kit uses: https://github.com/jshttp/cookie.
  */
-import type { ApiCookieOptions, ApiCookies } from "@/lib/contract";
+import type { ApiCookieOptions, ApiCookies } from "@/server/http/types";
 
 /** cookie-name, as RFC 6265 section 4.1.1 has it, loosened as `cookie` does. */
 const NAME = /^[!-:<>-~]+$/u;

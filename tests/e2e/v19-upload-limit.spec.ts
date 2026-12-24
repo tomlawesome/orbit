@@ -50,9 +50,7 @@ async function restoreDefault(page: Page) {
   });
 }
 
-// #2012: quarantined at its third sighting (agent-infra#30). Still run, after
-// the gate, and reported; tests/quarantine.txt has its review date.
-test("an administrator lowers the upload limit, an over-limit upload is refused, and the default comes back", { tag: "@quarantine" }, async ({ page }, testInfo) => {
+test("an administrator lowers the upload limit, an over-limit upload is refused, and the default comes back", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop-chromium", "one server setting; the desk proves it");
   test.setTimeout(120_000);
   expect(LARGE_PDF.length).toBeGreaterThan(1.4 * MIB);

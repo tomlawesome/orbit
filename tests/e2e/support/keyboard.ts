@@ -529,48 +529,11 @@ export async function gotoCreate(p: Page) {
   await p.locator("#card[data-ready]").waitFor({ state: "attached", timeout: SETTLE_TIMEOUT });
 }
 
-export async function dismissTourIfShown(p: Page) {
-  /* Ask the record, not the screen: the film is drawn only after /home has
-     fetched /api/settings/tour, so an instant "is it up?" right after
-     navigation says no on a fresh account and the walk then runs under the
-     spec. A reader who has never taken it is about to see it — wait for
-     the film; one who has is not — move on. */
-  const record = await p.request.get("/api/settings/tour", { maxRetries: 2 }).then((r) => r.json() as Promise<{ tour?: { tourSeenAt: string | null } }>).catch(() => null);
-  if (!record || record.tour?.tourSeenAt) return;
-
-  /* §24 of design/owner-decisions.md: the film has no pocket cut, so
-     trigger.js's own DESK query (matched here) gates it before anything is
-     mounted — a pocket viewport gets nothing at all, and waiting for a
-     transport pill that will never appear would just hang the spec. */
-  const desk = await p.evaluate(() => matchMedia("(min-width: 840px) and (min-height: 480px)").matches);
-  if (!desk) return;
-
-  /* transport.js's pill (`#orbit-tour-transport`), the film's one durable
-     handle — unlike the old card it never carries a stop/step number, so
-     presence is all a spec can ask of it. */
-  const transport = p.locator("#orbit-tour-transport");
-  await expect(transport).toBeVisible({ timeout: SETTLE_TIMEOUT });
-  await p.keyboard.press("Escape");
-  /* Esc reaches transport.js's own listener, which calls player.stop() —
-     the same path the pill's Skip button takes, and it is what turns the
-     write in trigger.js's `beginFilm` (tourSeenAt) into a fact. Stop clears
-     the veil (`ctx.veil(false)` in player.js) synchronously, which is what
-     actually frees the underlying screen for the rest of the spec — the
-     pill itself is not removed by stop in the same tick: it fades out and
-     the film destroys itself a second later (#1190). Waiting for the pill
-     to hide would therefore be racy right after Escape; the veil
-     (`#orbit-tour-veil`, veil.js's `hideVeil`) is the element that is torn
-     down synchronously, and `toBeHidden` is satisfied by "not attached". */
-  await expect(p.locator("#orbit-tour-veil")).toBeHidden();
-}
-
-
 /** Desktop-only: `#explore` is drawn by the desk dialect
  *  (web/src/routes/home/+page.svelte); the pocket dialect has no such
  *  element (see pocket.svelte), so web/tests/rig/v19-keyboard-pocket.spec.js settles on
  *  /home with its own, pocket-shaped wait rather than this one. */
 export async function settled(p: Page) {
-  await dismissTourIfShown(p);
   /* The ratified launch flight plays over an authenticated return; wait for
      it to hand off to the settled dial before anything measures the page
      (Flight.svelte removes "launching" at the end of its own sequence). */

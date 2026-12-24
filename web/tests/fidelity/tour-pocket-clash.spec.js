@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 
 import { installFilmEnded } from "./film-ended.js";
 import { APP } from "./pocket-states.js";
+import { turnTourOn } from "./tour-switch.js";
 
 
 /*
@@ -101,6 +102,7 @@ for (const width of WIDTHS) {
   test(`the pocket transport never clashes at ${width.name}`, async ({ page }) => {
     test.setTimeout(300_000);
     await page.setViewportSize(width.viewport);
+    await turnTourOn(page);
     await installFilmEnded(page);
     await page.route("**/api/settings/tour", (route) =>
       route.fulfill({ status: 200, contentType: "application/json", body: '{"tour":{"tourSeenAt":null}}' }));

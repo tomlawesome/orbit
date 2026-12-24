@@ -43,6 +43,8 @@ export function archiveOf({ workspace, receipts = [], documentsByItem = {}, toda
   for (const household of workspace?.households ?? []) {
     for (const item of household.items ?? []) {
       for (const doc of documentsByItem[item.id] ?? []) {
+        /* Not on the shelf until its checks are done, so it has no day to file under. */
+        if (!doc.availableAt) continue;
         rows.push({
           id: doc.id,
           name: doc.displayName,

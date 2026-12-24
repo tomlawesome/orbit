@@ -627,3 +627,74 @@ describe("12. --why names the declaring file", () => {
     expect(r.out).toContain("fixtures/extra/tool.ts");
   });
 });
+
+describe("13. rule numbers in the script's comments", () => {
+  const text = readFileSync(SCRIPT, "utf8");
+  const lines = text.split("\n");
+  const firstImport = lines.findIndex((l) => l.startsWith("import "));
+  const header = lines.slice(0, firstImport);
+  const body = lines.slice(firstImport).join("\n");
+
+  // A definition is `//  6. text` or `// 10. text`.
+  const defs = [];
+  for (const line of header) {
+    const m = /^\/\/\s*(\d+)\.\s+/.exec(line);
+    if (m) defs.push({ n: Number(m[1]) });
+  }
+  // The text of each definition, kept apart from the next.
+  const defText = new Map();
+  {
+    let cur = null;
+    for (const line of header) {
+      const m = /^\/\/\s*(\d+)\.\s+(.*)$/.exec(line);
+      if (m) {
+        cur = Number(m[1]);
+        defText.set(cur, `${defText.get(cur) ?? ""} ${m[2]}`);
+      } else if (cur !== null && /^\/\/\s+\S/.test(line)) {
+        defText.set(cur, `${defText.get(cur)} ${line.slice(2).trim()}`);
+      } else cur = null;
+    }
+  }
+
+  const cited = (src) => {
+    const out = [];
+    for (const m of src.matchAll(/\b[Rr]ules?\s+(\d+(?:\s*(?:,|and|to)\s*\d+)*)/g)) {
+      const nums = m[1].split(/\s*(?:,|and|to)\s*/).map(Number);
+      if (/\bto\b/.test(m[1])) {
+        for (let n = nums[0]; n <= nums[1]; n++) out.push(n);
+      } else out.push(...nums);
+    }
+    return out;
+  };
+
+  it("finds the header and its definitions", () => {
+    expect(firstImport).toBeGreaterThan(0);
+    expect(defs.length).toBeGreaterThan(0);
+  });
+  it("defines every rule number that a comment cites", () => {
+    const defined = new Set(defs.map((d) => d.n));
+    const missing = [...new Set(cited(text))].filter((n) => !defined.has(n));
+    expect(missing).toEqual([]);
+  });
+  it("finds at least five rule citations in the body", () => {
+    expect(cited(body).length).toBeGreaterThanOrEqual(5);
+  });
+  it("defines no number twice, and the numbers rise", () => {
+    const nums = defs.map((d) => d.n);
+    expect(new Set(nums).size).toBe(nums.length);
+    for (let i = 1; i < nums.length; i++) expect(nums[i]).toBeGreaterThan(nums[i - 1]);
+  });
+  it("defines exactly the expected numbers", () => {
+    expect(defs.map((d) => d.n)).toEqual([1, 2, 3, 4, 5, 10, 11, 13, 14, 15, 16, 17, 18, 19, 20]);
+  });
+  it.each([
+    [10, "chunk-inputs:"],
+    [11, "import()"],
+    [15, "pnpm run"],
+    [18, "chunks-jobs.yml"],
+    [19, "pnpm install"],
+    [20, "CLI bundle"],
+  ])("rule %i mentions %s", (n, word) => {
+    expect(defText.get(n) ?? "").toContain(word);
+  });
+});

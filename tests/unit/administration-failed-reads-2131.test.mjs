@@ -13,7 +13,7 @@ vi.mock("$lib/backdrops/station.js", () => ({ mountStation: vi.fn(() => () => {}
 const screen = administrationScreen("failed-reads");
 
 const OWN = [
-  ["People", "users", "People can’t be shown", "Orbit couldn’t read the list of people. Nothing has changed.", ["invite someone", "Emma Harlow"]],
+  ["People", "users", "People can’t be shown", "Orbit couldn’t read the list of people. Nothing has changed.", ["Emma Harlow"]],
   ["Mail", "sending", "Sending can’t be shown", "Orbit couldn’t read the sending settings. Nothing has changed.", ["set up sending", "test outgoing mail", "change sending…"]],
 ];
 

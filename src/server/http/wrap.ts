@@ -7,7 +7,7 @@
  */
 import { appErrorResponse, MalformedJsonError } from "@/lib/app-error";
 import { assertCsrf, requireSession, type AuthenticatedSession } from "@/lib/auth/session";
-import type { ApiEvent, ApiHarnessAnswer } from "@/lib/contract";
+import type { ApiEvent, ApiHarnessAnswer } from "@/server/http/types";
 import { getAuthConfig } from "@/lib/env";
 import { assertKeyUsable, noteRefusedSignIn } from "@/server/key-state";
 import { assertOutsideMaintenance } from "@/server/maintenance";

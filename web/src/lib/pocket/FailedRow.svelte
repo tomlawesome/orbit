@@ -12,8 +12,7 @@
    * (arms) where the server lets it go (`canDiscard`); one it keeps opens to
    * its message alone.
    * @typedef {{
-   *   failure: { id: string, receivedAt: string, message: string, reason: string, canDiscard?: boolean,
-   *     metadataStatus?: { proposal?: string, fieldEvidence?: string } | null },
+   *   failure: import('$lib/data/workspace.js').MailFailure,
    *   onremove?: (failure: { id: string }) => unknown,
    * }} Props
    */

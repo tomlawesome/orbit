@@ -136,3 +136,69 @@ test("a first-time reader gets the film, works its transport, and a second arriv
   await expect(page.locator("#orbit-tour-transport")).toHaveCount(0);
   expect(puts, "a second arrival writes nothing").toHaveLength(1);
 });
+
+/*
+ * #1254: THE TOUR SHIPS OFF. A first visit to /home with the record "never
+ * taken" and no flag (window.__orbitTourOn, set by tour-switch.js in the specs
+ * that play the film) shows no tour, never asks for the record, and neither
+ * menu nor settings offers it. Desk and phone. The record is answered "never
+ * taken" so a tour that was still wired in would start; the unit test
+ * tests/unit/tour-off-1254.test.mjs holds the same on the components.
+ */
+/** Counts every request the page makes for the tour record, from before the first load.
+ *  @param {Page} page */
+async function watchTourRecord(page) {
+  /** @type {string[]} */
+  const asked = [];
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname === "/api/settings/tour") asked.push(request.method());
+  });
+  await page.route("**/api/settings/tour", (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: '{"tour":{"tourSeenAt":null}}' }));
+  return asked;
+}
+
+test("tour off: a first visit to /home shows no tour, asks for no record, and neither menu nor settings offers it", async ({ page }, testInfo) => {
+  const mobile = onPhone(testInfo);
+  const asked = await watchTourRecord(page);
+  await page.goto(`${APP}/home`);
+  await expect(page.locator("body[data-home-ready]")).toBeAttached();
+
+  /* Home settled, so the absence below is read after the tour would have begun. */
+  await expect(page.locator("#orbit-tour-transport")).toHaveCount(0);
+  await expect(page.locator("#orbit-tour-veil")).toHaveCount(0);
+
+  /* The menu, opened: its other entries are there, the tour's is not. */
+  await (mobile ? page.locator("#morb") : page.locator("button.orb")).click();
+  const menu = mobile ? page.locator('.p-sheet-layer:has(nav[aria-label="Go to"])') : page.locator("#account");
+  await expect(menu.getByRole("link", { name: "About" })).toBeVisible({ timeout: RIG_EXPECT_MS });
+  await expect(menu.getByRole("button", { name: /sign out/ })).toBeVisible();
+  await expect(menu.getByText(/watch the tour/i)).toHaveCount(0);
+
+  /* Settings, in its own dialect: Text size is on the page, the tour's button is not. */
+  await page.goto(`${APP}/settings`);
+  await expect(page.getByText("Text size").first()).toBeAttached();
+  await expect(page.getByText(/watch the tour/i)).toHaveCount(0);
+
+  expect(asked, "the record is never asked for, read or written").toEqual([]);
+});
+
+test("tour off: with releases to show, the What's new card opens on a first visit and no tour starts", async ({ page }) => {
+  const asked = await watchTourRecord(page);
+  await page.route("**/api/whats-new", (route) => route.request().method() === "GET"
+    ? route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      headers: { "cache-control": "no-store" },
+      body: JSON.stringify({
+        version: "v0.3.7",
+        releases: [{ version: "v0.3.7", forEveryone: [{ lead: "Planets wear your section’s colour.", text: "Each section has a colour you choose." }] }],
+      }),
+    })
+    : route.fallback());
+  await page.goto(`${APP}/home`);
+  await expect(page.locator("body[data-home-ready]")).toBeAttached();
+  await expect(page.getByRole("dialog", { name: "New in this release" })).toBeVisible({ timeout: RIG_EXPECT_MS });
+  await expect(page.locator("#orbit-tour-transport")).toHaveCount(0);
+  expect(asked, "the record is never asked for").toEqual([]);
+});

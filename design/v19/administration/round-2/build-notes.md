@@ -53,6 +53,10 @@ server doesn't give. Settled with the design, so the build invents nothing. The 
   "Tried again, still no answer." after a second failure. Names: Systems, Mailbox, Sending, Largest message,
   Document jobs, Largest document, Exports kept, Services, Public contact, Version, Key change, Encrypted
   details, Recovery bundle. Key change, Encrypted details and Recovery bundle say it in the problems block.
+- **"new system" hidden because something wasn't read:** the same row, in Systems, headed "A new system can't be made
+  just now." With the list of people unread: "Orbit couldn't read the list of people, so there's nobody to pick as its
+  owner. Nothing has changed." With the signed-in account unread, or both: "Orbit couldn't tell who is signed in.
+  Nothing has changed." After a second failure both add the same extra words as above.
 
 ## Settled after the tests were written
 

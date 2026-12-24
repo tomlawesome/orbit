@@ -1,4 +1,4 @@
-import type { InvitationAnswer } from "@/lib/contract";
+import type { InvitationAnswer } from "@/server/http/types";
 import { getAuthConfig } from "@/lib/env";
 import { json } from "@/server/http/json";
 import { tokenFrom } from "@/server/http/token-body";

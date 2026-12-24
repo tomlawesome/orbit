@@ -95,7 +95,7 @@ describe("GET /api/admin/archive-storage", () => {
       overrides: { retentionHours: null, keepPerHousehold: null, maxTotalBytes: null },
       bounds: { retentionHours: [1, 720], keepPerHousehold: [1, 10], maxTotalGigabytes: [1, 102_400] },
       version: 1,
-      updatedAt: null,
+      updatedAt: "2026-08-13T12:00:00.000Z",
     });
     expect(fixture.maxTotalBytes).toBeGreaterThan(0);
     expect(fixture.defaults.maxTotalBytes).toBe(fixture.maxTotalBytes);

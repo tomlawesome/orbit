@@ -42,11 +42,16 @@ vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS });
 
 const script = fileURLToPath(new URL("./test-e2e-local.sh", import.meta.url));
 
+// The real script checks the real tests/quarantine.txt first, so a passed review
+// date there would fail every test below as well as the quarantine check itself
+// (#2135). A fixed early day keeps the dates out of it.
+const DRY_RUN_ENV = { ...process.env, QUARANTINE_TODAY: "2000-01-01", TEST_E2E_LOCAL_DRY_RUN: "1" };
+
 function dryRunArgsRaw(args) {
   return failOnProcessDeadline(
     spawnSync("bash", [script, ...args], {
       encoding: "utf8",
-      env: { ...process.env, TEST_E2E_LOCAL_DRY_RUN: "1" },
+      env: DRY_RUN_ENV,
       ...processGuard(),
     }),
     { label: "dryRunArgs" },
@@ -195,7 +200,7 @@ describe("the local-only profile", () => {
   it("refuses a profile it does not have a stack for", () => {
     const result = spawnSync("bash", [script, "--profile", "provider-less"], {
       encoding: "utf8",
-      env: { ...process.env, TEST_E2E_LOCAL_DRY_RUN: "1" },
+      env: DRY_RUN_ENV,
       ...processGuard(),
     });
     expect(result.status).toBe(2);

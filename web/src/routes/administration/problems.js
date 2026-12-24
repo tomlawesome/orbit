@@ -175,12 +175,13 @@ export function documentsOf(view, retried) {
   const counts = /** @type {Record<string, number>} */ (view.operations?.documentJobCounts ?? {});
   const total = (/** @type {string} */ status) => counts[status] ?? jobs.filter((job) => job.status === status).length;
   const eased = jobs.filter((job) => job.status !== "failed" && retried[job.id]?.at === job.updatedAt).length;
+  const failures = Math.max(failed.length, total("failed") - eased);
   return {
-    jobs, failed,
-    failures: Math.max(failed.length, total("failed") - eased),
+    jobs, failed, failures,
     waiting: total("pending") + total("processing") + total("retry"),
     done: total("completed"),
-    reading: failed.every((job) => job.kind === "scan"),
+    /* Only when every one of them is known: a failure the list leaves out can be any kind of job. */
+    reading: failures === failed.length && failed.every((job) => job.kind === "scan"),
   };
 }
 
@@ -196,8 +197,10 @@ const unread = (view) => PARTS.filter((part) => view.failed[part.key]);
 
 /** @param {{ again: boolean }} state */
 const triedAgain = ({ again }) => (again ? " Tried again, still no answer." : "");
+/** A reason something is missing, and that nothing came of it. @param {string} why @param {boolean} again */
+export const missingWords = (why, again) => `${why}${triedAgain({ again })} Nothing has changed.`;
 /** Why a part isn't shown, in the page's one sentence for it. @param {string} what @param {boolean} again */
-export const notReadWords = (what, again) => `Orbit couldn’t read ${what}.${triedAgain({ again })} Nothing has changed.`;
+export const notReadWords = (what, again) => missingWords(`Orbit couldn’t read ${what}.`, again);
 
 /** @param {AdminView} view @returns {Need[]} */
 function encryptedNeeds(view) {

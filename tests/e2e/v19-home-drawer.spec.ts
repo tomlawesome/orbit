@@ -3,7 +3,7 @@ import { FIXTURE_PDF, householdRegister, uploadDocument } from "./support/househ
 import { resetDatabaseBetweenSpecFiles } from "./support/database";
 import { seedHouseholdInBrowser, signIn } from "./support/signed-in";
 import { SETTLE } from "./support/settle";
-import { dismissTourIfShown, homeIsLive } from "./support/keyboard";
+import { homeIsLive } from "./support/keyboard";
 
 /* #1077: back to the stack's own seed before this file's setup runs. */
 resetDatabaseBetweenSpecFiles();
@@ -407,7 +407,6 @@ test.describe("on the phone", () => {
       const { itemId, dueDate } = await seedHouseholdWithItem(page);
 
       await page.goto("/home");
-      await dismissTourIfShown(page);
       await homeIsLive(page);
       await page.locator(".msearch").click();
       await page.locator(".p-sheet-layer.open .pk-field").fill(TITLE);

@@ -24,7 +24,7 @@
 {#if rows.length}
   <section class="ad-need" class:ad-soft={worstOf(rows) !== "bad"} aria-label="Needs you">
     {#each rows as row (row.id)}
-      <div class="ad-needrow" data-severity={row.severity}>
+      <div class="ad-needrow" data-severity={row.severity} role={row.reread ? "alert" : null}>
         <span class="ad-dot" class:ad-bad={row.severity === "bad"} class:ad-warn={row.severity === "warn"}></span>
         <span class="ad-t"><b>{row.title}</b><span>{row.why}</span>
           {#if row.hide && s.form === "hide"}

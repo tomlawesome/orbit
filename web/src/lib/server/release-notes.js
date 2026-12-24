@@ -1,6 +1,6 @@
 import { askEngine } from "./ask-engine.js";
 
-/** @returns {import("orbit/lib/whats-new").WhatsNewAnswer} */
+/** @returns {import("orbit/lib/contract").WhatsNewAnswer} */
 export function noReleaseNotes() {
   return { version: null, releases: [] };
 }
@@ -11,7 +11,7 @@ export function noReleaseNotes() {
  *
  * @param {App.Locals} locals
  * @param {typeof globalThis.fetch} fetch
- * @returns {Promise<import("orbit/lib/whats-new").WhatsNewAnswer>}
+ * @returns {Promise<import("orbit/lib/contract").WhatsNewAnswer>}
  */
 export async function releaseNotesFor(locals, fetch) {
   if (!locals.session) return noReleaseNotes();

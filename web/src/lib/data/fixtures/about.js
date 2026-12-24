@@ -3,7 +3,10 @@
  * pixel gate photographs, so the screen has the same facts on every run.
  */
 
-/** The gate's body for `GET /api/about`: one of each row state. */
+/**
+ * The gate's body for `GET /api/about`: one of each row state.
+ * @type {import("orbit/lib/contract").AboutFacts}
+ */
 export const ABOUT_FIXTURE = {
   build: {
     version: "0.3.0",

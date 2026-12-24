@@ -1,4 +1,4 @@
-import type { InstanceState } from "@/lib/contract";
+import type { InstanceState } from "@/server/http/types";
 import { log } from "@/lib/logger";
 import { documentReadingEnabled } from "@/server/documents/tika";
 import { json } from "@/server/http/json";

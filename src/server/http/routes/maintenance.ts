@@ -1,4 +1,4 @@
-import type { MaintenanceNotice } from "@/lib/contract";
+import type { MaintenanceNotice } from "@/server/http/types";
 import { json } from "@/server/http/json";
 import { api } from "@/server/http/wrap";
 import { readPublicContactAddress } from "@/server/instance-contact";

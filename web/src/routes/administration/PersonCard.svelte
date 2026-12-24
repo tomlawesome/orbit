@@ -29,7 +29,7 @@
   /* Without the session nobody can be told from the reader, so nobody can be changed. */
   const known = $derived(Boolean(s.view?.user));
   const me = $derived(person.id === s.view?.user?.id);
-  const locked = $derived(Boolean(s.view?.metadata?.locked) || person.metadataStatus?.email === "metadata_key_unavailable");
+  const locked = $derived(Boolean(s.view?.metadata?.locked) || person.metadataStatus?.email === "metadata_locked");
   const damaged = $derived(!locked && person.metadataStatus?.email === "metadata_integrity_failed");
   const role = $derived(person.isPrimaryAdministrator ? "primary admin" : person.isInstanceAdmin ? "admin" : "");
 
@@ -91,7 +91,7 @@
 <aside class="ad-card ad-who" aria-label={person.displayName}>
   {#snippet address()}
     {#if s.form === of("addr")}
-      <ActForm id={of("addr")} onsubmit={saveAddress}
+      <ActForm id={of("addr")} going="setting…" onsubmit={saveAddress}
                go={me ? (checked ? `yes, use ${s.draft.checked}` : "check the address") : damaged ? "set the address" : "change address"}
                intro={me ? "Your next sign-in waits for an approval sent to the new address. If it’s mistyped you’ll be locked out, so you’ll be asked to check it before it’s saved."
                  : damaged ? `Until it’s set, Orbit can’t email ${first}.`

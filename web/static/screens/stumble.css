@@ -65,7 +65,8 @@ body{background:#04070f}
   .stumble .home{display:inline-flex;align-items:center;justify-content:center;
       min-height:var(--p-hit);padding:0 14px;
       font:var(--p-type-meta) var(--mono);letter-spacing:.1em;color:var(--e-accent)}
-  .stumble .again{display:flex;align-items:center;justify-content:center;
+  /* .line-b in the selector, or `.stumble .line-b a` paints the label in the pill's own colour (#2149). */
+  .stumble .line-b .again{display:flex;align-items:center;justify-content:center;
       width:100%;max-width:376px;min-height:var(--p-hit);border-radius:99px;
       background:var(--e-accent);color:#04060e;
       font:600 var(--p-type-button) var(--display);letter-spacing:.04em;text-decoration:none}

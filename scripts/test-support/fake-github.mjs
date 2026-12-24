@@ -233,7 +233,9 @@ export class FakeGithub {
         if (!record.accept.includes("application/octet-stream")) return send(200, this.assetJson(asset));
         record.status = 200;
         res.writeHead(200, { "content-type": "application/octet-stream" });
-        return res.end(asset.content);
+        // `chunked`: sent without a declared length, as a server may.
+        if (asset.chunked) res.write(asset.content);
+        return res.end(asset.chunked ? undefined : asset.content);
       }
     }
     m = /^\/(\d+)(\/assets)?$/u.exec(rest);

@@ -11,7 +11,7 @@
   const s = useScreen();
 </script>
 
-<ActForm {id} go="send the link" onsubmit={() => s.sendLink(id, place, person)}
+<ActForm {id} go="send the link" going="sending…" onsubmit={() => s.sendLink(id, place, person)}
          intro={person.email ? `Goes to ${person.email}. Any older link stops working.` : "Any older link stops working."}>
   <Field label="Link works for, in days" type="number" bind:value={s.draft.days} min={SETUP_LINK_DAYS.min} max={SETUP_LINK_DAYS.max} required />
   <Password />

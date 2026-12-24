@@ -109,21 +109,6 @@ const TINY_PDF = Buffer.from(
 
 async function signInAsMember(page: Page) {
   await signIn(page, { account: workerAccount("member") });
-  /* The first-run film is not this file's subject, so the member has already
-     taken it: the same record "take the walk again" writes (web/tests/rig/v19-tour.spec.js
-     puts it back to null when the walk IS the subject). Without it the film
-     goes up on the member's first /home with a household, and whether its
-     pill had appeared inside a fixed wait decided if the page under its veil
-     was usable (#1415). Only when nothing is recorded, so a rerun keeps the
-     first timestamp. */
-  const walk = (await (await page.request.get("/api/settings/tour", { maxRetries: 2 })).json()) as { tour?: { tourSeenAt: string | null } };
-  if (!walk.tour?.tourSeenAt) {
-    const recorded = await page.request.put("/api/settings/tour", {
-      headers: await sessionHeaders(page),
-      data: { tourSeenAt: new Date().toISOString() },
-    });
-    expect(recorded.ok(), `the member's walk could not be recorded as taken (HTTP ${recorded.status()})`).toBe(true);
-  }
 }
 
 // The administrator claims the instance and configures the mailbox, and the
@@ -317,18 +302,9 @@ test("a spoofed PDF travels the real pipe: SMTP → IMAP → suggestion → item
   await waitForReceipts(page, 1, 120_000, (receipt) => receipt.canApprove);
 
   // The suggestion is on home, from the real pipe.
-  /* The member has taken the first-run film (signInAsMember), so no veil
-     stands over the row about to be pressed. Said by the read /home itself
-     makes of the record (the film starts only when it comes back empty), not
-     by asking whether a pill is up yet, which is true before the film mounts
-     whether or not it is about to. */
-  const filmRecord = page.waitForResponse(
-    (response) => response.request().method() === "GET" && new URL(response.url()).pathname === "/api/settings/tour",
-    { timeout: 30_000 },
-  );
+  /* The tour ships off (#1254), so no film goes up over /home and nothing
+     stands over the row about to be pressed. */
   await page.goto("/home");
-  const walkAsHomeReadIt = (await (await filmRecord).json()) as { tour?: { tourSeenAt: string | null } };
-  expect(walkAsHomeReadIt.tour?.tourSeenAt, "home read the member's walk as already taken").toBeTruthy();
   const row = page.locator(".item.suggest").first();
   await expect(row).toBeVisible({ timeout: 30_000 });
 

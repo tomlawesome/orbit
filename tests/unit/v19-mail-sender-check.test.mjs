@@ -337,6 +337,7 @@ describe("#1410: the relay read and the check request", () => {
       verified: true,
       verificationPending: false,
       expiresAt: null,
+      lastForwardSigned: null,
     });
   });
 });

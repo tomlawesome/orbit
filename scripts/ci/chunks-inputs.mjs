@@ -26,46 +26,48 @@
 //     (reporters, setup files, serializers ...), with its import closure, for
 //     every chunk. Literals under an `exclude` key are left out: they name
 //     files the suite does NOT load;
-//  6. declared inputs: a comment line in a code or shell file, `//` or `#` then
+// 10. declared inputs: a comment line in a code or shell file, `//` or `#` then
 //     `chunk-inputs:` then repository patterns (SPEC 4.1), adds every tracked
 //     file the patterns match, and the import closure of each matched code
 //     file, to every chunk that reaches the declaring file. A pattern that
 //     matches nothing is an error. `**` alone means every tracked file:
 //     the chunk's one input is then `**`, and nothing is followed for it. In a
-//     test file it counts only for the chunk that runs the test.
-//
-//  7. every word of a string literal (any length, any number of lines) is read
+//     test file it counts only for the chunk that runs the test;
+// 11. an `import()` or `require()` of anything but a string literal, in a file a
+//     chunk reaches, stops the run (exit 2) naming the file and line, unless
+//     that file carries a chunk-inputs line saying what it loads;
+// 13. every word of a string literal (any length, any number of lines) is read
 //     as in 2, with the part after `=` of a `--name=path` word, and without a
-//     `:line` or `:line:column` ending; a template
-//     with `${...}` takes the root or the file's directory for leading
-//     substitutions, and every tracked file matching the text around a later
-//     one (only when the text before holds a `/` and names a tracked directory);
-//  8. `pnpm run X`, `pnpm X`, `npm run X`, `npm test` (one string, argv, or a
+//     `:line` or `:line:column` ending. The title of a test block (`it`, `test`,
+//     `describe`, `suite`, with or without a modifier) names nothing: 2, 13
+//     and 14 skip it;
+// 14. a template with `${...}` takes the root or the file's directory for
+//     leading substitutions, and every tracked file matching the text around a
+//     later one (only when the text before holds a `/` and names a tracked
+//     directory);
+// 15. `pnpm run X`, `pnpm X`, `npm run X`, `npm test` (one string, argv, or a
 //     shell line): the package.json, the files the script and the scripts it
 //     runs name, pre/post scripts, and a non-root package's whole directory.
 //     A computed name, or a root script naming no tracked file, in a spawn or
 //     exec call or a shell line, stops the run unless the file declares inputs;
-//  9. a named test file, code file or shell script (also an extensionless one
-//     with a #! line) is followed wherever it lives;
-// 10. a chunk lists the scripts its own job in ci/chunks-jobs.yml names,
+// 16. a named test file is followed wherever it lives;
+// 17. so is a named code file or shell script, also an extensionless one with a
+//     #! line;
+// 18. a chunk lists the scripts its own job in ci/chunks-jobs.yml names,
 //     followed. The CI files are not listed for that job's sake, only where a
 //     test reads them: the chunks tool hashes
 //     each chunk's expanded job (agent-infra scripts/chunks/SPEC.md 5.1);
-// 11. every chunk lists what `pnpm install` reads: each workspace package.json,
+// 19. every chunk lists what `pnpm install` reads: each workspace package.json,
 //     what its install-time scripts name, .npmrc, the pnpmfiles and patches;
-// 12. every chunk with a file of Vitest's default project lists the CLI bundle's
+// 20. every chunk with a file of Vitest's default project lists the CLI bundle's
 //     sources, which that project's globalSetup builds on every run.
 //
-// The title of a test block (`it`, `test`, `describe`, `suite`, with or without
-// a modifier) names nothing: 2 and 7 skip it.
+// The numbers are those of the specification on #2128, which the code, the
+// error messages and the tests cite; the ones left out are not rules of this file.
 //
 // A path a test builds at run time from variables is not found by 2: declare
 // it with a chunk-inputs line (`//` in code, `#` in a shell script) next to the
 // code that builds it.
-//
-// An `import()` or `require()` of anything but a string literal, in a file a
-// chunk reaches, stops the run (exit 2) naming the file and line, unless that
-// file carries a chunk-inputs line saying what it loads.
 //
 // An import that resolves to no tracked file, no installed package and no
 // framework virtual module stops the run (exit 2) naming the importer and the

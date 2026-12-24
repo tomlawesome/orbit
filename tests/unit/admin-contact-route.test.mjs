@@ -93,7 +93,7 @@ describe("GET /api/admin/contact", () => {
     vi.stubEnv("ORBIT_FIXTURES", "1");
     const { harness } = await import("../../web/src/lib/server/fixture-routes.js");
     const response = await GET(getEvent(), (seen) => harness({ id: "/api/admin/contact", method: "GET" }, seen));
-    expect(await response.json()).toEqual({ contact: { address: null, version: 1, updatedAt: null } });
+    expect(await response.json()).toEqual({ contact: { address: null, version: 1, updatedAt: "2026-08-13T12:00:00.000Z" } });
     expect(response.headers.get("cache-control")).toBe("no-store");
     expect(mocks.readInstanceContactSettings).not.toHaveBeenCalled();
   });

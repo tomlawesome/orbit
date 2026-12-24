@@ -30,6 +30,9 @@ async function problems(code, relPath) {
   return result.messages;
 }
 
+/* The first lint loads ESLint's plugins and the project config. Done here, so no test's own limit pays for it (#2146). */
+await problems("export {};\n", "tests/support/example-support.ts");
+
 const IN_SCOPE = [
   "tests/unit/example.test.mjs",
   "tests/support/example-support.ts",

@@ -61,8 +61,8 @@ test("a new system is made for the owner picked", async ({ page }) => {
 test("a document that couldn't be read is tried again", async ({ page }) => {
   const orbit = await administration(page, SCENES.trouble);
   await open(page, "Documents");
-  await page.getByRole("button", { name: /^retry/ }).dblclick();
-  await expect(page.getByRole("button", { name: /^retry/ })).toBeHidden();
+  await page.getByRole("button", { name: "Retry reading text, job 4c1e", exact: true }).dblclick();
+  await expect(page.getByRole("button", { name: "Retry reading text, job 4c1e", exact: true })).toBeHidden();
   expect(orbit.sent).toHaveLength(1);
 });
 

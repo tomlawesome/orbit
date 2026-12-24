@@ -8,6 +8,7 @@
   import { createFilm } from "./film.js";
   import { tourHasSomethingToShow } from "./offer.js";
   import { onRestartInPlace, tourMayBegin } from "./relaunch.js";
+  import { tourOn } from "./switch.js";
   import { beginFilm } from "./trigger.js";
 
   /**
@@ -20,6 +21,9 @@
    * film. film.js says plainly it holds no opinion about when it plays, who
    * skips it, or "take it again" — that is this file's job (via trigger.js),
    * same as it was the old engine's.
+   *
+   * SWITCHED OFF (#1254, owner-decisions.md §36): while `tourOn()` is false
+   * this component does nothing at all; see switch.js.
    *
    * WHY THIS LIVES IN THE LAYOUT. The film crosses /home, /inbox, /create
    * and the Mail card of /settings (chapters/index.js), so it outlives any one page
@@ -113,7 +117,7 @@
   let restarts = $state(0);
   $effect(() => {
     void restarts;
-    if (page.url.pathname !== HOME || !tourMayBegin(started)) return;
+    if (!tourOn() || page.url.pathname !== HOME || !tourMayBegin(started)) return;
     started = true;
     void begin();
   });

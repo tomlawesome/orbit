@@ -223,3 +223,25 @@ describe("inbox filed list: the 'from' line (#2085)", () => {
     expect(line).toMatch(/^from forwarded email · added /);
   });
 });
+
+/* #1357: the engine sends filedAt null for an entry with no filing date. The
+   line then has no "added", on the desk and on the phone, and nothing throws. */
+describe("inbox filed list: an entry with no filing date (#1357)", () => {
+  /** The phone's filed rows, as their text. */
+  const pocketRows = () => [...document.querySelectorAll(".pki-rows .pki-slot")].map((row) => (row.textContent ?? "").replace(/\s+/g, " ").trim());
+
+  it("a null filedAt draws without 'added' and without throwing, on the desk and the phone", async () => {
+    const line = await fromLine([filedEntry({ filedAt: null })]);
+    expect(line).toBe("from House-Insurance.pdf");
+    const rows = pocketRows();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toContain("House-Insurance.pdf");
+    expect(rows[0]).not.toContain("added");
+  });
+
+  it("a dated entry still shows 'added', on the desk and the phone", async () => {
+    const line = await fromLine([filedEntry({})]);
+    expect(line).toMatch(/ · added /);
+    expect(pocketRows()[0]).toContain("added");
+  });
+});

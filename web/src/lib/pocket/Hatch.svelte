@@ -5,6 +5,7 @@
   import { DEFAULT_THEME } from "$lib/theme.js";
   import { SWATCHES } from "$lib/theme-swatches.js";
   import { chooseTheme } from "$lib/pick.js";
+  import { tourOn } from "$lib/tour/switch.js";
   import { watchTour } from "$lib/tour/watch.js";
   import Row from "./Row.svelte";
   import Sheet from "./Sheet.svelte";
@@ -139,8 +140,9 @@
       {/each}
     </div>
   </div>
-  <!-- The body's quiet last line, which a sheet allows outside its foot. -->
-  <button class="watch" onclick={watch}>↻ watch the tour</button>
+  <!-- The body's quiet last line, which a sheet allows outside its foot; only
+       while the tour is switched on (#1254). -->
+  {#if tourOn()}<button class="watch" onclick={watch}>↻ watch the tour</button>{/if}
   {#if signOut.problem}<p class="p-error" role="alert">{signOut.problem}</p>{/if}
   <!-- The sheet's one act, in its pinned foot (review round §1.2). -->
   {#snippet foot()}
@@ -162,6 +164,8 @@
   @media (max-height:700px){ .rows{--p-row-min:48px} }
   .plus{font:600 var(--p-type-body)/1 var(--mono);color:var(--accent-text)}
   .theme{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:8px}
+  /* Last on the sheet while the tour's button is off: the same 12px it keeps. */
+  .theme:last-child{margin-bottom:12px}
   .theme .p-caps{margin:0}
   .swatches{display:flex;gap:8px}
   .swatch{appearance:none;width:var(--p-hit);height:var(--p-hit);padding:0;border:0;background:none;

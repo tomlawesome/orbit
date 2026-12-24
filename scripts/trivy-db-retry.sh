@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
-# Run one Trivy invocation, retrying only two download failures: the
-# vulnerability DB, and an image layer whose registry refused the connection.
+# Run one Trivy invocation, retrying only three download failures: the
+# vulnerability DB, the Java DB, and an image layer whose registry refused
+# the connection.
 #
 #   trivy-db-retry.sh <command> [args...]
 #
 # One refused HTTP request from the DB registry must not read as a policy
 # verdict (#673). So: the wrapped command's exit status and output pass
 # through untouched, except that a nonzero exit whose stderr carries one of
-# the two signatures below is retried with linear backoff. Exhausted retries
+# the three error messages below is retried with linear backoff. Exhausted retries
 # still fail the job, prefixed as infrastructure so the log cannot be
 # mistaken for a scan finding. Nothing here retries a policy failure: a
 # verdict from --exit-code carries no download signature and returns on the
@@ -17,7 +18,7 @@ set -uo pipefail
 max_attempts="${TRIVY_DB_RETRY_ATTEMPTS:-3}"
 backoff_seconds="${TRIVY_DB_RETRY_BACKOFF_SECONDS:-15}"
 
-# The two signatures Trivy 0.72 prints when a DB pull fails: the main
+# The two messages Trivy 0.72 prints when a DB pull fails: the main
 # vulnerability DB (the #673 403) and the Java DB image scans may also fetch.
 db_signature='failed to download vulnerability DB|failed to download Java DB'
 # The runner's image cache refusing a layer part-way through a scan (#2127).

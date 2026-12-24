@@ -14,6 +14,10 @@
  *
  * Times are pinned against the fixture's noon (2026-08-13T12:00:00Z): caught
  * 11 Aug = 2d ago, burns up 25 Sep = in 43d, the waiting arrival = 4m ago.
+ *
+ * `metadataStatus` is undefined on every receipt, as the engine leaves it for
+ * a draft it could read: JSON drops the key.
+ * @type {import("orbit/lib/contract").InboxAnswer}
  */
 export const INBOX_FIXTURE = {
   receipts: [
@@ -29,6 +33,10 @@ export const INBOX_FIXTURE = {
       canApprove: true,
       canDiscard: true,
       message: "Ready for your review.",
+      reason: "unknown",
+      needsSenderCheck: false,
+      senderDaysLeft: null,
+      metadataStatus: undefined,
       proposal: {
         title: "Home insurance renewal",
         provider: "Harbour Mutual",
@@ -61,9 +69,16 @@ export const INBOX_FIXTURE = {
       canApprove: false,
       canDiscard: false,
       message: "Orbit is reading its document — it will appear for review when it’s done",
+      reason: "unknown",
+      needsSenderCheck: false,
+      senderDaysLeft: null,
+      metadataStatus: undefined,
+      attachments: [],
       proposal: {},
       fieldEvidence: {},
     },
+    /* Its reason and message are the approved picture's: the engine never sends
+       "too_large" without a failureCode, nor these words (#2147). */
     {
       id: "r-scan-only",
       status: "failed",
@@ -78,6 +93,10 @@ export const INBOX_FIXTURE = {
       message:
         "Its attachment was larger than Orbit can store. You can add the item yourself and attach the file from Documents.",
       reason: "too_large",
+      needsSenderCheck: false,
+      senderDaysLeft: null,
+      metadataStatus: undefined,
+      attachments: [],
       proposal: {},
       fieldEvidence: {},
     },
@@ -95,6 +114,10 @@ export const INBOX_FIXTURE = {
       message: "no PDF attached",
       failureCode: "no_supported_pdf",
       reason: "no_document",
+      needsSenderCheck: false,
+      senderDaysLeft: null,
+      metadataStatus: undefined,
+      attachments: [],
       proposal: {},
       fieldEvidence: {},
     },
@@ -102,16 +125,20 @@ export const INBOX_FIXTURE = {
   households: [],
   /**
    * The Filed lane (§14, #472): every item the relay has ever fed into the
-   * orbit. `filed` is NOT an API field yet — the server only lists receipts
-   * still in flight and forgets the mail→item link once a receipt burns up,
-   * which #467 asks it to change (provenance: source filename + filed date).
-   * Until then the design renders from this record of the mail event; the
-   * source document may since have been renamed or removed from the item —
-   * the filed row remembers the mail, the item carries today's documents.
+   * orbit, in the engine's own shape (MailFiledItem in
+   * src/server/mail-in/imap-inbox.ts). The source document may since have
+   * been renamed or removed from the item — the filed row remembers the mail,
+   * the item carries today's documents.
    * `itemId` points at real workspace-fixture items so a tap opens them.
    */
   filed: [
-    { itemId: "i-mot", title: "Car MOT — Volvo V60", documentName: "mot-reminder.pdf", documentCount: 1, filedAt: "2025-08-30" },
-    { itemId: "i-svc", title: "Car full service", documentName: "service-invoice-2026.pdf", documentCount: 1, filedAt: "2026-06-12" },
+    {
+      itemId: "i-mot", householdId: "hh-harlow-1", title: "Car MOT — Volvo V60", itemStatus: "active",
+      documentName: "mot-reminder.pdf", documentCount: 1, filedAt: "2025-08-30T12:00:00.000Z",
+    },
+    {
+      itemId: "i-svc", householdId: "hh-harlow-1", title: "Car full service", itemStatus: "active",
+      documentName: "service-invoice-2026.pdf", documentCount: 1, filedAt: "2026-06-12T12:00:00.000Z",
+    },
   ],
 };
