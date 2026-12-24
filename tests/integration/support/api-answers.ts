@@ -36,6 +36,9 @@ export const VARIES = {
   "today of each household in GET /api/workspace": "the date the test runs; replaced by <date> after a check that it is one",
   "createdAt of a join request in GET /api/join-requests": "the clock; replaced by <time> after a check that it is a time. The order of the requests stays",
   "the id of a join request a probe made": "the database makes it; kept from the answer that created it, named <request of the outsider> or <request of the administrator>, and swapped back like the ids above",
+  "ids of the fixture's items, documents and archive": "the test database makes them for every run; named <item>, <second item>, <document>, <second document> and <archive>, and swapped like the ids above (GET /api/workspace keeps its own <item id>)",
+  "availableAt and deleteAfter of a document": "GET .../items/[itemId]/documents and DELETE /api/documents/[documentId]: the clock; replaced by <time> after a check that it is a time. A null stays null",
+  "expiresAt of the latest archive in GET /api/households/[householdId]/portable-archives": "a day after the test began; replaced by <time> after a check that it is a time",
 } as const;
 
 const KIB = 1024;
@@ -64,7 +67,10 @@ export type Probe = {
   body?: ProbeBody;
   /** After the answer, keep the value at `from` (a dotted path into its JSON) under the placeholder `name`, for later probes. */
   keep?: { name: string; from: string };
+  /** What the test writes straight into its own database before the request: who uploaded the fixture's document. It stays until another probe says otherwise. */
+  given?: Given;
 };
+export type Given = "the owner uploaded the document" | "the member uploaded the document";
 
 /** Kit refuses a write with no content type as a form post from elsewhere, before anything here is reached, unless it names this origin. */
 const OURS = { origin: "<origin>" };
@@ -241,6 +247,11 @@ export const PLACEHOLDERS = {
   secondHouseholdName: "<second household name>",
   outsiderRequest: "<request of the outsider>",
   adminRequest: "<request of the administrator>",
+  item: "<item>",
+  secondItem: "<second item>",
+  document: "<document>",
+  secondDocument: "<second document>",
+  archive: "<archive>",
 } as const;
 
 /** A body the route refuses after its access check, and what to call it in the probe's name. */
@@ -349,8 +360,9 @@ export function householdProbes(row: HouseholdRow): Probe[] {
 }
 
 /**
- * The probes that change what a later one sees, in the order they run, last of
- * all. Each is the last to touch what it touches, or the order is what it shows.
+ * The probes of slice 3 that change what a later one sees, in the order they
+ * run, after its table. No probe of slice 4, which follows, reads what they
+ * leave. Each is the last to touch what it touches, or the order is what it shows.
  */
 const asJson = (as: Probe["as"], name: string, method: string, path: string, body?: string, keep?: Probe["keep"]): Probe => ({
   name,
@@ -406,6 +418,289 @@ export const SEQUENCE: Probe[] = [
   asJson("member-write", "PUT /api/preferences, as a member, a theme", "PUT", "/api/preferences", SOME_THEME),
   asJson("outsider-write", "PUT /api/preferences, as an outsider, a theme", "PUT", "/api/preferences", SOME_THEME),
   asJson("admin-write", "PUT /api/preferences, as an administrator, a theme", "PUT", "/api/preferences", SOME_THEME),
+];
+
+/* ------------------------------------------- slice 4: uploads and archives (13 routes) */
+
+/**
+ * One question asked of one route. `to` is who asks (absent: all five);
+ * `ids` puts something else than the fixture's own in a part of the path.
+ */
+type Ask = {
+  what?: string;
+  to?: readonly CallerKey[];
+  ids?: Partial<Record<(typeof PATH_PARTS)[number], string>>;
+  query?: string;
+  headers?: Record<string, string>;
+  body?: ProbeBody;
+  /** The session is sent without its CSRF token. */
+  noToken?: true;
+};
+type UploadRow = { file: string; route: string; method: string; asks: Ask[] };
+
+const PATH_PARTS = ["[householdId]", "[itemId]", "[documentId]", "[archiveId]", "[jobId]"] as const;
+const OWN_PATH: Record<(typeof PATH_PARTS)[number], string> = {
+  "[householdId]": PLACEHOLDERS.household,
+  "[itemId]": PLACEHOLDERS.item,
+  "[documentId]": PLACEHOLDERS.document,
+  "[archiveId]": PLACEHOLDERS.archive,
+  "[jobId]": NOBODY,
+};
+
+const OWNER: readonly CallerKey[] = ["owner"];
+/** For what a route refuses before it looks at who asks: the outsider hears the same as the owner, which holds the order of the checks. */
+const OWNER_AND_OUTSIDER: readonly CallerKey[] = ["owner", "outsider"];
+const OWNER_AND_NOBODY: readonly CallerKey[] = ["owner", "out"];
+
+const OTHER_HOUSEHOLD = { "[householdId]": PLACEHOLDERS.secondHousehold };
+const NOT_A_HOUSEHOLD: Ask = { what: "a household id that is not one", to: OWNER, ids: { "[householdId]": "not-an-id" } };
+const NO_TOKEN: Ask = { what: "no CSRF token", to: OWNER, noToken: true };
+const overLimit = (bytes: number, headers: Record<string, string>): Ask => ({ what: "a body over its limit, never sent", to: OWNER_AND_NOBODY, headers, body: { bytes, length: "declared-unsent" } });
+
+/** The upload limit of a database nobody has touched (DOCUMENT_MAX_BYTES's default). */
+const UPLOAD_LIMIT = 50 * MIB;
+/** The largest archive under the default household quota of 5 GiB: that, a 64 MiB manifest, a 64-byte header and 16 bytes for each MiB; and 1 MiB for the fields before it. */
+const ARCHIVE_LIMIT = 5184 * MIB + 64 + 5184 * 16 + MIB;
+
+/* ----- a document as the raw body, with what is said about it in headers */
+
+/** Neither PDF, JPEG nor PNG: refused once it has been received and before a row, a scan or a parser, so nothing is stored. */
+const NOT_A_DOCUMENT = text("not a document");
+const FILE_NAME = { "x-orbit-filename": "probe.pdf" };
+const without = (headers: Record<string, string>, name: string): Record<string, string> => Object.fromEntries(Object.entries(headers).filter(([key]) => key !== name));
+
+/** What every route that takes a document is asked. `sent` is what a good request says about the file. */
+const documentAsks = (sent: Record<string, string>): Ask[] => {
+  const headers = { ...BYTES, ...sent };
+  const send = { headers, body: NOT_A_DOCUMENT };
+  return [
+    { what: "a file of a kind it refuses", ...send },
+    { what: "no file", headers },
+    { what: "a file of a kind it refuses, the other household", ids: { ...OTHER_HOUSEHOLD, "[itemId]": PLACEHOLDERS.secondItem }, ...send },
+    { what: "no file name", to: OWNER_AND_OUTSIDER, headers: without(headers, "x-orbit-filename"), body: NOT_A_DOCUMENT },
+    { what: "a file name that cannot be decoded", to: OWNER_AND_OUTSIDER, headers: { ...headers, "x-orbit-filename": "%E0%A4%A" }, body: NOT_A_DOCUMENT },
+    { ...NOT_A_HOUSEHOLD, ...send },
+    { ...NO_TOKEN, ...send },
+    overLimit(UPLOAD_LIMIT + 1, headers),
+  ];
+};
+const headerAsk = (what: string, sent: Record<string, string>, header: string, value: string | undefined, to = OWNER_AND_OUTSIDER): Ask => ({
+  what,
+  to,
+  headers: { ...without({ ...BYTES, ...sent }, header), ...(value === undefined ? {} : { [header]: value }) },
+  body: NOT_A_DOCUMENT,
+});
+const declaredAsks: Ask[] = ([
+  ["declared bytes below zero", "-1"],
+  ["declared bytes that are not whole", "1.5"],
+  ["declared bytes that are not a number", "many"],
+  ["declared bytes that are not what it sends", "15"],
+  ["declared bytes over the upload limit", String(UPLOAD_LIMIT + 1)],
+] as const).map(([what, value]) => headerAsk(what, FILE_NAME, "x-orbit-declared-bytes", value));
+
+const STAGED = { ...FILE_NAME, "x-orbit-document-id": NOBODY, "x-orbit-item-id": NOBODY };
+/** The id is looked up once the file has been received; another size is another file, and nothing is stored. */
+const heldAsks = (sent: Record<string, string>): Ask[] => [
+  headerAsk("the id of a document already held", sent, "x-orbit-document-id", PLACEHOLDERS.document, OWNER),
+  headerAsk("the id of the other household's document", sent, "x-orbit-document-id", PLACEHOLDERS.secondDocument, OWNER),
+];
+
+/* ----- an archive as a multipart upload: the fields, then the file */
+
+const BOUNDARY = "orbit-probe-boundary";
+const MULTIPART = { "content-type": `multipart/form-data; boundary=${BOUNDARY}` };
+const ARCHIVE_FILE = 'name="archive"; filename="probe.orbit"';
+const multipart = (fields: Record<string, string>, file?: string, ending = `\r\n--${BOUNDARY}--\r\n`): ProbeBody => text([
+  ...Object.entries(fields).map(([name, value]) => `--${BOUNDARY}\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${value}`),
+  ...(file === undefined ? [] : [`--${BOUNDARY}\r\nContent-Disposition: form-data; ${file}\r\nContent-Type: application/octet-stream\r\n\r\nnot an archive`]),
+].join("\r\n") + ending);
+const PASSPHRASE = "placeholder-not-a-secret";
+const TOO_SHORT = "short";
+
+/**
+ * An archive file with no end: the preview refuses it once it has let the
+ * caller in and while it takes the file in, before it would ask for the
+ * archive slot. So who is let in is seen with nothing opened, and the temporary
+ * file is removed. The import never reaches the file: it asks its caller to
+ * prove who they are first, and nobody here can.
+ */
+const archiveAsks = (extra: Record<string, string>): Ask[] => {
+  const fields = { householdId: PLACEHOLDERS.household, passphrase: PASSPHRASE, ...extra };
+  const send = (body: ProbeBody): Pick<Ask, "headers" | "body"> => ({ headers: MULTIPART, body });
+  const refused = (what: string, sent: Record<string, string>, file: string | undefined = ARCHIVE_FILE): Ask => ({ what, to: OWNER_AND_OUTSIDER, ...send(multipart(sent, file)) });
+  return [
+    { what: "an archive file that is cut off", ...send(multipart(fields, ARCHIVE_FILE, "")) },
+    { what: "an archive file that is cut off, the other household", ...send(multipart({ ...fields, householdId: PLACEHOLDERS.secondHousehold }, ARCHIVE_FILE, "")) },
+    { what: "not multipart", to: OWNER_AND_OUTSIDER, headers: JSON_BODY, body: text("{}") },
+    { what: "multipart with no boundary", to: OWNER_AND_OUTSIDER, headers: { "content-type": "multipart/form-data" }, body: multipart(fields, ARCHIVE_FILE) },
+    { what: "no file part", to: OWNER_AND_OUTSIDER, ...send(multipart(fields)) },
+    refused("a file part with another name", fields, 'name="file"; filename="probe.orbit"'),
+    refused("no household", without(fields, "householdId")),
+    refused("a household id that is not one", { ...fields, householdId: "not-an-id" }),
+    refused("a short passphrase", { ...fields, passphrase: TOO_SHORT }),
+    ...("conflictItemIds" in extra ? [refused("conflicts that are not JSON", { ...fields, conflictItemIds: "not json" })] : []),
+    { ...NO_TOKEN, ...send(multipart(fields, ARCHIVE_FILE, "")) },
+    overLimit(ARCHIVE_LIMIT + 1, MULTIPART),
+  ];
+};
+
+/** The two routes that read JSON. A good body goes no further than the proof of who asks, which nobody here can give. */
+const jsonAsks = (good: string, bad: { what: string; text: string }): Ask[] => {
+  const send = { headers: JSON_BODY, body: text(good) };
+  return [
+    { what: "a good body", ...send },
+    { what: "a good body, the other household", ids: OTHER_HOUSEHOLD, ...send },
+    { what: bad.what, to: OWNER_AND_OUTSIDER, headers: JSON_BODY, body: text(bad.text) },
+    { what: "malformed JSON", to: OWNER, headers: JSON_BODY, body: text('{"action":') },
+    { ...NOT_A_HOUSEHOLD, ...send },
+    { ...NO_TOKEN, ...send },
+    overLimit(MIB + 1, JSON_BODY),
+  ];
+};
+
+const ABSENT_DOCUMENT: Ask = { what: "a document that is not there", ids: { "[documentId]": NOBODY } };
+const OTHER_DOCUMENT: Ask = { what: "the other household's document", ids: { "[documentId]": PLACEHOLDERS.secondDocument } };
+const NOT_A_DOCUMENT_ID: Ask = { what: "an id that is not one", to: OWNER, ids: { "[documentId]": "not-an-id" } };
+const NOT_AN_ITEM: Ask = { what: "an item id that is not one", to: OWNER, ids: { "[itemId]": "not-an-id" } };
+const OTHER_ITEM_HERE: Ask = { what: "the other household's item in this one", ids: { "[itemId]": PLACEHOLDERS.secondItem } };
+
+/**
+ * One row for each method of the routes under
+ * web/src/routes/api/{documents,portable-archives} and
+ * web/src/routes/api/households/[householdId]/{documents,item-document-inspection,item-document-preview,items/[itemId]/documents,portable-archives}
+ * (13 files), so a reader can lay the table beside them. The fixture's
+ * document and archive are rows in the database with no bytes on disk, so a
+ * caller who is let in to one hears that it cannot be opened (503 for the
+ * document, 500 for the archive), and one who is not hears 404.
+ */
+export const UPLOAD_ROUTES: UploadRow[] = [
+  { file: "documents/[documentId]/+server.js", route: "/api/documents/[documentId]", method: "DELETE", asks: [
+    ABSENT_DOCUMENT,
+    /* The document belongs to an item, so whoever may delete it is told it is no staged upload, and nothing changes. */
+    { what: "as a staged upload, which it is not", query: "?staged=1" },
+    { ...OTHER_DOCUMENT, what: "as a staged upload, the other household's document", query: "?staged=1" },
+    { ...OTHER_DOCUMENT, to: ["owner", "member", "outsider"] },
+    NOT_A_DOCUMENT_ID,
+    { ...NO_TOKEN, ids: { "[documentId]": NOBODY } },
+  ] },
+  { file: "documents/[documentId]/restore/+server.js", route: "/api/documents/[documentId]/restore", method: "POST", asks: [
+    ABSENT_DOCUMENT, { what: "a document that is not deleted" }, OTHER_DOCUMENT, NOT_A_DOCUMENT_ID, NO_TOKEN,
+  ] },
+  { file: "documents/[documentId]/download/+server.js", route: "/api/documents/[documentId]/download", method: "GET", asks: [{}, OTHER_DOCUMENT, ABSENT_DOCUMENT, NOT_A_DOCUMENT_ID] },
+  { file: "documents/[documentId]/preview/+server.js", route: "/api/documents/[documentId]/preview", method: "GET", asks: [
+    {}, OTHER_DOCUMENT, ABSENT_DOCUMENT, NOT_A_DOCUMENT_ID,
+    { what: "page 0", query: "?page=0" },
+    { what: "page 1001", to: OWNER, query: "?page=1001" },
+    { what: "two pages at once", to: OWNER, query: "?page=1&page=2" },
+    { what: "a page that is not a number", to: OWNER, query: "?page=one" },
+    { what: "page 1000", to: OWNER, query: "?page=1000" },
+  ] },
+  { file: "portable-archives/[archiveId]/download/+server.js", route: "/api/portable-archives/[archiveId]/download", method: "GET", asks: [
+    {},
+    { what: "an archive that is not there", ids: { "[archiveId]": NOBODY } },
+    { what: "an id that is not one", to: OWNER_AND_OUTSIDER, ids: { "[archiveId]": "not-an-id" } },
+  ] },
+  { file: "portable-archives/import/+server.js", route: "/api/portable-archives/import", method: "POST", asks: archiveAsks({ conflictItemIds: "[]" }) },
+  { file: "portable-archives/preview/+server.js", route: "/api/portable-archives/preview", method: "POST", asks: archiveAsks({}) },
+  { file: "households/[householdId]/documents/+server.js", route: "/api/households/[householdId]/documents", method: "POST", asks: [
+    ...documentAsks(STAGED),
+    headerAsk("no document id", STAGED, "x-orbit-document-id", undefined),
+    headerAsk("a document id that is not one", STAGED, "x-orbit-document-id", "not-an-id"),
+    headerAsk("no item id", STAGED, "x-orbit-item-id", undefined),
+    headerAsk("an item id that is not one", STAGED, "x-orbit-item-id", "not-an-id"),
+    ...heldAsks(STAGED),
+  ] },
+  { file: "households/[householdId]/item-document-inspection/+server.js", route: "/api/households/[householdId]/item-document-inspection", method: "POST", asks: [...documentAsks(FILE_NAME), ...declaredAsks] },
+  { file: "households/[householdId]/item-document-preview/+server.js", route: "/api/households/[householdId]/item-document-preview", method: "POST", asks: [
+    ...documentAsks(FILE_NAME),
+    ...declaredAsks,
+    { what: "page 0", to: OWNER_AND_OUTSIDER, query: "?page=0", headers: { ...BYTES, ...FILE_NAME }, body: NOT_A_DOCUMENT },
+  ] },
+  { file: "households/[householdId]/items/[itemId]/documents/+server.js", route: "/api/households/[householdId]/items/[itemId]/documents", method: "GET", asks: [
+    {},
+    OTHER_ITEM_HERE,
+    { what: "the other household", ids: { ...OTHER_HOUSEHOLD, "[itemId]": PLACEHOLDERS.secondItem } },
+    { what: "an item that is not there", ids: { "[itemId]": NOBODY } },
+    NOT_AN_ITEM,
+    NOT_A_HOUSEHOLD,
+  ] },
+  { file: "households/[householdId]/items/[itemId]/documents/+server.js", route: "/api/households/[householdId]/items/[itemId]/documents", method: "POST", asks: [
+    ...documentAsks(FILE_NAME),
+    { ...OTHER_ITEM_HERE, what: "a file of a kind it refuses, the other household's item in this one", headers: { ...BYTES, ...FILE_NAME }, body: NOT_A_DOCUMENT },
+    { ...NOT_AN_ITEM, headers: { ...BYTES, ...FILE_NAME }, body: NOT_A_DOCUMENT },
+    headerAsk("a document id that is not one", FILE_NAME, "x-orbit-document-id", "not-an-id"),
+    headerAsk("a review operation that is not one", FILE_NAME, "x-orbit-review-operation", "not-an-id"),
+    headerAsk("a review operation that is not there", FILE_NAME, "x-orbit-review-operation", NOBODY),
+    ...heldAsks(FILE_NAME),
+  ] },
+  { file: "households/[householdId]/portable-archives/+server.js", route: "/api/households/[householdId]/portable-archives", method: "GET", asks: [{}, { what: "the other household", ids: OTHER_HOUSEHOLD }, NOT_A_HOUSEHOLD] },
+  { file: "households/[householdId]/portable-archives/+server.js", route: "/api/households/[householdId]/portable-archives", method: "POST", asks: jsonAsks(`{"passphrase":"${PASSPHRASE}"}`, { what: "a short passphrase", text: `{"passphrase":"${TOO_SHORT}"}` }) },
+  { file: "households/[householdId]/portable-archives/[jobId]/retry/+server.js", route: "/api/households/[householdId]/portable-archives/[jobId]/retry", method: "POST", asks: jsonAsks('{"expectedStatus":"failed"}', { what: "a status that is not one", text: '{"expectedStatus":"nothing"}' }) },
+];
+
+export const UPLOAD_LEFT_OUT = [
+  { route: "DELETE /api/documents/[documentId]", probes: "as an administrator, the other household's document", reason: "it would be deleted; the same request as a staged upload shows that they are let in" },
+  { route: "DELETE /api/documents/[documentId]", probes: "as the owner and as an administrator, a document that goes", reason: "the fixture has one document for each household and the member's deletion takes it; that both may is seen in the staged request and in the restore" },
+  { route: "DELETE /api/documents/[documentId]?staged=1", probes: "a staged upload", reason: "there is none, and making one stores a document" },
+  { route: "POST /api/documents/[documentId]/restore", probes: "a document that comes back", reason: "the fixture's document has no bytes on disk, so it cannot; those who may restore it are told so (503)" },
+  { route: "GET /api/documents/[documentId]/download, GET .../preview, GET /api/portable-archives/[archiveId]/download", probes: "the bytes, with their headers", reason: "the fixture's rows have no bytes on disk, and a probe may store none; the streams are the integration tests' to hold" },
+  { route: "POST /api/portable-archives/import", probes: "anything after the proof of who asks: a proof, a good file, a second upload at once (429)", reason: "it would take the upload lane and the archive slot and import" },
+  { route: "POST /api/portable-archives/preview", probes: "as the owner and as an administrator, a file that ends; a second upload at once (429)", reason: "it takes the archive slot; the file with no end shows that they are let in" },
+  { route: "POST /api/portable-archives/import, POST .../preview, POST /api/households/[householdId]/portable-archives", probes: "a body that stops (408)", reason: "it waits for the stall time-out" },
+  { route: "POST /api/households/[householdId]/documents, POST .../items/[itemId]/documents", probes: "a file it accepts", reason: "it stores a document" },
+  { route: "POST /api/households/[householdId]/documents, POST .../items/[itemId]/documents", probes: "a declared size that is not a size", reason: "they read content-length, and a request with a bad one is refused by Node before any of this code runs" },
+  { route: "POST /api/households/[householdId]/item-document-inspection, POST .../item-document-preview", probes: "a file it can open, or a broken one", reason: "a child process opens it, and on a busy host its answer is another one (503)" },
+  { route: "POST /api/households/[householdId]/items/[itemId]/documents", probes: "a review operation that is there", reason: "the fixture has none, and completing one stores a document" },
+  { route: "POST /api/households/[householdId]/portable-archives, POST .../[jobId]/retry", probes: "with a proof of who asks", reason: "it starts an export" },
+  { route: "every route that takes a body", probes: "a body over its limit with no declared length", reason: "it would have to be sent" },
+];
+
+LEFT_OUT.push(...UPLOAD_LEFT_OUT);
+
+export function uploadProbes(row: UploadRow): Probe[] {
+  const { route, method } = row;
+  return row.asks.flatMap((question) => CALLERS.filter(({ key }) => !question.to || question.to.includes(key)).map((caller): Probe => {
+    const path = PATH_PARTS.reduce((out, part) => out.replace(part, question.ids?.[part] ?? OWN_PATH[part]), route);
+    const write = isWrite(method);
+    return {
+      name: `${method} ${route}, ${caller.label}${question.what ? `, ${question.what}` : ""}`,
+      method,
+      path: `${path}${question.query ?? ""}`,
+      ...(caller.key === "out" ? {} : { as: write && !question.noToken ? (`${caller.key}-write` as Probe["as"]) : (caller.key as Probe["as"]) }),
+      ...(write ? { headers: { ...OURS, ...question.headers } } : {}),
+      ...(question.body ? { body: question.body } : {}),
+    };
+  }));
+}
+
+/**
+ * The fixture's document is deleted, and who may bring it back; last of all.
+ * The member uploaded it, and only its uploader, the owner of the household
+ * and an administrator may do either. So `given` makes the owner its uploader
+ * for the probes that show the member refused.
+ */
+const DOCUMENT = `/api/documents/${PLACEHOLDERS.document}`;
+const OWNERS: Pick<Probe, "given"> = { given: "the owner uploaded the document" };
+const MEMBERS: Pick<Probe, "given"> = { given: "the member uploaded the document" };
+export const UPLOAD_SEQUENCE: Probe[] = [
+  { ...asJson("member-write", "DELETE /api/documents/[documentId], as a member, a document the owner uploaded", "DELETE", DOCUMENT), ...OWNERS },
+  asJson("member-write", "DELETE /api/documents/[documentId], as a member, as a staged upload, a document the owner uploaded", "DELETE", `${DOCUMENT}?staged=1`),
+  asJson("member-write", "POST /api/documents/[documentId]/restore, as a member, a document the owner uploaded", "POST", `${DOCUMENT}/restore`),
+  asJson(undefined, "DELETE /api/documents/[documentId], signed out, the document", "DELETE", DOCUMENT),
+  asJson("outsider-write", "DELETE /api/documents/[documentId], as an outsider, the document", "DELETE", DOCUMENT),
+  asJson("owner", "DELETE /api/documents/[documentId], as the owner, no CSRF token, the document", "DELETE", DOCUMENT),
+  { ...asJson("member-write", "DELETE /api/documents/[documentId], as a member, the document they uploaded", "DELETE", DOCUMENT), ...MEMBERS },
+  asJson("owner", "GET /api/households/[householdId]/items/[itemId]/documents, as the owner, the document deleted", "GET", `/api/households/${PLACEHOLDERS.household}/items/${PLACEHOLDERS.item}/documents`),
+  asJson("owner", "GET /api/documents/[documentId]/download, as the owner, the document deleted", "GET", `${DOCUMENT}/download`),
+  asJson("owner", "GET /api/documents/[documentId]/preview, as the owner, the document deleted", "GET", `${DOCUMENT}/preview`),
+  asJson("owner-write", "DELETE /api/documents/[documentId], as the owner, the document deleted", "DELETE", DOCUMENT),
+  asJson("admin-write", "DELETE /api/documents/[documentId], as an administrator, the document deleted", "DELETE", DOCUMENT),
+  asJson(undefined, "POST /api/documents/[documentId]/restore, signed out, the document deleted", "POST", `${DOCUMENT}/restore`),
+  asJson("outsider-write", "POST /api/documents/[documentId]/restore, as an outsider, the document deleted", "POST", `${DOCUMENT}/restore`),
+  { ...asJson("member-write", "POST /api/documents/[documentId]/restore, as a member, the document deleted, which the owner uploaded", "POST", `${DOCUMENT}/restore`), ...OWNERS },
+  asJson("owner-write", "POST /api/documents/[documentId]/restore, as the owner, the document deleted", "POST", `${DOCUMENT}/restore`),
+  asJson("admin-write", "POST /api/documents/[documentId]/restore, as an administrator, the document deleted", "POST", `${DOCUMENT}/restore`),
+  { ...asJson("member-write", "POST /api/documents/[documentId]/restore, as a member, the document deleted, which they uploaded", "POST", `${DOCUMENT}/restore`), ...MEMBERS },
 ];
 
 export const PROBES: Probe[] = [
@@ -505,9 +800,13 @@ export const PROBES: Probe[] = [
   ...ADMIN_ROUTES.flatMap((row) => routeProbes(row, true)),
   ...SETTINGS_ROUTES.flatMap((row) => routeProbes(row, false)),
 
-  /* Slice 3: every method of 14 household-data routes, asked by five callers; then what changes state, last. */
+  /* Slice 3: every method of 14 household-data routes, asked by five callers; then what changes state. */
   ...HOUSEHOLD_ROUTES.flatMap(householdProbes),
   ...SEQUENCE,
+
+  /* Slice 4: every method of the 13 upload and archive routes, asked by the same five; then the fixture's document is deleted, last. */
+  ...UPLOAD_ROUTES.flatMap(uploadProbes),
+  ...UPLOAD_SEQUENCE,
 ];
 
 /**
@@ -569,7 +868,7 @@ function send(origin: string, agent: http.Agent, probe: { method: string; path: 
  * The fixture's signed-in people. `names` maps each placeholder of PLACEHOLDERS
  * to the real value it stands for; a probe that `keep`s a value adds its own.
  */
-export type Sessions = { member: Session; admin?: Session; owner?: Session; outsider?: Session; names?: Record<string, string> };
+export type Sessions = { member: Session; admin?: Session; owner?: Session; outsider?: Session; names?: Record<string, string>; /** How the test makes a probe's `given` true. */ given?: (what: Given) => Promise<void> };
 
 type Who = "member" | "admin" | "owner" | "outsider";
 
@@ -642,6 +941,12 @@ function settledUpdatedAt(row: { updatedAt?: unknown }, where: string): void {
   if (row.updatedAt !== null && row.updatedAt !== undefined) row.updatedAt = replaced(row.updatedAt, TIME, "<time>", `${where} updatedAt`);
 }
 
+/** The two times of a document's summary; a null one says something, and stays. */
+function settledDocument(document: { availableAt: unknown; deleteAfter: unknown }): void {
+  if (document.availableAt !== null) document.availableAt = replaced(document.availableAt, TIME, "<time>", "a document's availableAt");
+  if (document.deleteAfter !== null) document.deleteAfter = replaced(document.deleteAfter, TIME, "<time>", "a document's deleteAfter");
+}
+
 /** The body with its varying values replaced; the same text when nothing in it varies. */
 function settledJson(path: string, body: string): string {
   if (!body.startsWith("{")) return body;
@@ -668,6 +973,12 @@ function settledJson(path: string, body: string): string {
     }
   } else if (path === "/api/join-requests" && Array.isArray(value.requests)) {
     for (const request of value.requests) request.createdAt = replaced(request.createdAt, TIME, "<time>", "a join request's createdAt");
+  } else if (/^\/api\/households\/[^/]+\/items\/[^/]+\/documents$/u.test(path) && Array.isArray(value.documents)) {
+    for (const document of value.documents) settledDocument(document);
+  } else if (/^\/api\/documents\/[^/?]+$/u.test(path) && value.document) {
+    settledDocument(value.document);
+  } else if (/^\/api\/households\/[^/]+\/portable-archives$/u.test(path) && value.latest) {
+    value.latest.expiresAt = replaced(value.latest.expiresAt, TIME, "<time>", "the latest archive's expiresAt");
   } else if (path === "/api/workspace" && value.workspace) {
     settledWorkspace(value.workspace);
   } else if (path === "/api/health" && "timestamp" in value) value.timestamp = replaced(value.timestamp, TIME, "<time>", "health timestamp");
@@ -750,6 +1061,10 @@ export async function ask(origin: string, probe: Probe, sessions: Sessions): Pro
   const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
   try {
     const names = sessions.names ?? {};
+    if (probe.given) {
+      if (!sessions.given) throw new Error(`nothing here can make "${probe.given}" true`);
+      await sessions.given(probe.given);
+    }
     const body = probe.body?.text === undefined ? probe.body : { ...probe.body, text: named(probe.body.text, names, `probe "${probe.name}"`) };
     const raw: Raw | undefined = await send(origin, agent, { method: probe.method, path: named(probe.path, names, `probe "${probe.name}"`), headers: headersFor(probe, origin, sessions), body }).catch((error: NodeJS.ErrnoException) => {
       if (error.code === "ECONNRESET" || error.code === "EPIPE") return undefined;
