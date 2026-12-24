@@ -205,7 +205,7 @@ function checkUpgradeProof(proof) {
   if (stray.length > 0) problems.push(`${stray.length} verdict(s) for cells that are not upgrade cells`);
   return problems.length === 0
     ? { ok: true, message: `all ${UPGRADE_CELLS.length} upgrade cells show a pass on the promotion, or on a pass it stands on` }
-    : { ok: false, message: `${problems.join("; ")}. Retry each of these jobs in ${pipelineId}, make a new promotion if a job only skips again, then run this check again` };
+    : { ok: false, message: `${problems.join("; ")}. Retry the job in ${pipelineId} (retry build_image first if its image has expired). Make a new promotion if the job is missing, skips again, or ran for another release. Then run this check again` };
 }
 
 const isIdValue = (value) => Number.isSafeInteger(value) && value > 0;
@@ -869,7 +869,7 @@ async function upgradeProofEvidence({ repoDir, remote, sourceSha, remoteTags }) 
     throw new Error(`${what} runs past ${UPGRADE_PAGE_CAP} pages`);
   };
 
-  // The promotion: the merged merge request from dev into preview whose merge commit is the tip.
+  // The promotion: the merged merge request into preview (from any source branch) whose merge commit is the tip.
   const holding = await listAll(`/repository/commits/${sourceSha}/merge_requests`, "the merge requests of the preview tip");
   const promotions = holding.filter((mr) => mr.target_branch === PROMOTION_TARGET && mr.state === "merged" && mr.merge_commit_sha === sourceSha);
   if (promotions.length !== 1 || !isId(promotions[0].iid) || !FULL_SHA.test(String(promotions[0].sha))) {

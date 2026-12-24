@@ -64,9 +64,8 @@ a check of the recorded result against the system that ran it.
    such as the registry mirror, the runner host and anything a build step
    pulls that the lock file and the base digest do not pin. An omission here
    can only matter if it changes the result without changing the key. Four
-   cells run on the real image on every promotion (decision 6), so such a
-   change would show there, and no release ships on a record alone (decision
-   9). Anything under `scripts/`, `ci/` or `.gitlab-ci.yml` reruns the cells,
+   cells ran on some merge request into `preview` with the same key
+   (decision 6), so such a change would show there. Anything under `scripts/`, `ci/` or `.gitlab-ci.yml` reruns the cells,
    which costs a run and never gives a stale pass.
 4. **A record is only a pointer.** A passed cell uploads a small record to the
    project's generic package registry (package `upgrade-cell-pass`, version the

@@ -218,9 +218,10 @@ For a promotion into `main` (`--target main`): `tag-free`, `changelog`,
   is accepted: `upgrade_cell_rollback: [latest-3, rollback]` when latest-3 is
   not a blocked starting release. Anything missing, unreadable or an API error
   fails, naming each cell at fault and its job. There is no age limit. The fix
-  is to retry the cell's job in the promotion's pipeline, which the message
-  names, and re-run the check. If the job only skips again, make a new
-  promotion.
+  is to retry the job in the promotion's pipeline, which the message names
+  (retry `build_image` first if its image has expired, as it keeps `image.tar`
+  for only 4 hours), and re-run the check. Make a new promotion if the job is
+  missing, skips again, or ran for another release.
 
 ### The signed release record
 
@@ -1009,9 +1010,11 @@ The matrix jobs exist (#1665): `upgrade_cell` (one job per slot and shape:
 latest-1 and latest-2, 10 cells, 8 minutes each), `upgrade_cell_two_hop`
 (latest-3, whose 5 cells update twice through the stop, 12 minutes each: owner
 decision 89a, #2113), `upgrade_cell_rollback` (latest-1 and latest-3) and
-`upgrade_cell_launcher`: 18 cells in all. They start on the `dev` -> `preview`
-merge request, on `hotfix/*` pushes, and on a merge request into `dev` that
-changes a path in `.upgrade_cell_paths` (owner decision 126a). They run in the
+`upgrade_cell_launcher`: 18 cells in all. They start on a merge request into
+`preview` (from any branch but `hotfix/*`), on `hotfix/*` pushes, and, all but
+`upgrade_cell_launcher`, on a merge request into `dev` that changes a path in
+`.upgrade_cell_paths` (owner decision 126a). The launcher cell runs only into
+`preview` and on `hotfix/*` pushes. They run in the
 `acceptance` stage, after `classify` and the build (`build_image`, or
 `build_image_release` on a push). `classify` fetches the tags and adds the
 `ORBIT_UPGRADE_*` slot keys to its dotenv file. The launcher job runs the
