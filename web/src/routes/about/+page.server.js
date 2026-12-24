@@ -28,14 +28,14 @@ export async function load({ locals }) {
   return { libraries, releaseNotes };
 }
 
-/** @returns {import("orbit/lib/whats-new").WhatsNewAnswer} */
+/** @returns {import("orbit/lib/contract").WhatsNewAnswer} */
 function noReleaseNotes() {
   return { version: null, releases: [] };
 }
 
 /**
  * @param {App.Locals["session"]} session
- * @returns {Promise<import("orbit/lib/whats-new").WhatsNewAnswer>}
+ * @returns {Promise<import("orbit/lib/contract").WhatsNewAnswer>}
  */
 async function releaseNotesFor(session) {
   if (!session) return noReleaseNotes();

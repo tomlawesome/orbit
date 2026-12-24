@@ -1298,21 +1298,121 @@ describe("github-await-handoff.sh, an already published commit (#2127, #2128)", 
       });
     };
 
-    it("curl gets the limit for both small JSON files", async () => {
-      const repo = checkout("both");
-      stageAlready(repo.head);
-      const result = await go(repo);
-      expect(limitsOf(result, "handoff-complete.json")).toEqual([String(LIMIT)]);
-      expect(limitsOf(result, FILE)).toEqual([String(LIMIT)]);
-    });
-
-    it("the image and launcher files have no limit, and an image over 1 MiB still arrives whole", async () => {
+    it("an image over 1 MiB still arrives whole", async () => {
       const files = { ...defaultFiles(), [IMAGE]: Buffer.alloc(LIMIT + 1, 7) };
       stage({ files });
       const result = await run({ extra: { ORBIT_FETCH_IMAGE: "1", ORBIT_FETCH_LAUNCHER_ASSETS: "1" } });
       expect(result.status, result.stderr).toBe(0);
       expect(readFileSync(result.outputs.image_archive).equals(files[IMAGE])).toBe(true);
-      for (const name of [IMAGE, ...LAUNCHER]) expect(limitsOf(result, name), name).toEqual([null]);
+    });
+
+    /*
+     * D-R1 (#2148): every wanted file is fetched with the size handoff-complete.json
+     * lists for it as the limit.
+     * Already covered above and not repeated: a listed size over 1 MiB for
+     * already-published.json is refused before any download, and
+     * handoff-complete.json keeps its 1 MiB limit.
+     */
+    const ALL = { ORBIT_FETCH_IMAGE: "1", ORBIT_FETCH_LAUNCHER_ASSETS: "1" };
+    const REGULAR = ["gitlab-tested-image.json", IMAGE, ...LAUNCHER];
+    const CASES = [...REGULAR, FILE];
+
+    // Stages the one file and runs the script for it; `change` turns the served
+    // bytes into something other than what is listed.
+    async function runWith(name, change = (content) => content, { chunked = false } = {}) {
+      if (name === FILE) {
+        const repo = checkout("both");
+        const release = stageAlready(repo.head);
+        const asset = release.assets.find((a) => a.name === FILE);
+        asset.content = change(asset.content);
+        asset.chunked = chunked;
+        return go(repo);
+      }
+      const { release } = stage();
+      const asset = release.assets.find((a) => a.name === name);
+      asset.content = change(asset.content);
+      asset.chunked = chunked;
+      return run({ extra: ALL });
+    }
+    const nothingKept = (result, name) => {
+      expect(result.status).not.toBe(0);
+      expect(result.rawOutput).toBe("");
+      expect(existsSync(join(result.evidenceDir, name)), name).toBe(false);
+    };
+    const said = (result) => result.stdout + result.stderr;
+    const bigger = (content) => Buffer.concat([content, Buffer.from(" and more bytes than listed")]);
+
+    it("curl gets the listed size as the limit for every wanted file", async () => {
+      const files = { ...defaultFiles(), [IMAGE]: Buffer.alloc(LIMIT + 1, 7) };
+      stage({ files });
+      const result = await run({ extra: ALL });
+      expect(result.status, result.stderr).toBe(0);
+      for (const name of REGULAR) expect(limitsOf(result, name), name).toEqual([String(files[name].length)]);
+      expect(limitsOf(result, "handoff-complete.json")).toEqual([String(LIMIT)]);
+    });
+
+    it("curl gets the listed size as the limit for already-published.json", async () => {
+      const repo = checkout("both");
+      stageAlready(repo.head);
+      const result = await go(repo);
+      expect(result.status, result.stderr).toBe(0);
+      expect(limitsOf(result, FILE)).toEqual([String(JSON.stringify({ commit: repo.head, alreadyPublished: true }).length)]);
+    });
+
+    it.each(CASES)("refuses a %s larger than listed, the server declaring its length", async (name) => {
+      const result = await runWith(name, bigger);
+      nothingKept(result, name);
+      expect(said(result)).toContain(name);
+      // Refused by the limit, before the bytes are fetched, not by the checksum.
+      expect(said(result)).not.toContain("not the file GitLab listed");
+    });
+
+    it.each(CASES)("refuses a %s larger than listed, the server declaring no length, for its size", async (name) => {
+      const result = await runWith(name, bigger, { chunked: true });
+      nothingKept(result, name);
+      expect(said(result)).toContain(name);
+      // Not through the checksum check, which would also catch these bytes.
+      expect(said(result)).not.toContain("not the file GitLab listed");
+      expect(said(result)).toMatch(/bytes allowed|could not download/u);
+    });
+
+    it.each(CASES)("refuses a %s smaller than listed as not the file GitLab listed", async (name) => {
+      const result = await runWith(name, (content) => content.subarray(0, content.length - 1));
+      nothingKept(result, name);
+      expect(said(result)).toContain("not the file GitLab listed");
+    });
+
+    it.each(CASES)("refuses a %s of the listed size with other bytes as not the file GitLab listed", async (name) => {
+      const result = await runWith(name, (content) => Buffer.alloc(content.length, 0x7a));
+      nothingKept(result, name);
+      expect(said(result)).toContain("not the file GitLab listed");
+    });
+
+    // curl reads a limit of 0 as no limit, so such a size is refused before the download.
+    it.each([IMAGE, FILE].flatMap((name) => [0, "0010"].map((size) => [name, size])))("refuses %s listed with size %j before downloading it", async (name, size) => {
+      let result;
+      if (name === FILE) {
+        const repo = checkout("both");
+        stageAlready(repo.head, { lie: { size } });
+        result = await go(repo);
+      } else {
+        const { release } = stage();
+        const complete = release.assets.find((a) => a.name === "handoff-complete.json");
+        const doc = JSON.parse(complete.content.toString("utf8"));
+        doc.assets.find((a) => a.name === name).size = size;
+        complete.content = Buffer.from(JSON.stringify(doc));
+        result = await run({ extra: ALL });
+      }
+      nothingKept(result, name);
+      expect(said(result)).toContain(name);
+      expect(downloaded(name)).toBe(false);
+    });
+
+    it.each(CASES)("takes a %s of exactly the listed size", async (name) => {
+      const result = await runWith(name);
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.rawOutput).not.toBe("");
+      expect(existsSync(join(result.evidenceDir, name)), name).toBe(true);
     });
   });
 });

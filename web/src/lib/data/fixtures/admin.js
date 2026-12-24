@@ -12,14 +12,17 @@
 import { daysWords } from "../engine-limits.js";
 import { SESSION_FIXTURE } from "./workspace.js";
 
+/** @type {import("orbit/lib/contract").InstanceUsersAnswer} */
 export const ADMIN_USERS_FIXTURE = {
   users: [
-    { id: "u-fixture", displayName: "Ned Harlow", email: "ned@harlow.example", isInstanceAdmin: true },
-    { id: "u-emma", displayName: "Emma Harlow", email: "emma@harlow.example", isInstanceAdmin: false },
-    { id: "u-rob", displayName: "Rob Harlow", email: "rob@harlow.example", isInstanceAdmin: false },
-    { id: "u-sue", displayName: "Sue Harlow", email: "sue@harlow.example", isInstanceAdmin: false },
-    { id: "u-gran", displayName: "Gran", email: "gran@harlow.example", isInstanceAdmin: false },
+    { id: "u-fixture", displayName: "Ned Harlow", email: "ned@harlow.example", isInstanceAdmin: true, isPrimaryAdministrator: false, disabledAt: null },
+    { id: "u-emma", displayName: "Emma Harlow", email: "emma@harlow.example", isInstanceAdmin: false, isPrimaryAdministrator: false, disabledAt: null },
+    { id: "u-rob", displayName: "Rob Harlow", email: "rob@harlow.example", isInstanceAdmin: false, isPrimaryAdministrator: false, disabledAt: null },
+    { id: "u-sue", displayName: "Sue Harlow", email: "sue@harlow.example", isInstanceAdmin: false, isPrimaryAdministrator: false, disabledAt: null },
+    { id: "u-gran", displayName: "Gran", email: "gran@harlow.example", isInstanceAdmin: false, isPrimaryAdministrator: false, disabledAt: null },
   ],
+  totalUsers: 5,
+  truncated: false,
 };
 
 /**
@@ -27,6 +30,7 @@ export const ADMIN_USERS_FIXTURE = {
  * answer above, so /administration loads without the database. Dates are
  * literals for the same reason as the blocks below: the fidelity gate
  * photographs these screens.
+ * @type {import("orbit/lib/contract").AdminHealthAnswer}
  */
 export const ADMIN_HEALTH_FIXTURE = {
   health: {
@@ -58,6 +62,13 @@ export const ADMIN_HEALTH_FIXTURE = {
   },
 };
 
+/**
+ * KNOWN GAP (#1357): the engine also sends `previewBytes` and
+ * `previewsPending`. They are left out here because the approved pictures
+ * were drawn without the page previews line, which the screen draws only
+ * when they are present.
+ * @type {{ health: Omit<import("orbit/lib/contract").DocumentHealth, "previewBytes" | "previewsPending"> }}
+ */
 export const ADMIN_DOCUMENT_HEALTH_FIXTURE = {
   health: {
     overall: "healthy",
@@ -91,12 +102,19 @@ export const ADMIN_DOCUMENT_HEALTH_FIXTURE = {
   },
 };
 
-/** No rotation is open. */
+/**
+ * No rotation is open.
+ * @type {import("orbit/lib/contract").RotationAnswer}
+ */
 export const ADMIN_ROTATION_FIXTURE = { rotation: { inProgress: false, startedAt: null, secondKeyLoaded: false } };
 
-/** A bundle is on record, so the "no recovery bundle exported" card is not drawn. */
+/**
+ * A bundle is on record, so the "no recovery bundle exported" card is not
+ * drawn; no rotation has ever completed.
+ * @type {import("orbit/lib/contract").RecoveryBundleAnswer}
+ */
 export const ADMIN_RECOVERY_BUNDLE_FIXTURE = {
-  recoveryBundle: { exported: true, exportedAt: "2026-08-30T10:15:00.000Z" },
+  recoveryBundle: { exported: true, exportedAt: "2026-08-30T10:15:00.000Z", rotationCompletedAt: null },
 };
 
 /**

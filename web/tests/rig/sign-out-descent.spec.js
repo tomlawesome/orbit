@@ -198,10 +198,7 @@ const duskArrives = async (page, tag) => {
 
 for (const size of WIDTHS) {
   for (const world of [true, false]) {
-    // #2006: the narrow desk with the world forced is quarantined at its third
-    // sighting (agent-infra#30); the other variants stay in the gate.
-    const quarantined = size.label === "narrow desk" && world;
-    test(`sign out from home's menu reaches the dusk (${size.label}, ${world ? "world forced" : "as the browser is"})`, { tag: quarantined ? "@quarantine" : [] }, async ({ page }, info) => {
+    test(`sign out from home's menu reaches the dusk (${size.label}, ${world ? "world forced" : "as the browser is"})`, async ({ page }, info) => {
       // eslint-disable-next-line no-restricted-properties -- a limit the rig default cannot give: the page leaving (30 s) and /logout (30 s) follow a settle of seconds, per size and world mode
       test.setTimeout(SIGN_OUT_WORLD_TEST_MS);
       const phone = onPhone(info);

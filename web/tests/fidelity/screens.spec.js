@@ -15,6 +15,7 @@ import pixelmatch from "pixelmatch";
 import { PNG } from "pngjs";
 import { settled } from "./settled.js";
 import { APP } from "./pocket-states.js";
+import { turnTourOn } from "./tour-switch.js";
 
 /** @typedef {{ width: number, height: number, data: Buffer }} PngImage */
 
@@ -1041,6 +1042,7 @@ async function capture(
    * say otherwise here, the way the goodbye says it is signed out.
    */
   if (tourDue) {
+    await turnTourOn(page);
     await page.route("**/api/settings/tour", (/** @type {import("@playwright/test").Route} */ route) =>
       route.fulfill({
         status: 200,

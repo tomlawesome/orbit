@@ -30,7 +30,7 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
@@ -154,7 +154,15 @@ const PACKAGES_SIMULATION_STALE = "(1/2) Upgrading musl (1.2.3-r0 -> 1.2.4-r0)\n
  * -- none of which this test needs to re-prove, all of which have their own
  * coverage elsewhere.
  */
-function runRepin({ repoDir, bareDir, packagesStale, artifactDigest = NEW_INDEX_DIGEST, manifestSimulation = MANIFEST_SIMULATION }) {
+function runRepin({
+  repoDir,
+  bareDir,
+  packagesStale,
+  artifactDigest = NEW_INDEX_DIGEST,
+  manifestSimulation = MANIFEST_SIMULATION,
+  mergeRequestApi,
+  token = "fake-test-token",
+}) {
   const digestFile = join(repoDir, "trusted-digest.txt");
   writeFileSync(digestFile, `${IMAGE_NAME}@${artifactDigest}`);
 
@@ -165,13 +173,23 @@ function runRepin({ repoDir, bareDir, packagesStale, artifactDigest = NEW_INDEX_
     BASE_IMAGE_DIGEST_FILE: digestFile,
     BASE_IMAGE_MANIFEST_SIMULATION: manifestSimulation,
     BASE_IMAGE_PACKAGES_SIMULATION: packagesStale ? PACKAGES_SIMULATION_STALE : PACKAGES_SIMULATION_CURRENT,
-    BASE_REPIN_TOKEN: "fake-test-token",
+    BASE_REPIN_TOKEN: token,
     BASE_REPIN_PUSH_URL: bareDir,
     BASE_REPIN_STOP_AFTER_PUSH: "1",
     CI_PROJECT_ID: "49",
     CI_PROJECT_PATH: "ai/orbit",
     CI_SERVER_HOST: "gitlab.example.invalid",
   };
+  if (mergeRequestApi) {
+    // Run past the push into the merge-request half, against a stub curl.
+    delete env.BASE_REPIN_STOP_AFTER_PUSH;
+    env.PATH = `${mergeRequestApi.binDir}:${env.PATH}`;
+    env.CI_API_V4_URL = API_URL;
+    env.CI_PIPELINE_URL = "https://gitlab.example.invalid/ai/orbit/-/pipelines/1";
+    env.CURL_STUB_LOG = mergeRequestApi.logPath;
+    env.CURL_STUB_OPEN_MRS = JSON.stringify(mergeRequestApi.openMergeRequests);
+    env.CURL_STUB_PUT_STATUS = String(mergeRequestApi.putStatus ?? 200);
+  }
 
   return failOnProcessDeadline(
     spawnSync("bash", [join(repoDir, "scripts", "ci", "repin-base-image.sh")], {
@@ -343,3 +361,186 @@ describe("repin-base-image.sh with a tag that resolves to a single image manifes
 // run must fail under `set -e` exactly the way the bug report describes --
 // silently, right after axis 2's log line, before `git commit`. See the
 // commit message for the before/after run this test was written against.
+
+const API_URL = "https://gitlab.example.invalid/api/v4";
+const MR_BRANCH = "chore/base-image-repin";
+
+// A `curl` that never touches the network: records each call (method, URL,
+// arguments, and the contents of `name@file` data, which the script deletes
+// afterwards) as a JSON line, and answers canned JSON per method and URL.
+// Header files are not recorded, so the token never reaches the log.
+const CURL_STUB = `#!/usr/bin/env node
+const fs = require("node:fs");
+const args = process.argv.slice(2);
+let method = "";
+let getMode = false;
+let url = "";
+const data = [];
+for (let i = 0; i < args.length; i += 1) {
+  const a = args[i];
+  if (a === "-X") { method = args[++i]; continue; }
+  if (a === "-G") { getMode = true; continue; }
+  if (a === "--data-urlencode" || a === "--data" || a === "-d" || a === "--data-raw" || a === "--form-string") {
+    const v = args[++i];
+    const at = v.indexOf("@");
+    const eq = v.indexOf("=");
+    if (at > 0 && (eq < 0 || at < eq)) {
+      data.push({ name: v.slice(0, at), value: fs.readFileSync(v.slice(at + 1), "utf8") });
+    } else if (eq >= 0) {
+      data.push({ name: v.slice(0, eq), value: v.slice(eq + 1) });
+    } else {
+      data.push({ name: "", value: v });
+    }
+    continue;
+  }
+  if (a === "--header" || a === "-H" || a === "--max-time") { i += 1; continue; }
+  if (/^https?:/.test(a)) url = a;
+}
+if (!method) method = getMode || data.length === 0 ? "GET" : "POST";
+fs.appendFileSync(process.env.CURL_STUB_LOG, JSON.stringify({ method, url, args, data }) + "\\n");
+const path = url.replace(/^https?:\\/\\/[^/]+\\/api\\/v4/, "");
+const out = (body) => { process.stdout.write(JSON.stringify(body)); process.exit(0); };
+if (method === "GET" && path === "/user") out({ id: 7, username: "base-repin-bot" });
+if (method === "GET" && /^\\/projects\\/[^/]+\\/merge_requests$/.test(path)) out(JSON.parse(process.env.CURL_STUB_OPEN_MRS));
+if (method === "POST" && /^\\/projects\\/[^/]+\\/merge_requests$/.test(path)) out({ iid: 99 });
+if (method === "PUT" && /^\\/projects\\/[^/]+\\/merge_requests\\/[0-9]+$/.test(path)) {
+  const status = Number(process.env.CURL_STUB_PUT_STATUS);
+  if (status >= 400) { process.stderr.write("curl: (22) The requested URL returned error: " + status + "\\n"); process.exit(22); }
+  out({ iid: Number(path.split("/").pop()) });
+}
+process.stderr.write("curl stub: unexpected request " + method + " " + url + "\\n");
+process.exit(22);
+`;
+
+function deployMergeRequestApi({ openMergeRequests, putStatus }) {
+  const binDir = scratchDir("orbit-repin-curl-stub-");
+  const curlPath = join(binDir, "curl");
+  writeFileSync(curlPath, CURL_STUB);
+  chmodSync(curlPath, 0o755);
+  return { binDir, logPath: join(binDir, "calls.jsonl"), openMergeRequests, putStatus };
+}
+
+function curlCalls(api) {
+  if (!existsSync(api.logPath)) return [];
+  return readFileSync(api.logPath, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line));
+}
+
+const mergeRequestWrites = (api, method) =>
+  curlCalls(api).filter((call) => call.method === method && /\/merge_requests(\/\d+)?$/u.test(call.url));
+
+const fieldOf = (call, name) => call.data.find((entry) => entry.name === name)?.value;
+
+function runWithMergeRequests({ openMergeRequests, putStatus, token } = {}) {
+  const repoDir = deployRepinRepo();
+  const bareDir = deployBareRemote();
+  const api = deployMergeRequestApi({ openMergeRequests, putStatus });
+  const result = runRepin({ repoDir, bareDir, packagesStale: false, mergeRequestApi: api, token });
+  return { api, result };
+}
+
+const EXPECTED_TITLE = `Re-pin the Orbit base image to ${NEW_PLATFORM_DIGEST}`;
+const STALE_TITLE = `Re-pin the Orbit base image to ${digest(9)}`;
+const STALE_DESCRIPTION = `Re-pins the Orbit base image to \`${digest(9)}\` (linux/amd64).\n`;
+
+// What a newly created merge request gets for this digest: the POST body of a
+// run that finds none open.
+function createdMergeRequestText() {
+  const { api, result } = runWithMergeRequests({ openMergeRequests: [] });
+  assert.equal(result.status, 0, `stdout:\n${result.stdout}\nstderr:\n${result.stderr}`);
+  const [post] = mergeRequestWrites(api, "POST");
+  assert.ok(post, "the creation run sent no POST");
+  return { title: fieldOf(post, "title"), description: fieldOf(post, "description") };
+}
+
+function assertUpdatedToCreationText(openMergeRequest) {
+  const created = createdMergeRequestText();
+  assert.equal(created.title, EXPECTED_TITLE);
+  assert.ok(created.description.includes(NEW_PLATFORM_DIGEST));
+
+  const { api, result } = runWithMergeRequests({ openMergeRequests: [openMergeRequest] });
+  const logged = `stdout:\n${result.stdout}\nstderr:\n${result.stderr}`;
+  assert.equal(result.status, 0, logged);
+  const puts = mergeRequestWrites(api, "PUT");
+  assert.equal(puts.length, 1, `expected exactly one PUT, got ${puts.length}\n${logged}`);
+  assert.equal(puts[0].url, `${API_URL}/projects/49/merge_requests/${openMergeRequest.iid}`);
+  assert.equal(fieldOf(puts[0], "title"), created.title);
+  assert.equal(fieldOf(puts[0], "description"), created.description);
+  assert.equal(mergeRequestWrites(api, "POST").length, 0);
+}
+
+describe("repin-base-image.sh keeps an open merge request in step with the digest it pins", () => {
+  it("PUTs the new title and description when both name an older digest", () => {
+    assertUpdatedToCreationText({ iid: 12, title: STALE_TITLE, description: STALE_DESCRIPTION });
+  });
+
+  it("PUTs the new title and description when only the description is stale", () => {
+    assertUpdatedToCreationText({
+      iid: 12,
+      title: EXPECTED_TITLE,
+      description: `Re-pins from \`${OLD_PLATFORM_DIGEST}\` to \`${digest(9)}\`.\n`,
+    });
+  });
+
+  it("PUTs the new title and description when only the title is stale", () => {
+    assertUpdatedToCreationText({
+      iid: 12,
+      title: STALE_TITLE,
+      description: `Re-pins to \`${NEW_PLATFORM_DIGEST}\`.\n`,
+    });
+  });
+
+  it("sends no PUT and no POST when title and description already name the digest", () => {
+    const { api, result } = runWithMergeRequests({
+      openMergeRequests: [
+        {
+          iid: 12,
+          title: EXPECTED_TITLE,
+          description: `Re-pins to \`${NEW_PLATFORM_DIGEST}\`.\n\nA note people added.\n`,
+        },
+      ],
+    });
+    assert.equal(result.status, 0, `stdout:\n${result.stdout}\nstderr:\n${result.stderr}`);
+    assert.equal(mergeRequestWrites(api, "PUT").length, 0);
+    assert.equal(mergeRequestWrites(api, "POST").length, 0);
+  });
+
+  it("creates the merge request with one POST and no PUT when none is open", () => {
+    const { api, result } = runWithMergeRequests({ openMergeRequests: [] });
+    assert.equal(result.status, 0, `stdout:\n${result.stdout}\nstderr:\n${result.stderr}`);
+    assert.equal(mergeRequestWrites(api, "PUT").length, 0);
+    const posts = mergeRequestWrites(api, "POST");
+    assert.equal(posts.length, 1);
+    assert.equal(posts[0].url, `${API_URL}/projects/49/merge_requests`);
+    assert.equal(fieldOf(posts[0], "title"), EXPECTED_TITLE);
+    assert.equal(fieldOf(posts[0], "source_branch"), MR_BRANCH);
+    assert.equal(fieldOf(posts[0], "target_branch"), "dev");
+    assert.equal(fieldOf(posts[0], "labels"), "security,dependencies");
+    assert.equal(fieldOf(posts[0], "remove_source_branch"), "true");
+    const description = fieldOf(posts[0], "description");
+    assert.ok(description.includes(NEW_PLATFORM_DIGEST));
+    assert.ok(description.includes(OLD_PLATFORM_DIGEST));
+  });
+
+  it("exits non-zero when the PUT fails", () => {
+    const { api, result } = runWithMergeRequests({
+      openMergeRequests: [{ iid: 12, title: STALE_TITLE, description: STALE_DESCRIPTION }],
+      putStatus: 500,
+    });
+    assert.equal(mergeRequestWrites(api, "PUT").length, 1, "no PUT was sent");
+    assert.notEqual(result.status, 0, `stdout:\n${result.stdout}\nstderr:\n${result.stderr}`);
+  });
+
+  it("never shows the token in a curl argument, on stdout or on stderr", () => {
+    const token = "fake-token-that-must-not-show";
+    const { api, result } = runWithMergeRequests({
+      openMergeRequests: [{ iid: 12, title: STALE_TITLE, description: STALE_DESCRIPTION }],
+      token,
+    });
+    assert.equal(mergeRequestWrites(api, "PUT").length, 1, "no PUT was sent");
+    const calls = curlCalls(api);
+    assert.ok(calls.length > 0);
+    assert.ok(calls.every((call) => !JSON.stringify(call).includes(token)));
+    assert.ok(!result.stdout.includes(token));
+    assert.ok(!result.stderr.includes(token));
+  });
+});
