@@ -241,7 +241,7 @@ workflow:
 # (`smoke`, `smoke_webkit`, `smoke_webkit_mobile`, `smoke_local_only`, and the
 # rig's `rig_chromium`, `rig_firefox`, `rig_webkit`, `rig_webkit_phone`, `film_webkit`, `screens_chromium`;
 # ADR-0039, #1615, #1692, #1546, #2089; all six run as `parallel:` shards; #2163)
-# run here, every night on `dev`, and all but those five sharded rig jobs also at
+# run here, every night on `dev`, and all but the five rig jobs other than `screens_chromium` also at
 # promotion (the `preview` push; owner answer 125, #1763). The
 # nightly alone also runs `pocket_measure`, the full tap-floor measurement,
 # which never fails the pipeline (#1616).

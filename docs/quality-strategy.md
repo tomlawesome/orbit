@@ -428,8 +428,8 @@ The rig runs `fullyParallel` with workers sized to its runner, because it
 shares no state. The stack suite keeps two workers and the reset gate; #949's
 per-spec isolation is not built.
 
-Sharded browser jobs (#1546, design note 52876, owner decision 97a). The
-the nightly runs seventeen rig-lane jobs where there were four (the promotion runs
+Sharded browser jobs (#1546, design note 52876, owner decision 97a).
+The nightly runs nineteen rig-lane jobs where there were four (the promotion runs
 only `screens_chromium` of them since #1763):
 `rig_chromium` 3, `rig_firefox` 2, `rig_webkit` 4, `rig_webkit_phone` 5 (#2089) and `film_webkit` 2 shards,
 plus `screens_chromium` 3 chunks (#2163). The shard rule: GitLab's `parallel:` gives each job
