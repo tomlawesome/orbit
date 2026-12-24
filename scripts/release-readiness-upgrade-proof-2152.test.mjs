@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -18,9 +18,9 @@ import { realLookups, runReadiness } from "./release-readiness.mjs";
  * THE CONTRACT
  *
  * 1. MAIN_CHECKS gains "upgrade-proof"; PREVIEW_CHECKS does not. It reads one
- *    new lookup, upgradeProof(), which needs no version and no git: the API and
- *    the source commit come from where the other lookups take them. It resolves
- *    to
+ *    new lookup, upgradeProof(), which needs no version, and git only for rule
+ *    6: the API, the source commit, the remote and its tags come from where the
+ *    other lookups take them. It resolves to
  *      { cells: [{ name, ok, reason }] }     one per UPGRADE_CELLS entry
  *    and throws when there is no promotion or pipeline to judge. The check
  *    passes only when all of UPGRADE_CELLS are there with `ok` exactly true.
@@ -42,7 +42,7 @@ import { realLookups, runReadiness } from "./release-readiness.mjs";
  *    never from its log: jobs/<id>/artifacts/upgrade-cells/<slot>-<shape>.line,
  *    and beside it the proof, .json. The promotion's own job may show:
  *      PASS   the cell script's line, for this cell's shape. Enough by itself.
- *      SKIP   upgrade-cell-verdict.sh's line. The job it names must be
+ *      SKIP   upgrade-cell-verdict.sh's line (but see 6). The job it names must be
  *             `success`, have this cell's name, belong to the pipeline and
  *             commit the line names, and hold a PASS line for the same release
  *             and shape and a proof with that job, pipeline, commit and line
@@ -53,14 +53,26 @@ import { realLookups, runReadiness } from "./release-readiness.mjs";
  * 5. Everything else fails: anything missing, malformed or unreadable, and any
  *    API error. No age limit (owner 123c).
  *
- * OPEN, so not tested: `upgrade_cell_rollback: [latest-3, rollback]` skips
- * itself, naming no job, whenever latest-3 is not a blocked starting release
- * (seen in pipeline 8124). Read to the letter, the specification refuses every
- * such release. Settle that before building.
+ * 6. One SKIP that names no job is accepted, on `upgrade_cell_rollback:
+ *    [latest-3, rollback]` alone: the line upgrade-cell-rollback.sh writes when
+ *    latest-3 needs no rollback onto a stop,
+ *      upgrade-cell SKIP version=<v> shape=rollback reason="the latest-3 rollback
+ *      cell runs only for a blocked starting release, and <v> is not one (#2113)"
+ *    (one line, both <v> the same). It counts only when readiness itself finds
+ *    that isBlockedStartingRelease(<v>), from ci/upgrade-versions.mjs, answers
+ *    exactly false, and that <v> is latest-3 among the remote's stable tags,
+ *    less the retracted ones. No answer to either question is a failure.
  *
  * The lines and proofs here are the real scripts' output; GitLab is a fake
  * fetch that answers the listings as GitLab does, whichever route is taken.
  */
+
+// The real answer, unless a test makes the question fail.
+const blocked = vi.hoisted(() => ({ answer: undefined }));
+vi.mock("./ci/upgrade-versions.mjs", async (importOriginal) => {
+  const real = await importOriginal();
+  return { ...real, isBlockedStartingRelease: (tag) => (blocked.answer ?? real.isBlockedStartingRelease)(tag) };
+});
 
 const root = mkdtempSync(join(tmpdir(), "release-readiness-upgrade-proof-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -82,10 +94,13 @@ const OLD_PIPELINE = 8000;
 
 // v0.3.8 is a blocked starting release, so all eighteen cells really run.
 const SLOTS = { "latest-1": "v0.3.10", "latest-2": "v0.3.9", "latest-3": "v0.3.8" };
+// Two releases later latest-3 is not blocked, so its rollback cell skips itself.
+const LATER_SLOTS = { "latest-1": "v0.3.12", "latest-2": "v0.3.11", "latest-3": "v0.3.10" };
 const cellNamed = (name) => UPGRADE_CELLS.find((cell) => cell.name === name);
 const MAIL = cellNamed("upgrade_cell: [latest-1, mail]");
 const PLAIN = cellNamed("upgrade_cell: [latest-1, plain]");
 const BYSTANDER = cellNamed("upgrade_cell: [latest-2, oidc]");
+const ROLLBACK = cellNamed("upgrade_cell_rollback: [latest-3, rollback]");
 const ALWAYS = UPGRADE_CELLS.filter(({ always }) => always);
 
 const index = (cell) => UPGRADE_CELLS.indexOf(cell);
@@ -101,6 +116,8 @@ const script = (name) => fileURLToPath(new URL(`./ci/${name}`, import.meta.url))
 const lines = { pass: new Map(), skip: new Map(), proof: new Map() };
 let failLine;
 let emptySlotLine;
+const notBlockedLines = new Map(); // by the version in latest-3
+const tagRepo = (slots) => join(root, `tags-${slots["latest-1"]}`);
 
 // Ends a cell as upgrade-cell.sh ends it; only its Docker clean-up is left out.
 const END_CELL = `
@@ -117,7 +134,15 @@ beforeAll(() => {
   const bin = join(root, "bin");
   mkdirSync(bin);
   writeFileSync(join(bin, "dockerd"), '#!/bin/sh\necho "Docker version 29.6.2, build 0123abc"\n');
-  chmodSync(join(bin, "dockerd"), 0o755);
+  // The rollback cell's clean-up calls docker: never the host's.
+  writeFileSync(join(bin, "docker"), "#!/bin/sh\nexit 1\n");
+  for (const name of ["dockerd", "docker"]) chmodSync(join(bin, name), 0o755);
+  for (const slots of [SLOTS, LATER_SLOTS]) {
+    mkdirSync(join(tagRepo(slots), "scripts"), { recursive: true });
+    copyFileSync(fileURLToPath(new URL("./retracted-tags.json", import.meta.url)), join(tagRepo(slots), "scripts", "retracted-tags.json"));
+  }
+  const notBlocked = Object.values(LATER_SLOTS).concat("v0.3.9");
+  for (const version of notBlocked) mkdirSync(join(root, `rollback-${version}`));
   const gates = {
     pass: (cell) => `${cell.id}=run ${keyOf(cell)}`,
     skip: (cell) => `${cell.id}=skip ${keyOf(cell)} ${earlierJob(cell)} ${EARLIER_PIPELINE} ${EARLIER_COMMIT} ${jobUrl(earlierJob(cell))} 29.6.2`,
@@ -138,6 +163,11 @@ beforeAll(() => {
     'cd "$ROOT/other"',
     'end_cell latest-1 mail v0.3.10 fail seed readback-exited-0 "it broke" &',
     `end_cell latest-2 mail '' skip "slot latest-2 is empty" &`,
+    ...notBlocked.map((version) => `(cd "$ROOT/rollback-${version}" && SLOT=latest-3 ORBIT_UPGRADE_SLOT_LATEST_3=${version} bash "$ROLLBACK") &`),
+    // Each checkout is its own remote. v1.2.0 is a retracted tag.
+    ...[SLOTS, LATER_SLOTS].map((slots) => `(cd "${tagRepo(slots)}" && git init -q && git remote add origin "$PWD" \
+      && git -c user.name=t -c user.email=t@example.test commit -q --allow-empty -m t \
+      && for tag in v0.3.7 v0.3.8 v0.3.9 v1.2.0 ${Object.values(slots).join(" ")}; do git tag -f "$tag" >/dev/null; done) &`),
     "wait",
   ].join("\n");
   const made = spawnSync("bash", ["-c", program], {
@@ -146,6 +176,11 @@ beforeAll(() => {
       PATH: `${bin}:${process.env.PATH}`,
       HOME: root,
       ROOT: root,
+      RUNNER_TEMP: root,
+      TMPDIR: root,
+      GIT_CONFIG_GLOBAL: "/dev/null",
+      GIT_CONFIG_NOSYSTEM: "1",
+      ROLLBACK: script("upgrade-cell-rollback.sh"),
       UPGRADE_CELL: script("upgrade-cell.sh"),
       RECORD: script("upgrade-cell-record.sh"),
       VERDICT: script("upgrade-cell-verdict.sh"),
@@ -169,6 +204,7 @@ beforeAll(() => {
     lines.proof.set(cell, read("pass", "upgrade-cells", `${file}.json`));
     lines.skip.set(cell, read("skip", "upgrade-cells", `${file}.line`));
   }
+  for (const version of notBlocked) notBlockedLines.set(version, read(`rollback-${version}`, "upgrade-cells", "latest-3-rollback.line"));
   failLine = read("other", "upgrade-cells", "latest-1-mail.line");
   emptySlotLine = read("other", "upgrade-cells", "latest-2-mail.line");
 });
@@ -221,7 +257,20 @@ function world({ own = ALWAYS, earlierTarget = "dev" } = {}) {
     // Extra pipelines GitLab lists under a merge request, besides those on its own ref.
     alsoListed: new Map([[PROMOTION, [PIPELINE - 1]]]),
     fault: () => undefined,
+    repoDir: tagRepo(SLOTS),
   };
+}
+
+// A promotion two releases later: latest-3 is not blocked and its rollback cell
+// says so; the other seventeen passed.
+function laterWorld() {
+  const state = world({ own: UPGRADE_CELLS });
+  for (const cell of UPGRADE_CELLS) {
+    state.jobs.get(ownJob(cell)).files[lineOf(cell)] = lines.pass.get(cell).replace(SLOTS[cell.slot], LATER_SLOTS[cell.slot]);
+  }
+  state.jobs.get(ownJob(ROLLBACK)).files[lineOf(ROLLBACK)] = notBlockedLines.get(LATER_SLOTS["latest-3"]);
+  state.repoDir = tagRepo(LATER_SLOTS);
+  return state;
 }
 
 const lineOf = (cell) => `upgrade-cells/${cell.slot}-${cell.shape}.line`;
@@ -284,6 +333,7 @@ beforeEach(() => {
   for (const [name, value] of Object.entries(ENV)) vi.stubEnv(name, value);
 });
 afterEach(() => {
+  blocked.answer = undefined;
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
 });
@@ -297,7 +347,7 @@ async function check(state) {
     asked.push(`${url.pathname}${url.search}`);
     return state.fault(`${url.pathname}${url.search}`) ?? answer(state, url);
   });
-  const { upgradeProof } = realLookups({ repoDir: root, target: "main", remote: "origin" });
+  const { upgradeProof } = realLookups({ repoDir: state.repoDir, target: "main", remote: "origin" });
   const report = await runReadiness({ target: "main", repoDir: root, lookups: { upgradeProof } });
   const result = report.results.find(({ id }) => id === "upgrade-proof");
   expect(result, "no upgrade-proof check ran for --target main").toBeDefined();
@@ -312,9 +362,9 @@ async function expectPass(state) {
 
 // The untouched state passes and the changed one fails, so a check that always
 // fails cannot pass this. The message blames `cell` and says each of `why`.
-async function failsAfter(change, { options, cell, why = [] } = {}) {
-  await expectPass(world(options));
-  const state = world(options);
+async function failsAfter(change, { options, base = () => world(options), cell, why = [] } = {}) {
+  await expectPass(base());
+  const state = base();
   change(state);
   const result = await check(state);
   expect(result.ok, result.message).toBe(false);
@@ -504,6 +554,69 @@ describe("upgrade-proof: the four that always run", () => {
 
   it("fails when the pass has another key", async () => {
     await failsAfter(editProof(PLAIN, { key: "f".repeat(64) }), { options, cell: PLAIN, why: [earlierJob(PLAIN)] });
+  });
+});
+
+describe("upgrade-proof: the latest-3 rollback cell that has nothing to do", () => {
+  const printed = () => notBlockedLines.get("v0.3.10");
+  const refused = (change) => failsAfter(change, { base: laterWorld, cell: ROLLBACK, why: [ownJob(ROLLBACK)] });
+
+  it("is accepted when latest-3 is not a blocked starting release", async () => {
+    expect(printed()).toBe('upgrade-cell SKIP version=v0.3.10 shape=rollback reason="the latest-3 rollback cell runs only for a blocked starting release, and v0.3.10 is not one (#2113)"\n');
+    await expectPass(laterWorld());
+  });
+
+  // v0.3.8 is blocked and is latest-3 here: the cell had to run.
+  it("fails when latest-3 is blocked, whatever the line claims", async () => {
+    await expectPass(laterWorld());
+    await failsAfter((state) => ownLine(ROLLBACK, printed().replaceAll("v0.3.10", "v0.3.8"))(state), { options: { own: UPGRADE_CELLS }, cell: ROLLBACK, why: [ownJob(ROLLBACK)] });
+  });
+
+  it("fails for every other cell that shows the same line", async () => {
+    await expectPass(laterWorld());
+    for (const cell of UPGRADE_CELLS.filter((other) => other !== ROLLBACK)) {
+      // In the cell's own shape, so that only the cell can be what is refused.
+      const state = laterWorld();
+      ownLine(cell, printed().replace("shape=rollback", `shape=${cell.shape}`))(state);
+      const result = await check(state);
+      expect(result.ok, cell.name).toBe(false);
+      expect(UPGRADE_CELLS.filter(({ name }) => result.message.includes(name)).map(({ name }) => name)).toEqual([cell.name]);
+    }
+  });
+
+  it.each(["v0.3.9", "v0.3.11", "v0.3.12"])("fails when the line is about %s, which is not latest-3", async (version) => {
+    await refused((state) => ownLine(ROLLBACK, notBlockedLines.get(version))(state));
+  });
+
+  it.each([
+    ["names two releases", (line) => line.replace("and v0.3.10", "and v0.3.9")],
+    ["speaks of another slot", (line) => line.replace("the latest-3", "the latest-2")],
+    ["has another shape", (line) => line.replace("shape=rollback", "shape=plain")],
+    ["gives another reason", (line) => line.replace("is not one (#2113)", "was not tried")],
+    ["goes on after the reason", (line) => line.replace("\n", " and more\n")],
+    ["is only quoted", (line) => `echo ${line}`],
+  ])("fails when the line %s", async (_name, edit) => {
+    await refused((state) => ownLine(ROLLBACK, edit(printed()))(state));
+  });
+
+  it("fails when the job that shows the line did not succeed", async () => {
+    await refused(setOwn(ROLLBACK, { status: "failed" }));
+  });
+
+  it.each([
+    ["throws", () => { throw new Error("no list"); }],
+    ["answers nothing", () => undefined],
+    ["answers null", () => null],
+    ["says it is blocked", () => true],
+  ])("fails when asking whether the release is blocked %s", async (_name, answer) => {
+    await refused(() => { blocked.answer = answer; });
+  });
+
+  it("fails when the release tags cannot be read", async () => {
+    await expectPass(laterWorld());
+    const state = laterWorld();
+    state.repoDir = root;
+    expect((await check(state)).ok).toBe(false);
   });
 });
 
