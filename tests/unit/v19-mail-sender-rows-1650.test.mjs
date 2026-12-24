@@ -652,3 +652,18 @@ describe.each(LAYOUTS)("1810 R1: %s shows a damaged row from the read and remove
     expect(server.calls[0].href).toMatch(/\/senders\/row-damaged$/u);
   });
 });
+
+/* #1357: the engine sends address null for a row it cannot read. The phone's remove is named "Remove", not "Remove null". */
+describe("1357: the phone names the remove of a row with no address", () => {
+  const UNREADABLE = {
+    id: "row-damaged", source: "manual", address: null, verified: false, verificationPending: false,
+    expiresAt: null, daysLeft: 9, lastForwardSigned: null, metadataStatus: { address: "metadata_integrity_failed" },
+  };
+  const removeNames = () => buttons().filter((one) => label(one) === "remove").map((one) => one.getAttribute("aria-label"));
+
+  it("is named Remove for a null address and Remove <address> for a readable one", async () => {
+    await mountScreen({ sender: SEEDED, senders: [SEEDED, UNREADABLE, extra(SECOND)], pocket: true });
+    expect(removeNames()).toEqual(["Remove", `Remove ${SECOND}`]);
+    expect(allText()).not.toContain("Remove null");
+  });
+});

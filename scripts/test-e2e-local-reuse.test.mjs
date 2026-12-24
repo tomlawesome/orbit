@@ -33,8 +33,10 @@ function runReuse(args) {
     spawnSync("bash", [script, ...args], {
       encoding: "utf8",
       // Deliberately no TEST_E2E_LOCAL_DRY_RUN: this must reach the real
-      // --reuse discovery code, not the argument-assembly short-circuit.
-      env: process.env,
+      // --reuse discovery code, not the argument-assembly short-circuit. The
+      // fixed early day keeps a passed review date in the real
+      // tests/quarantine.txt from failing these tests too (#2135).
+      env: { ...process.env, QUARANTINE_TODAY: "2000-01-01" },
       ...processGuard(),
     }),
     { label: "runReuse" },

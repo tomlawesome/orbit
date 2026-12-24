@@ -67,12 +67,12 @@ export function receiptFailuresOf(receipts = []) {
     .filter((receipt) => !receipt.canApprove && receipt.classification !== "waiting" && !heldForSenderCheck(receipt))
     .map((receipt) => ({
       id: receipt.id,
-      receivedAt: /** @type {string} */ (receipt.receivedAt),
+      receivedAt: receipt.receivedAt,
       classification: receipt.classification,
-      message: /** @type {string} */ (receipt.message),
+      message: receipt.message,
       canDiscard: Boolean(receipt.canDiscard),
       metadataStatus: receipt.metadataStatus ?? null,
-      reason: /** @type {string} */ (receipt.reason),
+      reason: receipt.reason,
       failureCode: receipt.failureCode,
     }));
 }

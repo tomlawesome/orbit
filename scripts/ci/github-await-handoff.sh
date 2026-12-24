@@ -82,7 +82,7 @@ readonly COMPLETE=handoff-complete.json
 readonly EVIDENCE=gitlab-tested-image.json
 readonly IMAGE=orbit-image.oci.tar
 readonly ALREADY=already-published.json
-# For the two small JSON files; the image and the launcher files have no limit.
+# For handoff-complete.json, and the most already-published.json may be listed as.
 readonly MAX_JSON_BYTES=1048576
 
 : "${GH_TOKEN:?a GitHub token that can read the handoff repository is required}"
@@ -163,18 +163,16 @@ asset_id() { awk -F '\t' -v n="$1" '$2 == n { print $1; exit }' <<< "$assets"; }
 # for the handoff repository. GitHub answers with a redirect to its storage host;
 # curl drops the Authorization header when it follows a redirect to another
 # host, so the token goes to GitHub's API only.
-download() { # $1 asset name, $2 destination, $3 optional size limit in bytes
+download() { # $1 asset name, $2 destination, $3 the most bytes to accept
   local id
-  local -a limit=()
-  if [[ -n "${3:-}" ]]; then limit=(--max-filesize "$3"); fi
   id="$(asset_id "$1")"
   [[ "$id" =~ ^[0-9]+$ ]] || fail "$1 is listed in ${COMPLETE} but is not on ${tag}"
-  gh_curl --location --max-time 1800 --retry 2 --retry-delay 3 "${limit[@]}" \
+  gh_curl --location --max-time 1800 --retry 2 --retry-delay 3 --max-filesize "$3" \
     --header 'Accept: application/octet-stream' \
     --output "$2" "${gh_api}/repos/${gh_repo}/releases/assets/${id}" ||
     fail "could not download $1 from ${tag}"
   # curl before 8.4 applies --max-filesize only to a length the server declared.
-  [[ -z "${3:-}" ]] || (($(stat -c %s "$2") <= $3)) || fail "$1 on ${tag} is over the ${3} bytes allowed"
+  (($(stat -c %s "$2") <= $3)) || fail "$1 on ${tag} is over the ${3} bytes allowed"
 }
 
 download "$COMPLETE" "${gh_tmp}/${COMPLETE}" "$MAX_JSON_BYTES"
@@ -204,16 +202,15 @@ for name in "${wanted[@]}"; do
   [[ -n "$entry" ]] || fail "${COMPLETE} does not list ${name}"
   [[ "$entry" != *$'\n'* ]] || fail "${COMPLETE} lists ${name} more than once"
   read -r want_sha want_size <<< "$entry"
-  [[ "$want_sha" =~ ^[0-9a-f]{64}$ && "$want_size" =~ ^[0-9]+$ ]] || fail "${COMPLETE} lists ${name} without a sha256 and size"
+  # No wanted file is empty, and curl takes a limit of 0 as none.
+  [[ "$want_sha" =~ ^[0-9a-f]{64}$ && "$want_size" =~ ^[1-9][0-9]*$ ]] || fail "${COMPLETE} lists ${name} without a sha256 and size"
   partial="${evidence_dir}/${name}.partial"
-  size_limit=""
   if [[ "$name" == "$ALREADY" ]]; then
-    size_limit="$MAX_JSON_BYTES"
     # The digit count first: a longer number could wrap in shell arithmetic.
     [[ "${#want_size}" -le "${#MAX_JSON_BYTES}" ]] && ((10#$want_size <= MAX_JSON_BYTES)) ||
       fail "${COMPLETE} lists ${name} as ${want_size} bytes, more than the ${MAX_JSON_BYTES} allowed"
   fi
-  download "$name" "$partial" "$size_limit"
+  download "$name" "$partial" "$want_size"
   got_sha="$(sha256sum < "$partial" | cut -d' ' -f1)"
   got_size="$(stat -c %s "$partial")"
   if [[ "$got_sha" != "$want_sha" || "$got_size" != "$want_size" ]]; then

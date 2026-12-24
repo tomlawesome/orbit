@@ -10,6 +10,7 @@
   import { TEXT_SIZE_CHOICES } from "$lib/text-size.js";
   import Tiles from "$lib/editing/Tiles.svelte";
   import { agoLong, plural } from "$lib/format.js";
+  import { tourOn } from "$lib/tour/switch.js";
   import { watchTour } from "$lib/tour/watch.js";
   import { alertsSupported, syncAlerts } from "$lib/push/alerts.js";
   import {
@@ -59,7 +60,7 @@
   /** @typedef {Awaited<ReturnType<typeof import('$lib/data/workspace.js').readSettingsScreen>>} SettingsView */
   /** @typedef {Awaited<ReturnType<typeof import('$lib/data/workspace.js').readSignInMethods>>} Methods */
   /** @typedef {Awaited<ReturnType<typeof import('$lib/data/workspace.js').readSessions>>} Sessions */
-  /** @typedef {import('$lib/data/fixtures/settings.js').SentRow} SentRow */
+  /** @typedef {import('orbit/lib/contract').SentNotification} SentRow */
 
   /**
    * @type {{
@@ -620,7 +621,7 @@
         <PlanetsGroup dialect="pocket" today={view.today} {labelDays} {skyDriver} {planetSize} firstWarningDays={view.user?.firstWarningDays ?? null} onpreview={onpreviewlabeldays} onpick={onpicklabeldays} onpickdriver={onpickskydriver} onpicksize={onpickplanetsize} />
       {/if}
       <!-- Under the packs, where the desk card has it (#1189). -->
-      <button class="st-watch" onclick={watchTour}>↻ watch the tour</button>
+      {#if tourOn()}<button class="st-watch" onclick={watchTour}>↻ watch the tour</button>{/if}
     </section>
 
     <!-- MAIL, three tabs (§20, §22 under 560px; #1509, direction N): the
@@ -725,7 +726,7 @@
                     <b class:ok={line.tone === "ok"} class:warm={line.tone === "warm"}>{line.says}</b>
                     <div class="rl-extra-acts">
                       {#if line.canCheck}<button class="p-pill act-accent" disabled={senderBusy !== null} onclick={() => checkOne(extra)}>{SEND_CHECK}</button>{/if}
-                      <ArmButton label={REMOVE} armedLabel="tap again" name={`Remove ${extra.address}`} disabled={senderBusy !== null}
+                      <ArmButton label={REMOVE} armedLabel="tap again" name={extra.address ? `Remove ${extra.address}` : "Remove"} disabled={senderBusy !== null}
                                  onfire={() => removeOne(extra)}
                                  onarm={(on) => { if (on) armedRemove = extra.id; else if (armedRemove === extra.id) armedRemove = null; }} />
                     </div>

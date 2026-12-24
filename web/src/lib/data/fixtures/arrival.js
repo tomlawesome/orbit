@@ -17,7 +17,10 @@
  * Reachable only through the fixture flag: see the front door's +page.server.js.
  */
 
-/** The newcomer: nothing of theirs, five systems out there. */
+/**
+ * The newcomer: nothing of theirs, five systems out there.
+ * @type {import("orbit/lib/contract").Workspace}
+ */
 export const NEWCOMER_ARRIVAL_FIXTURE = {
   version: 1,
   householdLanding: "choose",
@@ -40,6 +43,7 @@ export const NEWCOMER_ARRIVAL_FIXTURE = {
  * Twelve is the drawn cap, so twelve fills the sky exactly; twenty overflows it
  * and leaves households undrawn, still askable by name.
  * @param {number} count
+ * @returns {import("orbit/lib/contract").Workspace}
  */
 function crowdedSky(count) {
   return {
@@ -52,8 +56,11 @@ function crowdedSky(count) {
   };
 }
 
-/* #1263: no `create` fixture any more. The create questions are the belong
-   card's drawer, photographed as `?arrival=newcomer&drawer=1`. */
+/**
+ * #1263: no `create` fixture any more. The create questions are the belong
+ * card's drawer, photographed as `?arrival=newcomer&drawer=1`.
+ * @type {Record<string, import("orbit/lib/contract").Workspace>}
+ */
 export const ARRIVAL_FIXTURES = {
   newcomer: NEWCOMER_ARRIVAL_FIXTURE,
   crowded: crowdedSky(12),

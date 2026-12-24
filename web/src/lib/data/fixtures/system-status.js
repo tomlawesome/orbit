@@ -15,6 +15,7 @@
  * values byte for byte -- the mockup's own toolbar cycles three states with
  * no engine behind them -- but this is the same shape a real instance in
  * that condition would answer with.
+ * @type {import("orbit/lib/contract").SystemStatus}
  */
 export const SYSTEM_STATUS_FIXTURE = {
   handle: "degraded",

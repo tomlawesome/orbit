@@ -765,16 +765,20 @@ json_field() {
   node -e 'let input = ""; process.stdin.on("data", (chunk) => { input += chunk; }).on("end", () => { const value = new Function("input", process.argv[2])(input); process.stdout.write(String(value ?? "")); });' -- "$1" "$2"
 }
 
-existing_iid="$(
+# "<iid> current" when the open merge request's title and description both name
+# this digest, "<iid> stale" when either does not, empty when none is open.
+existing="$(
   api_call -G --data-urlencode "state=opened" --data-urlencode "source_branch=${branch_name}" "${api}/merge_requests" |
-    json_field '' 'const [first] = JSON.parse(input); return first ? first.iid : "";'
+    json_field "$live_platform_digest" 'const [first] = JSON.parse(input); if (!first) return ""; const names = (text) => String(text ?? "").includes(process.argv[1]); return `${first.iid} ${names(first.title) && names(first.description) ? "current" : "stale"}`;'
 )"
+existing_iid="${existing%% *}"
 
-if [[ -n "$existing_iid" ]]; then
-  log "merge request !${existing_iid} is already open from ${branch_name}; the push above updated it."
+if [[ "$existing" == *" current" ]]; then
+  log "merge request !${existing_iid} is already open from ${branch_name} and names this digest; the push above updated it."
   exit 0
 fi
 
+merge_request_title="Re-pin the Orbit base image to ${live_platform_digest}"
 {
   printf 'Reported by the weekly `base_image_repin` GitLab job.\n'
   printf 'Run: %s\n\n' "${CI_PIPELINE_URL:-<unknown>}"
@@ -791,11 +795,22 @@ fi
   printf 'Cut: risk -- a base image re-pin is a dependency change and belongs on its own.\n'
 } > "$body_file"
 
+# An open merge request that names an older digest would tell its reader to
+# approve an image the diff no longer pins (#2144).
+if [[ -n "$existing_iid" ]]; then
+  api_call -X PUT \
+    --data-urlencode "title=${merge_request_title}" \
+    --data-urlencode "description@${body_file}" \
+    "${api}/merge_requests/${existing_iid}" > /dev/null
+  log "merge request !${existing_iid} is already open from ${branch_name}; its title and description now name this digest."
+  exit 0
+fi
+
 created_iid="$(
   api_call -X POST \
     --data-urlencode "source_branch=${branch_name}" \
     --data-urlencode "target_branch=${target_branch}" \
-    --data-urlencode "title=Re-pin the Orbit base image to ${live_platform_digest}" \
+    --data-urlencode "title=${merge_request_title}" \
     --data-urlencode "description@${body_file}" \
     --data-urlencode "labels=security,dependencies" \
     --data-urlencode "remove_source_branch=true" \
