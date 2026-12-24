@@ -240,7 +240,7 @@ workflow:
 # and a merge request into `dev` no longer starts any of them: the ten browser jobs
 # (`smoke`, `smoke_webkit`, `smoke_webkit_mobile`, `smoke_local_only`, and the
 # rig's `rig_chromium`, `rig_firefox`, `rig_webkit`, `rig_webkit_phone`, `film_webkit`, `screens_chromium`;
-# ADR-0039, #1615, #1692, #1546, #2089; the five rig jobs other than `screens_chromium` run as `parallel:` shards)
+# ADR-0039, #1615, #1692, #1546, #2089; all six run as `parallel:` shards; #2163)
 # run here, every night on `dev`, and all but those five sharded rig jobs also at
 # promotion (the `preview` push; owner answer 125, #1763). The
 # nightly alone also runs `pocket_measure`, the full tap-floor measurement,
@@ -2909,8 +2909,8 @@ rig_chromium:
       # the trace says whether the application was built again.
       node scripts/web-build-stamp.mjs check || echo "the rig will build its own copy"
       # The journeys on rig-desktop and rig-phone. The pixel screens run on
-      # one worker in `screens_chromium`: beside parallel workers their timing
-      # fails (web/playwright.config.js), and one worker cannot shard.
+      # one worker a chunk in `screens_chromium`: beside parallel workers their
+      # timing fails (web/playwright.config.js); three chunks split them (#2163).
       pnpm --filter orbit-web rig:chromium
       # Quarantined tests (agent-infra#30): run and reported, never failing the job.
       # PWTEST_BLOB_DO_NOT_REMOVE keeps the main run's blob in web/blob-report (#1546).
@@ -3147,10 +3147,14 @@ rig_webkit_phone:
     expire_in: 7 days
     when: always
 
-# The Chromium pixel screens (`fidelity` project, 143 tests), split out of
-# `rig_chromium` (#1546). One worker and `fullyParallel: false`: pixel comparison
-# cannot shard, and it must not share a job's CPUs with parallel workers
-# (#1148). `rig_webkit`'s shape, with no `parallel:` and no rig workers.
+# The Chromium pixel screens (`fidelity` project, 184 tests), split out of
+# `rig_chromium` (#1546). Three chunks (`parallel: 3`, #2163), each with one
+# worker and `fullyParallel: false`: the screens must not share a job's CPUs with
+# parallel workers (#1148), but separate jobs do not share them, and a test file
+# is never divided between chunks. web/playwright.config.js turns CI_NODE_INDEX
+# and CI_NODE_TOTAL into `--shard`, as for the rig. The count must equal `shards`
+# in scripts/ci/job-inputs.json. A failed test repeats once by itself in CI. No
+# rig workers.
 screens_chromium:
   stage: acceptance
   tags: [light]
@@ -3158,8 +3162,11 @@ screens_chromium:
   image:
     name: $PLAYWRIGHT_IMAGE
     pull_policy: if-not-present
-  # About 5 minutes of screens plus set-up, with headroom.
+  # All 184 tests in one block took 11.5 to 12.3 minutes when they passed and
+  # ran out of the 15 minutes on a loaded runner (#2163); a third of them is
+  # about 4 minutes of screens plus set-up in each chunk, with headroom.
   timeout: 15m
+  parallel: 3
   # At promotion and nightly (#1412, `.nightly_browsers`), and on the release
   # landing (#2122, `.release_landing_browsers`).
   rules: *rig_rules

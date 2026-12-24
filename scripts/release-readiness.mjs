@@ -207,6 +207,36 @@ function isSettled(value) {
 }
 
 /**
+ * A parallel job is "name i/n" and every one of 1..n must be in the pipeline: a
+ * chunk that never ran (#2163) is no green chunk. Fails closed: two different
+ * totals, or an index outside 1..n, is a problem too. A job with no "i/n" in its
+ * name has no chunks and is not judged here.
+ */
+function missingChunks(gate, runs) {
+  const totals = new Map();
+  for (const job of runs) {
+    const match = / (\d+)\/(\d+)$/u.exec(String(job.job));
+    if (!match) continue;
+    const index = Number(match[1]);
+    const total = Number(match[2]);
+    if (!totals.has(total)) totals.set(total, new Set());
+    totals.get(total).add(index);
+  }
+  const problems = [];
+  if (totals.size > 1) problems.push(`${gate} has chunks of different totals (${[...totals.keys()].join(", ")})`);
+  for (const [total, seen] of totals) {
+    if (total < 1 || [...seen].some((index) => index < 1 || index > total)) {
+      problems.push(`${gate} has a chunk outside 1/${total}..${total}/${total}`);
+      continue;
+    }
+    for (let index = 1; index <= total; index += 1) {
+      if (!seen.has(index)) problems.push(`${gate} ${index}/${total} did not run`);
+    }
+  }
+  return problems;
+}
+
+/**
  * What is wrong with the gates on one settled pipeline, as short phrases. With
  * `rig` (the browser gates) a job that failed with allow_failure true, the
  * quarantine exit (#2129), counts as passed and is named in `quarantined`.
@@ -221,6 +251,7 @@ function gateProblems(jobs, gates, { rig }, quarantined = []) {
       quarantined.push(...runs.filter(quarantine).map((job) => job.job));
       const bad = runs.filter((job) => job.status !== "success" && !quarantine(job));
       if (bad.length > 0) problems.push(`${gate} is ${[...new Set(bad.map((job) => job.status))].join("/")}`);
+      problems.push(...missingChunks(gate, runs));
     }
   }
   if (rig) {

@@ -102,7 +102,8 @@
     },
     "screens_chromium": {
       "deny": [],
-      "definitionCoversPipeline": true
+      "definitionCoversPipeline": true,
+      "shards": 3
     },
     "rig_firefox": {
       "deny": [],
