@@ -17,6 +17,10 @@ Nothing to do before or after this update: there is no new setting, no database 
 - After you follow an invitation, the welcome plays reliably. Before, a second tab opened at the same moment could use it up first (#1326).
 - If something unexpected goes wrong behind a sign-in screen, the cause is now written to the log, so an administrator can find it (#1326).
 
+### Security
+
+- This update includes security fixes for sign-in, so please install it soon.
+
 ## [0.3.13] - 2026-12-24
 
 Nothing to do before or after this update: there is no new setting and no database change.
