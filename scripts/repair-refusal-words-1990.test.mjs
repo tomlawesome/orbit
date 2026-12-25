@@ -189,7 +189,7 @@ describe("repair.sh: restore-transaction and an engine lock that waiting cannot 
     writeFileSync(lock, "4242:00000000-0000-4000-8000-000000000000\n", { mode: 0o600 });
     const old = new Date(Date.now() - 3600_000);
     utimesSync(lock, old, old);
-    const holder = spawn("flock", [lock, "sh", "-c", "echo held; exec sleep infinity"], { stdio: ["ignore", "pipe", "ignore"] });
+    const holder = spawn("flock", ["--no-fork", lock, "sh", "-c", "echo held; exec sleep infinity"], { stdio: ["ignore", "pipe", "ignore"] });
     holders.push(holder);
     // The holder says so once it has the lock.
     await new Promise((resolve) => holder.stdout.once("data", resolve));
