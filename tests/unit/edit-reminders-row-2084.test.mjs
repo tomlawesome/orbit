@@ -355,11 +355,35 @@ describe.each(/** @type {const} */ (["desk", "phone"]))("the reminders row, on t
       await edit(scope());
       const card = await openChooser(scope());
       expect(chips(card).map((one) => dayOf(one))).toEqual([1, 3, 7, 10, 14, 30, 60, 90]);
-      expect(edged(card)).toEqual([3]);
+      expect(edged(card), "the typed 10 wears the Settings edge too (#1990 G/W-F3)").toEqual([3, 10]);
       expect(chipFor(card, 3)?.getAttribute("aria-pressed")).toBe("true");
       const ten = chipFor(card, 10);
       expect(ten?.hasAttribute("data-extra"), "drawn as a typed day").toBe(true);
       expect(ten?.textContent).toContain("×");
+    });
+
+    /* #1990 (G/W-F3): an extra chip that comes from the Settings pair carries data-from, like its siblings, and keeps its cross. */
+    it("a pair day that is no preset carries data-from, as the preset chips do, and keeps its cross (#1990 G/W-F3)", async () => {
+      const { scope } = await mount({ pairs: [{ first: 10, final: 3 }] });
+      await edit(scope());
+      const card = await openChooser(scope());
+      const ten = chipFor(card, 10);
+      expect(ten?.hasAttribute("data-extra")).toBe(true);
+      expect(ten?.hasAttribute("data-from"), "the extra chip is the default's, not the item's own").toBe(true);
+      expect(ten?.getAttribute("data-from")).toBe("");
+      expect(ten?.textContent).toContain("×");
+      expect(edged(card)).toEqual([3, 10]);
+      expect(own(card), "neither is the item's own yet").toEqual([]);
+    });
+
+    it("an item's own typed day carries no data-from (#1990 G/W-F3)", async () => {
+      const { scope } = await mount({ days: [21, 7] });
+      await edit(scope());
+      const card = await openChooser(scope());
+      const typed = chipFor(card, 21);
+      expect(typed?.hasAttribute("data-extra")).toBe(true);
+      expect(typed?.hasAttribute("data-from")).toBe(false);
+      expect(edged(card)).toEqual([]);
     });
 
     it("equal halves light one day edged (4)", async () => {
@@ -782,6 +806,30 @@ describe.each(/** @type {const} */ (["desk", "phone"]))("the review fixes, on th
       await until("the pair to be ready", holds(() => expect(edged(chooser())).toEqual([3, 14])));
       await until("focus on the first chip", holds(() => expect(document.activeElement).toBe(firstChip())));
       expect(dayOf(/** @type {Element} */ (document.activeElement))).toBe(1);
+    });
+
+    /* #1990 (note 83982): the ready move only takes focus from where it was left (that element, or the page body). */
+    it("a card opened while the pair loads leaves focus where the person put it when the pair is ready", async () => {
+      const { scope, release } = await mount({ pairs: ["hold"] });
+      await edit(scope());
+      await openChooser(scope());
+      const other = /** @type {HTMLElement | null} */ (scope().querySelector("[data-ed]"));
+      expect(other, "another field of the form to move to").not.toBeNull();
+      /** @type {HTMLElement} */ (other).focus();
+      expect(document.activeElement).toBe(other);
+      await release();
+      await until("the pair to be ready", holds(() => expect(edged(chooser())).toEqual([3, 14])));
+      await flushed();
+      await flushed();
+      expect(document.activeElement, "focus stayed on the field the person chose").toBe(other);
+    });
+
+    it("a card opened while the pair loads, with focus untouched, still moves it to the first chip on ready (control)", async () => {
+      const { scope, release } = await mount({ pairs: ["hold"] });
+      await edit(scope());
+      await openChooser(scope());
+      await release();
+      await until("focus on the first chip", holds(() => expect(document.activeElement).toBe(firstChip())));
     });
 
     it("a card opened after a failed read takes focus on the first enabled chip once `try again` loads the pair", async () => {

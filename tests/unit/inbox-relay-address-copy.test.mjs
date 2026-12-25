@@ -257,3 +257,65 @@ describe("#1670 G-W2: with no address the inbox copy button does not offer to co
     expect(button?.getAttribute("aria-label")).toBe("No relay address yet");
   });
 });
+
+/*
+ * #1990 (H/W-R2): the relay line on the Inbox is drawn from the relay's own
+ * shape (Settings → Relay's tones), not green "connected" whatever the state.
+ * The tone is read from `data-tone` on the line's state element ("on", "warm"
+ * or "quiet"), the words from its text. `on` keeps the green `.live` words
+ * with "connected · " stripped; `warm` and `quiet` carry the shape's own
+ * status in no `.live` words; "last caught" shows in every tone.
+ */
+describe("#1990 H/W-R2: the relay line says the relay's real state", () => {
+  const CAUGHT = "2026-10-31T11:00:00Z";
+  /** @param {Record<string, unknown>} relay */
+  async function mountWith(relay) {
+    /** @type {any} */ (globalThis).__readInbox = async () => ({ ...emptyScreen({ address: ADDRESS, status: "connected · listening" }), relay, lastCaught: CAUGHT });
+    /** @type {any} */ (globalThis).__dismissReceipt = async () => {};
+    const target = document.body.appendChild(document.createElement("div"));
+    const mounted = mount(Page, { target, props: {} });
+    cleanups.push(() => unmount(mounted));
+    await settle();
+    /* the queue is empty, so the drawer starts open: close it to see the line */
+    /** @type {HTMLElement} */ (document.querySelector(".relayhandle")).click();
+    await settle();
+  }
+  const closedState = () => /** @type {HTMLElement | null} */ (document.querySelector(".relay .closedline .state"));
+  const drawerLine = () => /** @type {HTMLElement | null} */ (document.querySelector(".relay .relaybar .alias [data-tone]"));
+
+  const STATES = /** @type {const} */ ([
+    ["connected and listening", { address: ADDRESS, status: "connected · listening", ingest: "on" }, "on", "listening"],
+    ["paused", { address: ADDRESS, status: "connected · listening", ingest: "paused" }, "warm", "paused · not collecting"],
+    ["no checked sending address", { address: ADDRESS, status: "no checked sending address", ingest: "on" }, "warm", "no checked sending address"],
+    ["no mailbox", { address: "no address yet", status: "not listening", ingest: "on" }, "quiet", "not listening"],
+    ["could not be read", { address: "no address yet", status: "relay not read", ingest: "on", unavailable: true }, "quiet", "Orbit couldn't read your relay"],
+  ]);
+
+  it.each(STATES)("%s: the closed line has tone %s and says its words, with last caught", async (_label, relay, tone, words) => {
+    await mountWith(relay);
+    const state = closedState();
+    expect(state, "the closed line's state").not.toBeNull();
+    expect(state?.getAttribute("data-tone")).toBe(tone);
+    expect(text(state)).toContain(words);
+    expect(text(state)).toContain("last caught");
+    expect(text(state)).not.toContain("connected ·");
+    expect(state?.querySelector(".live") !== null, "the green words are the connected state's alone").toBe(tone === "on");
+  });
+
+  it.each(STATES)("%s: the drawer's line has the same tone and words", async (_label, relay, tone, words) => {
+    await mountWith(relay);
+    const line = drawerLine();
+    expect(line, "the drawer's state line").not.toBeNull();
+    expect(line?.getAttribute("data-tone")).toBe(tone);
+    expect(text(line)).toContain(words);
+    expect(text(line)).toContain("last caught");
+    expect(line?.querySelector(".live") !== null).toBe(tone === "on");
+  });
+
+  it("the connected line is as it was: green words, dot, 'listening', 'connected · ' stripped", async () => {
+    await mountWith({ address: ADDRESS, status: "connected · listening", ingest: "on" });
+    const state = closedState();
+    expect(text(state?.querySelector(".live"))).toBe("listening");
+    expect(state?.querySelector("i")).not.toBeNull();
+  });
+});
