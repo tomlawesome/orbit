@@ -1337,6 +1337,7 @@ chunks:kit:
       tests/integration/local-sign-in.test.ts
       tests/integration/password-change-cancels-approvals-1898.test.ts
       tests/integration/password-reset-storage-2172.test.ts
+      tests/integration/password-reset-worker-2172.test.ts
       tests/integration/primary-administrator.test.ts
       tests/integration/recent-authentication.test.ts
       tests/integration/session-limits-and-retention.test.ts
