@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { parseTrustedProxies } from "@/lib/trusted-proxies";
+import { describe, expect, it, vi } from "vitest";
+import { parseTrustedProxies, type TrustedProxies } from "@/lib/trusted-proxies";
 import { addressLimitKey, resolveClientAddress } from "./client-address";
 
 /*
@@ -55,7 +55,7 @@ describe("the visitor's address is the peer unless a named proxy vouches for ano
   });
 
   it("a named IPv6 peer is believed the same way", () => {
-    expect(resolveClientAddress("2001:db8:ffff::1", "2001:db8:1::5", proxies("2001:db8:ffff::/48"))).toBe("2001:db8:1::5");
+    expect(resolveClientAddress("2001:db8:ffff:1::1", "2001:db8:1::5", proxies("2001:db8:ffff:1::/64"))).toBe("2001:db8:1::5");
   });
 
   it.each([
@@ -69,8 +69,59 @@ describe("the visitor's address is the peer unless a named proxy vouches for ano
     expect(resolveClientAddress(PROXY, header, proxies(`${PROXY},${OTHER_PROXY}`))).toBeNull();
   });
 
-  it("a list that trusts everything ends in unknown, never in a forged address", () => {
-    expect(resolveClientAddress(PROXY, FORGED, proxies("0.0.0.0/0"))).toBeNull();
+  it("a list whose every entry is trusted ends in unknown, never in a forged address", () => {
+    expect(resolveClientAddress(PROXY, "192.0.2.77, 192.0.2.78", proxies("192.0.2.0/24"))).toBeNull();
+  });
+
+  it.each([
+    ["an empty string", ""],
+    ["text that is not an address", "not-an-address"],
+  ])("a peer that is %s is unknown, with and without a list, and whatever the header says", (_name, peer) => {
+    expect(resolveClientAddress(peer, VISITOR, NONE)).toBeNull();
+    expect(resolveClientAddress(peer, null, NONE)).toBeNull();
+    expect(resolveClientAddress(peer, VISITOR, proxies("192.0.2.0/24"))).toBeNull();
+  });
+
+  describe("ports and brackets", () => {
+    it.each([
+      ["an IPv4 address with a port", `${VISITOR}:4711`, VISITOR],
+      ["a bracketed IPv6 address with a port", "[2001:db8::1]:4711", "2001:db8::1"],
+      ["a bracketed IPv6 address", "[2001:db8::1]", "2001:db8::1"],
+    ])("%s is read as the address alone", (_name, entry, expected) => {
+      expect(resolveClientAddress(PROXY, entry, proxies(PROXY))).toBe(expected);
+    });
+
+    it.each([
+      ["a port that is not a number", `${VISITOR}:port`],
+      ["an unclosed bracket", "[2001:db8::1"],
+    ])("%s leaves the visitor unknown", (_name, entry) => {
+      expect(resolveClientAddress(PROXY, entry, proxies(PROXY))).toBeNull();
+    });
+  });
+
+  describe("at most 32 entries are walked", () => {
+    const range = proxies("192.0.2.0/24");
+    const trustedEntries = (count: number) => Array.from({ length: count }, (_, index) => `192.0.2.${index + 1}`);
+
+    it("32 trusted entries with the visitor on their left: the visitor is found", () => {
+      expect(resolveClientAddress(PROXY, [VISITOR, ...trustedEntries(32)].join(", "), range)).toBe(VISITOR);
+    });
+
+    it("33 trusted entries with the visitor on their left: the visitor is unknown", () => {
+      expect(resolveClientAddress(PROXY, [VISITOR, ...trustedEntries(33)].join(", "), range)).toBeNull();
+    });
+
+    it("a header of 5,000 trusted entries is given up on after no more than 33 lookups in the list", () => {
+      const includes = vi.fn(() => true);
+      const stub: TrustedProxies = { size: 1, includes };
+      const header = Array.from({ length: 5000 }, () => "192.0.2.5").join(", ");
+      expect(resolveClientAddress(PROXY, header, stub)).toBeNull();
+      expect(includes.mock.calls.length).toBeLessThanOrEqual(33);
+    });
+  });
+
+  it("the stated limit, not a guarantee: a device inside a named range is believed, so a forged entry it puts to the left of its own address is taken", () => {
+    expect(resolveClientAddress("192.0.2.1", "203.0.113.66, 192.0.2.5", proxies("192.0.2.0/24"))).toBe("203.0.113.66");
   });
 
   describe("how addresses are written", () => {
@@ -87,7 +138,7 @@ describe("the visitor's address is the peer unless a named proxy vouches for ano
     });
 
     it("a named peer written with a zone is still a named peer", () => {
-      expect(resolveClientAddress("2001:db8:ffff::1%eth0", VISITOR, proxies("2001:db8:ffff::/48"))).toBe(VISITOR);
+      expect(resolveClientAddress("2001:db8:ffff:1::1%eth0", VISITOR, proxies("2001:db8:ffff:1::/64"))).toBe(VISITOR);
     });
 
     it("an IPv4-mapped IPv6 entry in the header is returned as the IPv4 address", () => {
