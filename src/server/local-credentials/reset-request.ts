@@ -43,7 +43,7 @@ export interface PasswordResetWorker {
   handle(typedAddress: string): Promise<PasswordResetOutcome>;
 }
 
-/** ADR-0053 §2: how long an account is left alone after a send that provably failed. */
+/** ADR-0053 §2: how long an account is left alone after a send that came to nothing. */
 const FAILED_SEND_PAUSE_MS = 60_000;
 /** ADR-0053 §4: this many short links in the window, then the longer ones. */
 const SHORT_LINKS_PER_WINDOW = 3;
@@ -117,6 +117,11 @@ function record(outcome: PasswordResetOutcome): void {
   }
 }
 
+/** Whether the account went, or took another address, while its request was being dealt with. */
+function accountMoved(error: unknown): boolean {
+  return error instanceof AppError && (error.code === "address_changed" || error.code === "user_not_found");
+}
+
 /**
  * Handles typed addresses for the forgotten-password form, one at a time.
  *
@@ -138,6 +143,10 @@ export function createPasswordResetWorker(options: PasswordResetWorkerOptions = 
       if (until <= at) pausedUntil.delete(id);
     }
     return pausedUntil.has(userId);
+  }
+
+  function pause(userId: string): void {
+    pausedUntil.set(userId, now() + FAILED_SEND_PAUSE_MS);
   }
 
   async function dealWith(typedAddress: string): Promise<PasswordResetOutcome> {
@@ -164,15 +173,22 @@ export function createPasswordResetWorker(options: PasswordResetWorkerOptions = 
       mailer,
     );
     if (!delivery.maybeDelivered) {
-      pausedUntil.set(recipient.id, now() + FAILED_SEND_PAUSE_MS);
+      pause(recipient.id);
       return "send_failed";
     }
 
-    const written = await persistSetupToken(recipient.id, minted, null, {
-      onlyIfNoLiveLink: true,
-      sentToAddressIndex: recipient.emailIndex,
-    });
-    return written ? "sent" : "link_live";
+    try {
+      const written = await persistSetupToken(recipient.id, minted, null, {
+        onlyIfNoLiveLink: true,
+        sentToAddressIndex: recipient.emailIndex,
+      });
+      return written ? "sent" : "link_live";
+    } catch (error) {
+      /* The mail went and no row says so. Without the pause, every further
+         request would send this account another mail whose link never works. */
+      if (!accountMoved(error)) pause(recipient.id);
+      throw error;
+    }
   }
 
   return {
@@ -181,10 +197,9 @@ export function createPasswordResetWorker(options: PasswordResetWorkerOptions = 
       try {
         outcome = await dealWith(typedAddress);
       } catch (error) {
-        /* The account went, or took another address, while this was running:
-           nobody is left to mail, and a link already mailed never works. */
-        const gone = error instanceof AppError && (error.code === "address_changed" || error.code === "user_not_found");
-        outcome = gone ? "not_eligible" : "send_failed";
+        /* Nobody is left to mail at that address, and a link already mailed
+           to it never works. */
+        outcome = accountMoved(error) ? "not_eligible" : "send_failed";
       }
       record(outcome);
       return outcome;
