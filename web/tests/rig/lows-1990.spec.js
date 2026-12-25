@@ -155,3 +155,56 @@ test.describe("the step-up's way back is named in the address (W-S2)", () => {
     await expect(page.getByText(/back from signing in again/)).toHaveCount(0);
   });
 });
+
+/* ── 5. the empty Inbox: the slot and the phone's dish (R5) ───────────── */
+/** An Inbox with nothing waiting and the relay as given. @param {import("@playwright/test").Page} page @param {{ down?: boolean, ingest?: string, address?: string, listening?: string }} relay */
+async function openEmptyInbox(page, relay) {
+  await page.route("**/api/imap-inbox", (route) => route.fulfill({ json: { receipts: [], filed: [] } }));
+  await openInbox(page, relay);
+}
+/** The slot the reader sees: the desk's or the phone's. @param {import("@playwright/test").Page} page */
+const emptySlot = (page) => page.locator(".g-review .slot:visible, .pki-empty-slot:visible").first();
+
+test.describe("the empty Inbox's slot and the phone's dish follow the relay (R5)", () => {
+  test("a connected relay: the dish is listening", async ({ page }) => {
+    await openEmptyInbox(page, {});
+    await expect(emptySlot(page)).toContainText("the dish is listening — nothing waiting");
+  });
+
+  for (const [name, relay] of /** @type {Array<[string, Parameters<typeof openEmptyInbox>[1]]>} */ ([
+    ["paused", { ingest: "paused" }],
+    ["unavailable", { down: true }],
+  ])) {
+    test(`${name}: the slot says only that nothing is waiting`, async ({ page }) => {
+      await openEmptyInbox(page, relay);
+      await expect(emptySlot(page)).toContainText("nothing waiting");
+      await expect(emptySlot(page)).not.toContainText("listening");
+    });
+  }
+
+  /* The phone's header dish: still = a steady warm dot, no rings; off = a hollow dim dot, no rings; loading stays `quiet`. */
+  for (const [name, relay, look] of /** @type {Array<[string, Parameters<typeof openEmptyInbox>[1], "still" | "off"]>} */ ([
+    ["paused", { ingest: "paused" }, "still"],
+    ["unavailable", { down: true }, "off"],
+  ])) {
+    test(`${name}: the phone's dish looks ${look}`, async ({ page }, testInfo) => {
+      test.skip(!onPhone(testInfo), "the phone's header dish");
+      await openEmptyInbox(page, relay);
+      const dish = page.locator(".pki-dish");
+      await expect(dish).toHaveClass(new RegExp(`\\b${look}\\b`));
+      await expect(dish).not.toHaveClass(/\bquiet\b/);
+      /* no rings: each is hidden or not animated */
+      for (const ring of await dish.locator("span").all()) {
+        const shown = await ring.evaluate((el) => { const style = getComputedStyle(el); return style.display !== "none" && style.animationName !== "none"; });
+        expect(shown, "a ring is still going out").toBe(false);
+      }
+      const dot = await dish.locator("i").evaluate((el) => { const style = getComputedStyle(el); return { background: style.backgroundColor, border: style.borderTopWidth }; });
+      if (look === "off") {
+        expect(dot.background, "a hollow dot").toMatch(/rgba\(0, 0, 0, 0\)|transparent/);
+        expect(dot.border).not.toBe("0px");
+      } else {
+        expect(dot.background, "a filled warm dot").not.toMatch(/rgba\(0, 0, 0, 0\)|transparent/);
+      }
+    });
+  }
+});

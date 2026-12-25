@@ -21,7 +21,8 @@ const ws = vi.hoisted(() => ({
 }));
 vi.mock("$lib/data/workspace.js", () => ws);
 vi.mock("$lib/push/alerts.js", () => ({ disableAlerts: vi.fn(), enableAlerts: vi.fn(), syncAlerts: vi.fn() }));
-const { changeMethod } = await import("../../web/src/routes/settings/sign-in-methods.svelte.js");
+const { changeMethod, proveAtProvider } = await import("../../web/src/routes/settings/sign-in-methods.svelte.js");
+const { methodWords } = await import("../../web/src/routes/settings/helm.js");
 
 const DONE = /^done —.*reload/i;
 
@@ -109,5 +110,49 @@ describe("a renew leaves the card not busy (#1901 W-R3)", () => {
     const { card, on } = make();
     await changeMethod("password_change", typed, on);
     expect(card.busy).toBe(false);
+  });
+});
+
+/* #1990 R4: with no password none was typed, so none can be wrong: the server's own words (the #1959 pattern of setupWords). */
+describe("a wrong proof for someone with no password (#1990 R4)", () => {
+  const WRONG = Object.assign(new Error("Sign in again to do that"), { code: "recent_authentication_required" });
+  const TODAY = "that isn't your current password — nothing was changed";
+
+  it("methodWords gives the server's own message when hasPassword is false, and says nothing of a password", () => {
+    const said = methodWords(WRONG, false);
+    expect(said).toBe("Sign in again to do that");
+    expect(said).not.toMatch(/password/iu);
+  });
+
+  it("methodWords keeps today's words with hasPassword true, and by default", () => {
+    expect(methodWords(WRONG, true)).toBe(TODAY);
+    expect(methodWords(WRONG)).toBe(TODAY);
+  });
+
+  it("other codes are unchanged with hasPassword false", () => {
+    for (const code of ["too_many_attempts", "link_last_method", "link_exists", "step_up_failed", "provider_handover_unreadable"]) {
+      expect(methodWords({ code }, false)).toBe(methodWords({ code }, true));
+    }
+  });
+
+  it("a refused change by someone with no password shows the server's message", async () => {
+    ws.unlinkProviderIdentity.mockRejectedValue(WRONG);
+    const { card, on } = make();
+    await changeMethod("unlink:id-1", { hasPassword: false, currentPassword: "", newPassword: "" }, on);
+    expect(card.problem).toBe("Sign in again to do that");
+  });
+
+  it("a refused change by someone with a password is still told it is wrong", async () => {
+    ws.unlinkProviderIdentity.mockRejectedValue(WRONG);
+    const { card, on } = make();
+    await changeMethod("unlink:id-1", typed, on);
+    expect(card.problem).toBe(TODAY);
+  });
+
+  it("the hand-over to the identity provider is refused for proof: the server's message, not a wrong password", async () => {
+    ws.startStepUp.mockRejectedValue(WRONG);
+    const { card } = make();
+    await proveAtProvider("password_remove", card);
+    expect(card.problem).toBe("Sign in again to do that");
   });
 });

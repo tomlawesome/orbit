@@ -820,3 +820,136 @@ describe("archive card: the import preview lands on the right state (#1990 W-R3)
     expect(ctl.preview).toEqual(PREVIEW);
   });
 });
+
+/* #1990 R1: a challenge opened for a file belongs to that file. Choosing another file, or starting over, closes it and drops
+   what it held; a challenge for the export is not touched; a picker closed with no file changes nothing. */
+describe("archive card: a challenge belongs to the file it was opened for (#1990 R1)", () => {
+  /** A first file with its look held by the challenge. */
+  async function lookHeld() {
+    ws.readSignInMethods.mockResolvedValue({ local: { set: true } });
+    ws.previewPortableArchive.mockRejectedValueOnce(PROOF);
+    const m = make();
+    await pick(m.ctl, aFile("{}", "first.orbit"));
+    m.ctl.passIn = "correct horse";
+    await m.ctl.lookInside();
+    expect(m.ctl.challengeOpen).toBe(true);
+    expect(m.ctl.retryIntent).toBe("archive_import");
+    return m;
+  }
+  /** A first file previewed, its bringing in held by the challenge. */
+  async function bringHeld() {
+    ws.readSignInMethods.mockResolvedValue({ local: { set: true } });
+    ws.previewPortableArchive.mockResolvedValueOnce(PREVIEW);
+    ws.importPortableArchive.mockRejectedValueOnce(PROOF);
+    const m = make();
+    await pick(m.ctl, aFile("{}", "first.orbit"));
+    m.ctl.passIn = "correct horse";
+    await m.ctl.lookInside();
+    expect(m.ctl.inPhase).toBe("preview");
+    m.ctl.bringIn();
+    await settle();
+    expect(m.ctl.challengeOpen).toBe(true);
+    return m;
+  }
+
+  it("choosing another file while the look is held closes the challenge, and confirming cannot preview the first file", async () => {
+    const { ctl } = await lookHeld();
+    ctl.currentPassword = "typed for the first file";
+    await pick(ctl, aFile("{}", "second.orbit"));
+    expect(ctl.challengeOpen).toBe(false);
+    expect(ctl.currentPassword).toBe("");
+    expect(ctl.inPhase).toBe("chosen");
+    expect(ctl.file?.name).toBe("second.orbit");
+    await ctl.prove();
+    expect(ws.previewPortableArchive).toHaveBeenCalledTimes(1);
+    expect(ws.importPortableArchive).not.toHaveBeenCalled();
+    expect(ctl.inPhase).toBe("chosen");
+  });
+
+  it("choosing another file while the bringing in is held closes the challenge, and confirming cannot import the first file", async () => {
+    const { ctl } = await bringHeld();
+    await pick(ctl, aFile("{}", "second.orbit"));
+    expect(ctl.challengeOpen).toBe(false);
+    expect(ctl.inPhase).toBe("chosen");
+    expect(ctl.preview).toBeNull();
+    await ctl.prove();
+    expect(ws.importPortableArchive).toHaveBeenCalledTimes(1);
+    expect(ctl.inPhase).toBe("chosen");
+  });
+
+  it("starting over closes a held import challenge and drops the held act", async () => {
+    const { ctl } = await bringHeld();
+    ctl.startOver();
+    expect(ctl.challengeOpen).toBe(false);
+    expect(ctl.currentPassword).toBe("");
+    expect(ctl.inPhase).toBe("rest");
+    await ctl.prove();
+    expect(ws.importPortableArchive).toHaveBeenCalledTimes(1);
+    expect(ctl.inPhase).toBe("rest");
+  });
+
+  it("the new file starts at 'chosen' and can be looked into after the old challenge closed", async () => {
+    const { ctl } = await lookHeld();
+    await pick(ctl, aFile("{}", "second.orbit"));
+    ws.previewPortableArchive.mockResolvedValueOnce(PREVIEW);
+    await ctl.lookInside();
+    expect(ws.previewPortableArchive).toHaveBeenCalledTimes(2);
+    expect(ws.previewPortableArchive.mock.calls[1][1].passphrase).toBe("correct horse");
+    expect(ctl.inPhase).toBe("preview");
+    expect(ctl.challengeOpen).toBe(false);
+  });
+
+  it("a challenge opened for the export is not touched by choosing a file", async () => {
+    ws.readSignInMethods.mockResolvedValue({ local: { set: true } });
+    ws.startPortableArchive.mockRejectedValueOnce(PROOF);
+    const { ctl } = make();
+    ctl.startExport();
+    fillOut(ctl);
+    ctl.writeArchive();
+    await settle();
+    expect(ctl.challengeOpen).toBe(true);
+    expect(ctl.retryIntent).toBe("archive_export");
+    ctl.currentPassword = "my password";
+    await pick(ctl, aFile("{}", "second.orbit"));
+    expect(ctl.challengeOpen).toBe(true);
+    expect(ctl.currentPassword).toBe("my password");
+    ws.startPortableArchive.mockResolvedValue(JOB);
+    await ctl.prove();
+    expect(ws.startPortableArchive).toHaveBeenCalledTimes(2);
+    expect(ctl.outPhase).toBe("queued");
+  });
+
+  it("a picker closed without a file leaves the held import challenge as it was", async () => {
+    const { ctl } = await lookHeld();
+    ctl.currentPassword = "half typed";
+    await pick(ctl, undefined);
+    expect(ctl.challengeOpen).toBe(true);
+    expect(ctl.currentPassword).toBe("half typed");
+    expect(ctl.file?.name).toBe("first.orbit");
+    ws.previewPortableArchive.mockResolvedValueOnce(PREVIEW);
+    await ctl.prove();
+    expect(ctl.inPhase).toBe("preview");
+  });
+});
+
+/* #1990 R3: back from signing in again for the export says only that; for the import it asks for the file once more. */
+describe("archive card: the notice on return from signing in again (#1990 R3)", () => {
+  /** @param {string} intent */
+  function returnFor(intent) {
+    const address = { pathname: "/household/h1", search: `?stepup=${intent}`, hash: "", origin: "https://orbit.test" };
+    vi.stubGlobal("location", address);
+    vi.stubGlobal("history", { state: null, replaceState: vi.fn(), pushState: vi.fn() });
+    vi.stubGlobal("window", globalThis);
+    const { ctl } = make();
+    for (const fn of mounts.fns) fn();
+    return ctl;
+  }
+
+  it("for the export: only 'back from signing in again'", () => {
+    expect(returnFor("archive_export").stepUpNotice).toBe("back from signing in again");
+  });
+
+  it("for the import: keeps 'choose the file once more to carry on'", () => {
+    expect(returnFor("archive_import").stepUpNotice).toBe("back from signing in again · choose the file once more to carry on");
+  });
+});
