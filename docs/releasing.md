@@ -200,13 +200,18 @@ For a promotion into `main` (`--target main`): `tag-free`, `changelog`,
 - `main-tree-equals-preview`: `main` is contained in `preview`, and the merge
   result's files equal the `preview` tip's (what
   `scripts/stable-promotion-policy.mjs` requires after the merge).
-- `ghcr-image`: GHCR holds `:sha-<preview tip>`, `:preview` points at it, and
-  the `handoff-<preview tip>` release exists in the handoff repository
-  (#1821, #1824). The repository's name comes from
+- `ghcr-image`: GHCR holds `:sha-<tested commit>`, `:preview` points at it, and
+  the `handoff-<tested commit>` release exists in the handoff repository
+  (#1821, #1824). The tested commit is the `preview` tip when GHCR has its
+  image; after a merged hotfix or an empty back-merge it is the commit
+  `promote_stable` would find: the first one with an image along identical-tree
+  second parents, up to three hops (#2179). The repository's name comes from
   `.github/workflows/publish-from-gitlab.yml`, never from the protected
   variable.
-- `evidence-window`: the `preview` tip's validation evidence is no more than
-  7 days old (`scripts/ci/verify-validation-evidence.sh`).
+- `evidence-window`: the same tested commit's validation evidence is no more
+  than 7 days old (`scripts/ci/verify-validation-evidence.sh`). When that is not
+  the tip itself, the image's labels must name that commit and `preview` or a
+  `hotfix/*` branch.
 - `upgrade-proof`: every upgrade cell shows a real pass on exactly the files
   `preview` holds (#2152, #2178, [ADR-0053](adr/0053-upgrade-cells-stand-on-earlier-pass.md)).
   The cells are read from the newest pipeline, for its final commit, of the
