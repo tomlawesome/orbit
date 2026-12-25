@@ -1200,6 +1200,7 @@ chunks:kit:
       src/server/local-credentials/address-changed-mail.test.ts
       src/server/local-credentials/address.test.ts
       src/server/local-credentials/mail.test.ts
+      src/server/local-credentials/reset-mail.test.ts
       src/server/local-credentials/setup-mail.address-index.test.ts
       src/server/local-credentials/setup-mail.test.ts
       src/server/mail-in/approval-notice.push-blocked.test.ts
@@ -1335,6 +1336,7 @@ chunks:kit:
       tests/integration/local-setup-tokens.test.ts
       tests/integration/local-sign-in.test.ts
       tests/integration/password-change-cancels-approvals-1898.test.ts
+      tests/integration/password-reset-storage-2172.test.ts
       tests/integration/primary-administrator.test.ts
       tests/integration/recent-authentication.test.ts
       tests/integration/session-limits-and-retention.test.ts
