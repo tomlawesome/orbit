@@ -274,12 +274,12 @@ describe("the store is bounded, and drops the least live first (#2173)", () => {
     f.advance(SECOND);
     for (let count = 0; count < 5; count += 1) fail(f.attempts, "newer");
     for (let count = 0; count < LIMIT - 2; count += 1) {
-      f.advance(SECOND / 10);
+      f.advance(1);
       fail(f.attempts, `filler-${count}`);
     }
     expect(f.attempts.size).toBe(LIMIT);
 
-    f.advance(SECOND / 10);
+    f.advance(1);
     fail(f.attempts, "one-more");
     expect(f.attempts.size).toBe(LIMIT);
     expect(f.attempts.begin("newer")).toBeNull();
@@ -291,7 +291,7 @@ describe("the store is bounded, and drops the least live first (#2173)", () => {
     const open = [f.attempts.begin("busy"), f.attempts.begin("busy")];
     for (let count = 0; count < 3; count += 1) fail(f.attempts, "busy");
     for (let count = 0; count < LIMIT + 5; count += 1) {
-      f.advance(SECOND);
+      f.advance(1);
       fail(f.attempts, `key-${count}`);
     }
     expect(f.attempts.size).toBe(LIMIT);

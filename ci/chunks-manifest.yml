@@ -4398,6 +4398,8 @@ chunks:
         - "src/lib/target-identity.test.ts"
         - "src/lib/target-identity.ts"
         - "src/lib/target-identity.unsigned-copy-2010.test.ts"
+        - "src/lib/trusted-proxies.test.ts"
+        - "src/lib/trusted-proxies.ts"
         - "src/lib/uuid.test.ts"
         - "src/lib/uuid.ts"
         - "src/lib/vapid-keys.test.ts"
