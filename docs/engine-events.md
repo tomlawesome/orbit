@@ -272,6 +272,23 @@ update plan folder=<path> from=<version> from-digest=<sha256:...> to=<version> t
   percent-encoded like the other values. No new backup is taken.
 - A consumer tolerates unknown trailing `key=value` fields. The line is
   the authoritative statement of what the run acts on.
+- The forward run of an update (#2028: the new release installed fresh over
+  an unfinished update, `install.sh` setting `ORBIT_INSTALL_FORWARD=1` for
+  the engine) prints the same line with `forward=yes` added after
+  `missing-config`. Its database may be down at this point, because the
+  forward run measures and checks room in its own backup step instead; then
+  `needs=`, `free=` and `rollback-needs=` are empty, and `rollback-room=yes`
+  (nothing was measured to fall short). The forward run takes its own backup, so
+  `resume=no` and there is no `backup=` field.
+- The forward run ends with one stdout line, `update forward result=`,
+  followed by `step=` and `backup=` (the backup's path, percent-encoded
+  like the other values). `update forward result=complete step=done
+  backup=<path>` after the last step, with exit 0. `update forward
+  result=incomplete step=<step> backup=<path>` when a step failed, `step`
+  being the step the record last reached (`stop`, `guard`, `set-aside`,
+  `files`, `backup` or `start`) and `backup` empty when no backup had been
+  taken; Orbit is left stopped and the run's terminal failure event comes
+  before this line.
 
 `bash install.sh --plain --update --plan` runs the stages up to the plan,
 prints the plan line and exits: 0 when the update may proceed (a `--plan`
