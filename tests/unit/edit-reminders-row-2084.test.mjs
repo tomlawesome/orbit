@@ -813,15 +813,18 @@ describe.each(/** @type {const} */ (["desk", "phone"]))("the review fixes, on th
       const { scope, release } = await mount({ pairs: ["hold"] });
       await edit(scope());
       await openChooser(scope());
-      const other = /** @type {HTMLElement | null} */ (scope().querySelector("[data-ed]"));
-      expect(other, "another field of the form to move to").not.toBeNull();
+      /* where focus was when the grid first drew not ready, then the card's own close button: a place focus is really moved to */
+      const wasOn = document.activeElement;
+      const other = /** @type {HTMLElement | null} */ (chooser()?.querySelector(".close") ?? null);
+      expect(other, "the card's own close button to move to").not.toBeNull();
       /** @type {HTMLElement} */ (other).focus();
+      expect(document.activeElement, "focus really moved away from where it was").not.toBe(wasOn);
       expect(document.activeElement).toBe(other);
       await release();
       await until("the pair to be ready", holds(() => expect(edged(chooser())).toEqual([3, 14])));
       await flushed();
       await flushed();
-      expect(document.activeElement, "focus stayed on the field the person chose").toBe(other);
+      expect(document.activeElement, "focus stayed where the person put it").toBe(other);
     });
 
     it("a card opened while the pair loads, with focus untouched, still moves it to the first chip on ready (control)", async () => {
