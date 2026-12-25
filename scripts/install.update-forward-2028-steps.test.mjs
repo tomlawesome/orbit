@@ -145,12 +145,13 @@ const FAILURES = [
 ];
 
 describe("install.sh --update, a failure injected at each forward step (#2028 forward)", () => {
-  it.each(FAILURES)("%s (%s): F4, exit not 0, Orbit stopped, the record kept, the guard from step 2; the next run finishes", (step, _label, inject) => {
+  it.each(FAILURES)("%s (%s): F4, exit not 0, the record kept, the guard from step 2; the next run finishes", (step, _label, inject) => {
     const built = REPRESENTATIVE.build();
     const before = treeSnapshot(built.dir);
     const { env, undo } = inject(built.dir);
     const failed = forward(built.dir, env);
-    expectF4(failed, step, built.dir);
+    // #1990: a stop that failed is not called stopped, and nothing had been moved up to the set-aside step's own failure.
+    expectF4(failed, step, built.dir, { stopped: step !== "stop", aside: STEPS.indexOf(step) > STEPS.indexOf("set-aside") });
     expectAppNotRunningAtEnd(failed);
     if (STEPS.indexOf(step) >= STEPS.indexOf("set-aside")) expectForwardGuard(built.dir);
     undo?.();

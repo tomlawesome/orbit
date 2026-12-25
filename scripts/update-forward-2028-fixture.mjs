@@ -111,9 +111,13 @@ export const F2 = (codes, to = TO) => [
 export const QUESTION = (to = TO) => `Install ${to} fresh, with no way back to the previous version? Only "forward" does; anything else changes nothing [forward/N]: `;
 export const PROMPT_TAIL = "[forward/N]: ";
 export const F3 = "Orbit installer: nothing was changed. The unfinished update still stands; run the update again when you are ready.";
-export const F4 = (to = TO) => [
+/** #1990: F4's second line says what became of the stop, and names the set-aside folder only once it was made. */
+export const F4 = (to = TO, { stopped = true, aside = true } = {}) => [
   new RegExp(`^Orbit installer: installing ${esc(to)} fresh did not finish: .+\\.$`, "u"),
-  /^Orbit installer: Orbit is stopped and should stay stopped\. Nothing was deleted; what the earlier update left is in .+\.$/u,
+  new RegExp(
+    `^Orbit installer: ${stopped ? "Orbit is stopped and should stay stopped" : "Orbit may still be running: it could not be stopped"}\\. ${aside ? "Nothing was deleted; what the earlier update left is in .+" : "Nothing was deleted or moved"}\\.$`,
+    "u",
+  ),
   /^Orbit installer: run the update again from this folder: it carries on from the step that failed\.$/u,
 ];
 export const F4_MACHINE = (step) => new RegExp(`^update forward result=incomplete step=${esc(step)} backup=\\S*$`, "u");
@@ -429,11 +433,14 @@ export function expectScreen(lines, codes, to = TO) {
   return at;
 }
 
-/** F4 and the machine line for `step`; the record kept, exit not 0. */
-export function expectF4(result, step, dir) {
+/**
+ * F4 and the machine line for `step`; the record kept, exit not 0. `stopped`: false when the stop was tried and failed;
+ * `aside`: false when the run failed before its set-aside folder was made.
+ */
+export function expectF4(result, step, dir, { stopped, aside } = {}) {
   expect(result.status, result.stderr).not.toBe(0);
   const lines = said(result);
-  const [first, second, third] = F4();
+  const [first, second, third] = F4(TO, { stopped, aside });
   const at = lines.findIndex((line) => first.test(line));
   expect(at, `F4 in\n${lines.join("\n")}`).toBeGreaterThanOrEqual(0);
   expect(lines[at + 1]).toMatch(second);

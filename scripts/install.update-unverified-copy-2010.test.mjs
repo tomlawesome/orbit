@@ -70,7 +70,7 @@ const P_LINE = (name) =>
   );
 const U_FIRST = (name) =>
   new RegExp(
-    `^Orbit installer: an earlier install or update in this folder was stopped and left ${folderOf(name)}\\. An older release made it without marking its copy of the previous files as whole, so the copy may be incomplete; nothing was put back and nothing was touched\\. Do not run Repair on it: the Repair of an older release takes away files that are missing from the copy\\.$`,
+    `^Orbit installer: an earlier install or update in this folder was stopped and left ${folderOf(name)}\\. Its copy of the previous files is not marked as whole \\(an older release never marked one, and a run stopped just before the mark leaves one unmarked\\), so the copy may be incomplete; nothing was put back and nothing was touched\\. Do not run Repair on it: the Repair of an older release takes away files that are missing from the copy\\.$`,
     "u",
   );
 const U_SECOND = (name) =>
@@ -149,12 +149,13 @@ const P_SHAPES = {
   "the copy lacks .orbit-secrets, the rest matching": { lacking: [".orbit-secrets"] },
 };
 
-/** A refusal in the form of "does not match its record", in U's words: exit 1, action=repair, nothing touched, Repair never named. */
+/** The refusal in U's words: exit 1, action=abort (#1990: never repair, which the words forbid), no command, nothing touched, Repair never named. */
 function expectU(result, dir, before, name = STAGING) {
   expect(result.status, result.stderr).toBe(1);
   expect(matching(result, U_FIRST(name)), stderrOrbit(result).join("\n")).toHaveLength(1);
   expect(matching(result, U_SECOND(name))).toHaveLength(1);
-  expect(terminalFailure(result.stdout) ?? "").toMatch(/ action=repair( |$)/u);
+  expect(terminalFailure(result.stdout) ?? "").toMatch(/ state=failed reason=failure action=abort( |$)/u);
+  expect(result.stdout).not.toContain("recovery=command");
   expect(recoveryCommands(result.stdout)).toEqual([]);
   expect(result.stdout.split("\n").filter((entry) => entry.startsWith("update plan "))).toEqual([]);
   expect(changesMade(result)).toEqual([]);
@@ -177,7 +178,7 @@ describe("install.sh --update, no record, an old-layout staging folder (#2010)",
     expect(envImage(dir)).toBe(NEW_IMAGE);
   });
 
-  it("U (one held path differs): the two lines, action=repair, exit 1, the folder and the deployment byte for byte, Repair never named", () => {
+  it("U (one held path differs): the two lines, action=abort, exit 1, the folder and the deployment byte for byte, Repair never named", () => {
     const dir = installed();
     oldCopy(dir, { shape: differing });
     const before = exactFiles(dir);

@@ -171,6 +171,19 @@ describe("#2050: an update's rollback whose previous version does not start clos
     expectAppStoppedDatabaseLeft(result, callIndex(calls, isStackStart, callIndex(calls, (line) => line.startsWith("restore.sh "))));
   });
 
+  it.each([
+    ["the services' stop fails", { FAKE_COMPOSE_STOP_SERVICES_FAIL: "1" }],
+    ["the services cannot be listed", { FAKE_COMPOSE_SERVICES_FAIL: "1" }],
+  ])("1a (#1990): as test 1, but %s: containers=unknown, Orbit may still be running, never `stopped` or `not running`", (_label, env) => {
+    const dir = installed();
+    const result = update(dir, { ...PREVIOUS_NEVER_READY, ...env });
+    expect(result.status, result.stderr).toBe(1);
+    const backup = expectNotReadyRollback(result, { data: "restored", containers: "unknown" });
+    expectNotReadyLines(result, { first: NEW_FAILED, whatFailed: TIMEOUT_TEXT, data: "restored", backup, containers: "may still be running" });
+    expect(result.stderr).not.toContain("Orbit is stopped.");
+    expectClosed(dir, backup);
+  });
+
   it("1b: the `rolled-back` write succeeds but the record's removal fails: result=not-ready, N1 to N5 as test 1, the record reads rolled-back, no files/, no update-added.list, and a following update is ordinary", () => {
     const dir = installed();
     rmSync(join(dir, "scripts", "end-maintenance.sh"));

@@ -35,6 +35,7 @@ import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
 import { assetsRoot, imageRepository, makePreprovisionedDeployment, makeTarget, realPath, recognisedVolume, repositoryRoot, runInstall, scratchDir, terminalFailure } from "./install-test-support.mjs";
 import { GUARD, expectGuard } from "./install-update-1988-fixture.mjs";
 import {
+  MAY_RUN,
   AGAIN_LINE,
   FROM,
   NEW_IMAGE,
@@ -73,6 +74,7 @@ import {
   recordWritesInCalls,
   restoreRuns,
   rollbackLineOf,
+  stateLine,
   update,
   updateEnv,
   writeOf,
@@ -585,7 +587,7 @@ describe("install.sh --update: rollback faults found in review (#1987)", () => {
     // #1988 ruling S: the record was never written `rolling-back`, so the line that sends the person back to the update is not printed.
     expect(recordLeft(targetDir).state).toBe("started");
     expect(said).not.toContain(AGAIN_LINE);
-    expect(state).toBe(`Orbit installer: Orbit is stopped. Files: the new version's. Containers: ${containers === "unknown" ? "may still be running" : "stopped"}. Data: not restored; the backup is ${backup}.`);
+    expect(state).toBe(stateLine({ files: "the new version's", containers: containers === "unknown" ? MAY_RUN : "stopped", data: `not restored; the backup is ${backup}` }));
     // Stopped containers are never reported as ones that could not be stopped.
     if (containers === "stopped") expect(whatFailed).not.toContain("Orbit's containers could not be stopped");
     expect(whatFailed).toMatch(/^Orbit installer: the previous version, v1\.1\.0, could not be put back: .+\.$/u);
@@ -1010,7 +1012,7 @@ describe("install.sh --update: the rollback finds the project name itself, and s
     expect(result.status).toBe(1);
     expect(composeAfterEngine(result)).toEqual([]);
     expect(rollbackLineOf(result.stdout)).toMatch(/^update rollback result=incomplete files=kept containers=unknown data=unchanged backup=/u);
-    expect(orbitLines(result.stderr)).toContain(`Orbit installer: Orbit is stopped. Files: the new version's. Containers: may still be running. Data: not restored; the backup is ${backupPathOf(result.stdout)}.`);
+    expect(orbitLines(result.stderr)).toContain(`Orbit installer: Orbit may still be running. Files: the new version's. Containers: may still be running. Data: not restored; the backup is ${backupPathOf(result.stdout)}.`);
     expect(lines(result.stdout)).toContain(`recovery-command: ${REPAIR_LINE}`);
     expect(terminalFailure(result.stdout)).toMatch(/ action=repair .* recovery=command$/u);
   });
@@ -1021,6 +1023,7 @@ describe("install.sh --update: the rollback finds the project name itself, and s
     expect(composeAfterEngine(result)).toEqual([]);
     expect(rollbackLineOf(result.stdout)).toMatch(/ containers=unknown data=unchanged /u);
     expect(orbitLines(result.stderr).join("\n")).toContain("Containers: may still be running.");
+    expect(result.stderr).not.toContain("Orbit is stopped.");
   });
 
   it("the stop fails: containers=unknown and `may still be running`, never `stopped`", () => {
@@ -1030,5 +1033,6 @@ describe("install.sh --update: the rollback finds the project name itself, and s
     expect(rollbackLineOf(result.stdout)).toMatch(/ containers=unknown data=unchanged /u);
     expect(rollbackLineOf(result.stdout)).not.toMatch(/containers=stopped/u);
     expect(orbitLines(result.stderr).join("\n")).toContain("Containers: may still be running.");
+    expect(result.stderr).not.toContain("Orbit is stopped.");
   });
 });

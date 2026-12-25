@@ -515,13 +515,13 @@ describe("install.sh --update, the wider case 5: the new version never started, 
     expectSecondRunUpdates(folder.dir);
   });
 
-  it("committed, beside an old-layout copy that differs from the live files: #2010's refusal, unchanged", () => {
+  it("committed, beside an old-layout copy that differs from the live files: #2010's refusal, in #1990's words", () => {
     const folder = committedShape((dir) => liveCopyStaging(dir, { marked: false, signed: false, shape: differing }));
     const before = unchangedView(folder.dir);
     const result = unattended(folder.dir);
     expect(result.status).toBe(1);
     expect(
-      said(result).filter((line) => /^Orbit installer: an earlier install or update in this folder was stopped and left \S*\.orbit-install-staging\.abc123'?\. An older release made it without marking its copy of the previous files as whole, so the copy may be incomplete; nothing was put back and nothing was touched\./u.test(line)),
+      said(result).filter((line) => /^Orbit installer: an earlier install or update in this folder was stopped and left \S*\.orbit-install-staging\.abc123'?\. Its copy of the previous files is not marked as whole \(an older release never marked one, and a run stopped just before the mark leaves one unmarked\), so the copy may be incomplete; nothing was put back and nothing was touched\./u.test(line)),
       said(result).join("\n"),
     ).toHaveLength(1);
     expect(changesMade(result)).toEqual([]);

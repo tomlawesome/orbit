@@ -734,6 +734,8 @@ chunks:kit:
   script:
     - |
       cat > .chunk-vitest <<'EOF'
+      scripts/install.update-backup-zone-1990.test.mjs
+      scripts/install.update-held-out-1990.test.mjs
       scripts/install.update-interrupts.test.mjs
       scripts/install.update-leftovers-1988.test.mjs
       scripts/install.update-partial-copy-1988.test.mjs
@@ -830,6 +832,7 @@ chunks:kit:
       scripts/install.update-forward-2028-review.test.mjs
       scripts/install.update-forward-2028-row4.test.mjs
       scripts/install.update-forward-2028-steps.test.mjs
+      scripts/install.update-forward-closing-1990.test.mjs
       scripts/install.update-forward-journal-2028.test.mjs
       scripts/install.update-forward-recheck-1990.test.mjs
       scripts/install.update-forward-review-2028.test.mjs
@@ -861,6 +864,7 @@ chunks:kit:
       scripts/install.update-database-running-2028.test.mjs
       scripts/install.update-lows-1990b.test.mjs
       scripts/install.update-lows-1990c.test.mjs
+      scripts/install.update-refusals-1990.test.mjs
       scripts/install.update-refused-marker-2021.test.mjs
       scripts/install.update-rollback-not-ready-2050.test.mjs
       scripts/install.update-rolled-back-leftovers-1990.test.mjs
