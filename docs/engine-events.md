@@ -1349,6 +1349,11 @@ not in use <FIELD>
   above discards it; it never turns the exit status non-zero. The install
   and update engine says every `warning ` line in the installer window once
   the readiness gate passes.
+- `warning ORBIT_TRUSTED_PROXIES ...` is a sentence of the same kind, printed
+  only when the value is present but is not a list Orbit can read: at most 32
+  IP addresses or ranges separated by commas, no range wider than `/16` (IPv4)
+  or `/64` (IPv6), and no host names. Orbit still starts, and trusts no proxy.
+  The line never holds the value.
 - Exit status is non-zero whenever any line reports `missing`, zero
   otherwise.
 
@@ -1391,7 +1396,6 @@ value is present but invalid; nothing is printed when it is absent or valid:
 ```
 session-ttl
 memory-limit
-trusted-proxies
 ```
 
 `session-ttl` is `SESSION_TTL_SECONDS` set to anything other than a whole
@@ -1401,9 +1405,6 @@ grammar: a number (decimals allowed), one optional space, then an optional unit
 `b`, or `k`, `m`, `g`, `t` or `p` optionally followed by `b` or `ib`, any case,
 all 1024-based (such as `2g`, `3.5g`, `1.5GiB` or `2048m`); empty counts as
 absent.
-`trusted-proxies` is `ORBIT_TRUSTED_PROXIES` set to anything other than at most
-32 IP addresses or ranges separated by commas, no range wider than `/16` (IPv4)
-or `/64` (IPv6), and no host names; empty counts as absent.
 
 ### Consumer guidance
 

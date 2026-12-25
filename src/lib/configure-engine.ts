@@ -205,7 +205,6 @@ function generateHexSecret(): string {
 
 interface MinimalEnvironmentEntry {
   key: string;
-  /** Written as a commented line, not an active one: the installer fills it in, or it is optional. */
   managed?: true;
 }
 
@@ -215,8 +214,7 @@ interface MinimalEnvironmentSection {
 }
 
 // Exact port of configure.sh's own call to write_minimal_environment
-// (configure.sh:187-194): same headings, same keys, same order, plus
-// ORBIT_TRUSTED_PROXIES (ADR-0054), which postdates it.
+// (configure.sh:187-194): same headings, same keys, same order.
 const MINIMAL_ENVIRONMENT_SECTIONS: MinimalEnvironmentSection[] = [
   {
     heading: "Core",
@@ -255,7 +253,6 @@ const MINIMAL_ENVIRONMENT_SECTIONS: MinimalEnvironmentSection[] = [
       { key: "COMPOSE_PROJECT_NAME", managed: true },
       { key: "ORBIT_BIND_ADDRESS" },
       { key: "ORBIT_PORT" },
-      { key: "ORBIT_TRUSTED_PROXIES", managed: true },
       { key: "COMPOSE_PROFILES" },
       { key: "POSTGRES_DB" },
       { key: "POSTGRES_USER" },

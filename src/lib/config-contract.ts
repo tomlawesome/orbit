@@ -634,12 +634,14 @@ export function evaluateReadiness(
     );
   }
 
-  // Shaped like the session-ttl check above. The app starts with a value that
-  // does not parse and trusts no proxy (src/lib/startup-config.ts), so this
-  // value-free line is where the operator is told to correct it.
+  // Warned about like a small memory limit, without clearing ok: the app starts
+  // safely with a value that does not parse (src/lib/startup-config.ts), so an
+  // optional setting must not stop an install or an update. The value is never
+  // printed.
   if (isSet(record, "ORBIT_TRUSTED_PROXIES") && !isValidTrustedProxies(record.ORBIT_TRUSTED_PROXIES as string)) {
-    lines.push("missing trusted-proxies");
-    ok = false;
+    lines.push(
+      "warning ORBIT_TRUSTED_PROXIES is not a list Orbit can read; no proxy is trusted and the address limits are off",
+    );
   }
 
   return { lines, ok };
