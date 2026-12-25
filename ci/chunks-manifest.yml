@@ -4262,6 +4262,7 @@ chunks:
         - "src/lib/auth/password.ts"
         - "src/lib/auth/provision.test.ts"
         - "src/lib/auth/provision.ts"
+        - "src/lib/auth/recent-auth-step-up-cookie-2151.test.ts"
         - "src/lib/auth/recent-auth.ts"
         - "src/lib/auth/session.test.ts"
         - "src/lib/auth/session.ts"

@@ -978,6 +978,7 @@ chunks:kit:
       src/lib/auth/oidc.test.ts
       src/lib/auth/password.test.ts
       src/lib/auth/provision.test.ts
+      src/lib/auth/recent-auth-step-up-cookie-2151.test.ts
       src/lib/auth/session.test.ts
       src/lib/auth/verification-gate.test.ts
       src/lib/backup-restore-cli.characterisation.test.ts

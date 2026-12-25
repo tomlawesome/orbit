@@ -131,7 +131,7 @@ describe("startOidc", () => {
   async function start(own) {
     const set = vi.fn();
     const address = new URL(await startOidc({ cookies: { get: () => undefined, set } }, config, own));
-    expect(set).toHaveBeenCalledExactlyOnceWith("__Secure-orbit-oidc", expect.any(String), expect.objectContaining({ httpOnly: true, secure: true, path: "/api/auth/callback" }));
+    expect(set).toHaveBeenCalledExactlyOnceWith("__Host-orbit-oidc", expect.any(String), expect.objectContaining({ httpOnly: true, secure: true, sameSite: "lax", maxAge: 600, path: "/" }));
     const { state, nonce, codeVerifier, ...carried } = await openLoginTransaction(set.mock.calls[0][1], config);
     return { address, secrets: { state, nonce, codeVerifier }, carried };
   }

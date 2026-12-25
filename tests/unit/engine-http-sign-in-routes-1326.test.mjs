@@ -78,12 +78,12 @@ const REFUSED = new Date("2026-11-17T09:00:00.000Z");
 const SESSION = "__Host-orbit-session";
 const PENDING = "__Host-orbit-pending";
 const HOLD = "__Host-orbit-password-change";
-const TRANSACTION = "__Secure-orbit-oidc";
-const CLAIM = "__Secure-orbit-claim";
+const TRANSACTION = "__Host-orbit-oidc";
+const CLAIM = "__Host-orbit-claim";
 const NEW_SESSION_LINE = `${SESSION}=new-session; Max-Age=3600; Path=/; HttpOnly; Secure; Priority=High; SameSite=Lax`;
 const NO_SESSION_LINE = `${SESSION}=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Lax`;
 const NO_PENDING_LINE = `${PENDING}=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Lax`;
-const NO_TRANSACTION_LINE = `${TRANSACTION}=; Max-Age=0; Path=/api/auth/callback; HttpOnly; Secure; SameSite=Lax`;
+const NO_TRANSACTION_LINE = `${TRANSACTION}=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Lax`;
 const NO_CLAIM_LINE = `${CLAIM}=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Lax`;
 
 let router;
@@ -344,6 +344,23 @@ describe("cookies already written when a sign-in fails, through the router (#132
       const response = await comeBack({ bootstrap: true });
       expectErrorScreen(response, "bootstrap_claimed");
       expect(response.headers.getSetCookie()).toEqual([NO_TRANSACTION_LINE]);
+    });
+
+    it("a sealed transaction under the name it had before it was host-bound is not read: the incomplete-response screen, no session (#2151 API-R5)", async () => {
+      const sealed = await crypto.sealLoginTransaction(TRANSACTION_FIELDS, CONFIG);
+      const response = await send("/api/auth/callback?code=the-code&state=the-state", { cookies: { "__Secure-orbit-oidc": sealed } });
+      expectErrorScreen(response, "invalid_request");
+      expect(response.headers.getSetCookie()).toEqual([NO_TRANSACTION_LINE]);
+      expect(mocks.completeAuthorization).not.toHaveBeenCalled();
+      expect(mocks.createSession).not.toHaveBeenCalled();
+    });
+
+    it("a bootstrap claim carried under the name its cookie had before it was host-bound is refused (#2151 API-R5)", async () => {
+      mocks.isClaimed.mockResolvedValue(false);
+      const response = await post("/api/auth/bootstrap/local", { email: "ned@harlow.example", displayName: "Ned", password: PASSWORD }, { cookies: { "__Secure-orbit-claim": await seals.sealClaimProof(CONFIG) } });
+      expect(response.status).toBeGreaterThanOrEqual(400);
+      expect(mocks.createLocalUser).not.toHaveBeenCalled();
+      expect(mocks.createSession).not.toHaveBeenCalled();
     });
 
     it("an old session that cannot be deleted: the new one was made, and is not handed out", async () => {
