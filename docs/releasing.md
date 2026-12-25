@@ -205,13 +205,14 @@ For a promotion into `main` (`--target main`): `tag-free`, `changelog`,
   (#1821, #1824). The tested commit is the `preview` tip when GHCR has its
   image; after a merged hotfix or an empty back-merge it is the commit
   `promote_stable` would find: the first one with an image along identical-tree
-  second parents, up to three hops (#2179). The repository's name comes from
+  second parents, at most two hops from the tip (`promote_stable` allows three,
+  counted from `main`'s merge commit, one above the tip; #2179). The repository's name comes from
   `.github/workflows/publish-from-gitlab.yml`, never from the protected
   variable.
 - `evidence-window`: the same tested commit's validation evidence is no more
   than 7 days old (`scripts/ci/verify-validation-evidence.sh`). When that is not
   the tip itself, the image's labels must name that commit and `preview` or a
-  `hotfix/*` branch.
+  `hotfix/*` branch, and that branch must still hold the commit on GitLab.
 - `upgrade-proof`: every upgrade cell shows a real pass on exactly the files
   `preview` holds (#2152, #2178, [ADR-0053](adr/0053-upgrade-cells-stand-on-earlier-pass.md)).
   The cells are read from the newest pipeline, for its final commit, of the
@@ -365,7 +366,8 @@ release record for its version; step 4's readiness checks need them.
    (`calculate-version.mjs --channel hotfix`) already exists. Nothing else
    starts, and `release_readiness` is not one of them: it stays for the
    promotions (`dev` into `preview`, `preview` into `main`), and its
-   `slow-gates-green` check is unchanged. You approve and merge by hand.
+   `slow-gates-green` check is unchanged. You approve and merge by hand. Keep the hotfix branch: leave
+   the merge request's delete-source-branch option off.
 2. **The `preview` push after the merge.** `hotfix_promotion_gate` runs first.
    It says the push is a promoted hotfix only if all of these hold, read from
    git and the registry (never the merge message or the merge request API):
@@ -401,8 +403,13 @@ release record for its version; step 4's readiness checks need them.
    image), then the hotfix tip (the image). `promote-stable` finds the
    signed release manifest by commit, not by branch, for every source: it looks
    up the tested commit's pipeline and fetches the manifest from its successful
-   `record_image` job. A hotfix branch is deleted when it merges, and the newest
-   `preview` pipeline has no manifest after an empty back-merge.
+   `record_image` job. The newest `preview` pipeline has no manifest after an
+   empty back-merge.
+   Keep the hotfix branch until `promote_stable` has finished: it refuses
+   unless the branch still holds the tested commit. If the branch is gone,
+   restore it at that commit with
+   `git push -o ci.skip <remote> <commit>:refs/heads/hotfix/<name>`. A plain push
+   would run the whole hotfix gate again, and its new build can move the digest.
    `upgrade-proof` reads the 18 cells from the hotfix branch's own push
    pipeline, so link that pipeline on the acceptance issue for the launcher
    cell. If the merge into `preview` changed any file, promote through `dev`

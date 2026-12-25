@@ -4,6 +4,9 @@ import { pathToFileURL } from "node:url";
 
 import { ORBIT_DIGEST_PATTERN } from "./release-metadata-patterns.mjs";
 
+/** A branch, other than `preview`, whose image may become stable. Shared with release-readiness.mjs. */
+export const HOTFIX_BRANCH_PATTERN = /^hotfix\/[a-zA-Z0-9._-]+$/u;
+
 function requireEvidence(value, message) {
   if (value !== true) throw new Error(message);
 }
@@ -21,7 +24,7 @@ function validateCandidateIdentity(candidate) {
   if (!/^[0-9a-f]{40}$/u.test(candidate.revision ?? "")) {
     throw new Error("The preview requires a valid source revision.");
   }
-  if (candidate.sourceBranch !== "preview" && !/^hotfix\/[a-zA-Z0-9._-]+$/u.test(candidate.sourceBranch ?? "")) {
+  if (candidate.sourceBranch !== "preview" && !HOTFIX_BRANCH_PATTERN.test(candidate.sourceBranch ?? "")) {
     throw new Error("The preview must come from the protected preview lane or a bounded hotfix branch.");
   }
 }
