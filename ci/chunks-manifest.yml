@@ -5381,6 +5381,7 @@ chunks:
         - "src/server/local-credentials.ts"
         - "src/server/local-credentials/address.ts"
         - "src/server/local-credentials/mail.ts"
+        - "src/server/local-credentials/reset-request.ts"
         - "src/server/local-credentials/setup-mail.ts"
         - "src/server/mail-in/approval-notice.ts"
         - "src/server/mail-in/core/config.ts"

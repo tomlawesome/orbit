@@ -142,6 +142,7 @@ The event groups you will see:
 | Application and configuration | `application.startup` and `configuration.problem` | an invalid or optional setting is blocked or degraded with a safe fallback and a fixed remediation |
 | Encryption key | `encryption.key` (`state=ready`, naming the key id held) | `state=blocked reason=key_unavailable`: no usable key, the instance is locked (see "Restoring the document key-encryption key"); also each refused sign-in, at most ten a minute, and what happened to the operator alert |
 | Authentication | `auth.configuration`, `auth.provider` | discovery, token and callback failures block sign-in without provider detail |
+| Forgotten password | `auth.reset` (`state=completed`): a request was dealt with. The detail is one word, and `not_eligible` covers every address that gets no mail. Repeats are not logged | `state=degraded`: the mail could not be sent. `mail_not_configured`, `send_failed` or `send_paused` (Orbit waits a minute after a failed send); check the outgoing mail settings |
 | Database and migrations | `database.connection`, `database.migration` | notices, unavailable connections and migration integrity failures stay bounded |
 | Document, scanner and parser | `document.lifecycle`, `document.scan`, `document.parse`, `document.worker` | required scanning fails closed; retries, recovery and exhaustion name the safe action |
 | Notifications and delivery | `notification.worker`, `delivery.smtp`, `delivery.push` | provider failures are categorised and retried or exhausted, without recipients |

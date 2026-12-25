@@ -341,7 +341,7 @@ async function verifyWithLookup(
   }
 }
 
-interface CredentialAccount {
+export interface CredentialAccount {
   userId: string;
   disabledAt: Date | null;
   passwordHash: string | null;
@@ -365,7 +365,8 @@ async function findAccountById(userId: string): Promise<CredentialAccount | unde
   return account;
 }
 
-async function findAccountByEmail(email: string): Promise<CredentialAccount | undefined> {
+/** The account an address typed by somebody signed out belongs to, if any. */
+export async function findAccountByEmail(email: string): Promise<CredentialAccount | undefined> {
   /* The address is behind the key now (#969), so the lookup is the blind
      index. An instance with no usable key is in maintenance and nobody signs
      in (#1405), so the only locked cipher here is a fresh, unclaimed
@@ -554,6 +555,9 @@ export const RECOVERY_TOKEN_TTL_MS = 5 * 60 * 1000;
 /** ADR-0053 §4: how long a link its owner asked for lasts, before any lengthening for repeated requests. */
 export const RESET_TOKEN_TTL_MS = 20 * 60 * 1000;
 
+/** ADR-0053 §4: how long one lasts after repeated requests in a day. */
+export const RESET_TOKEN_REPEATED_TTL_MS = 4 * 60 * 60 * 1000;
+
 /**
  * A `setup` link's lifetime is the administrator's to choose: whole days, 1
  * to 14, defaulting to 7 (owner ruling 2026-09-09, ADR-0023 §3). It is a
@@ -598,12 +602,16 @@ export function assertSetupTokenLifetime(expiresInDays?: number): void {
 }
 
 /** How long a link of this purpose lasts, with the choice validated here. */
-function setupTokenTtlMs(purpose: CredentialSetupTokenPurpose, expiresInDays?: number): number {
+function setupTokenTtlMs(
+  purpose: CredentialSetupTokenPurpose,
+  expiresInDays?: number,
+  resetLifetimeMs: number = RESET_TOKEN_TTL_MS,
+): number {
   switch (purpose) {
     case "recovery":
       return RECOVERY_TOKEN_TTL_MS;
     case "reset":
-      return RESET_TOKEN_TTL_MS;
+      return resetLifetimeMs;
     case "setup":
       assertSetupTokenLifetime(expiresInDays);
       return (expiresInDays ?? SETUP_TOKEN_DEFAULT_DAYS) * DAY_MS;
@@ -625,18 +633,20 @@ export interface MintedSetupToken {
  * touches no storage, so a caller can hold the result, try to send it, and only ask for
  * it to be written once the send is known to have gone out — the way
  * `resendSignInApproval` already treats a sign-in approval's own token
- * (#1151 A1-S1).
+ * (#1151 A1-S1). `resetLifetimeMs` is for a `reset` alone: which of its two
+ * lifetimes this one has.
  */
 export function mintSetupToken(
   purpose: CredentialSetupTokenPurpose,
   expiresInDays?: number,
+  resetLifetimeMs?: number,
 ): MintedSetupToken {
   const token = createSetupToken();
   return {
     token,
     tokenHash: setupTokenDigest(token),
     purpose,
-    expiresAt: new Date(Date.now() + setupTokenTtlMs(purpose, expiresInDays)),
+    expiresAt: new Date(Date.now() + setupTokenTtlMs(purpose, expiresInDays, resetLifetimeMs)),
   };
 }
 

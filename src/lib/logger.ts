@@ -275,6 +275,9 @@ export const operationalEvents = {
      was involved — and an operator reading the log should be able to tell the
      three apart at a glance. */
   "auth.local": "authentication",
+  /* What became of one forgotten-password request (ADR-0053 §9), as one word
+     in the detail. Never an address or a user id. */
+  "auth.reset": "authentication",
   "notification.worker": "notification",
   "document.worker": "document",
   "document.job": "document",

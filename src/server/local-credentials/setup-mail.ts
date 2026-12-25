@@ -271,7 +271,7 @@ export async function sendSetupLink(
 }
 
 /** The account as a link is sent to it: its address decrypted, with its blind index. */
-async function readRecipient(userId: string): Promise<{
+export async function readRecipient(userId: string): Promise<{
   recipient: Recipient;
   addressState: MetadataFieldState | undefined;
   hasCredential: boolean;
