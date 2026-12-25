@@ -1374,3 +1374,7 @@ timeout on this one case rather than a global raise.
 
 - 2026-12-24 · a09554f28 · local unit run on a busy host · `Test timed out in 30000ms`; the file passed when run again alone. First sighting.
 - 2026-12-24 · 375577cbe · local unit run on a busy host (load about 40) · the same timeout; the file passed when run again alone.
+
+## tests/unit/contract-types-1357.test.mjs "the type check catches a broken fixture (#1357) > refuses a missing field, an extra field, a wrong type, lifecycle "stored" and null for an optional field; accepts the good value"
+
+- 2026-12-25 · !1663 ffa1c53cf · pipeline 8578 / test:node:unit (job 102873, retried as job 102929) · `Test timed out in 90000ms` on a loaded runner; the whole file took 95 s, against 48 s on the retry and 31 to 32 s in the two runs before (jobs 102773 and 102837). It runs the TypeScript checker, so its time follows the processor. First sighting.
