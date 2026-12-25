@@ -169,7 +169,10 @@ set -Eeuo pipefail
 #                                   target deployment, planned manual with the
 #                                   update's own line for that state; while
 #                                   it stands every other action is planned
-#                                   manual, so nothing is changed.
+#                                   manual, so nothing is changed, but for
+#                                   restore-transaction beside a committed
+#                                   record and, for a record that cannot be
+#                                   carried on, set-update-aside.
 #   restore-unfinished           — (#1804) a restore left its journal:
 #                                   anything at
 #                                   <backups>/.orbit-restore/restore.journal
@@ -924,8 +927,9 @@ set -Eeuo pipefail
 #                         the settings on disk when they changed, and a
 #                         running one is never named and left exactly as it
 #                         is (named on stderr); with nothing to start there
-#                         is no Compose call. Orphan removal is never asked
-#                         for. Bounded at
+#                         is no Compose call. A paused orbit-db or orbit-app
+#                         refuses the start, naming it (#1990).
+#                         Orphan removal is never asked for. Bounded at
 #                         $docker_compose_up_timeout_seconds seconds and shielded
 #                         from INT/TERM/HUP the way install.sh's own start is
 #                         (#1518). A nonzero exit or timeout is reported
@@ -962,7 +966,8 @@ set -Eeuo pipefail
 #                         temporary name gone and the target a regular,
 #                         zero-byte, mode-600 file; otherwise the temporary
 #                         file is removed and a stderr line says the name
-#                         appeared. No backup, no restart.
+#                         appeared, or, for a move stopped by its time limit,
+#                         that it timed out. No backup, no restart.
 #
 #   Ordering note: plan lines (and so `execute` lines) are emitted in the
 #   fixed `class_order`, not action-class order. `staging-evidence-present`
@@ -2221,6 +2226,9 @@ app_identity_pinned_image=""
 
 # execute-mode state (unused under --check/--plan).
 declare -a plan_entries=()
+# #1990: the `<class>|<target>` entries of $plan_entries that are manual only
+# because an update is unfinished.
+declare -A plan_held=()
 plan_actions_count=0
 plan_manual_count=0
 retire_smtp_withheld=0
@@ -2650,7 +2658,8 @@ print_recreate_notice() {
 }
 
 # #2010: after the plan line of restore-transaction, when the one staging
-# folder holds a copy with no completion sign (an older release's).
+# folder holds a copy with no completion sign (an older release's, or one a
+# run stopped just before the sign left).
 print_unverified_copy_notice() {
   local -a staging=()
   local saved_options
@@ -2659,7 +2668,7 @@ print_unverified_copy_notice() {
   staging=(.orbit-install-staging.*)
   eval "$saved_options"
   ((${#staging[@]} == 1)) && staging_copy_unverified "${staging[0]}" || return 0
-  printf 'Orbit repair: %s was left by an older release, which did not mark its copy of the previous files as whole. Repair does not restore from it: with --execute it removes the folder if every file in that copy matches the one in this folder, and otherwise changes nothing.\n' "$(clean_name "${staging[0]}")" >&2
+  printf 'Orbit repair: %s holds a copy of the previous files that is not marked as whole (an older release never marked one, and a run stopped just before the mark leaves one unmarked). Repair does not restore from it: with --execute it removes the folder if every file in that copy matches the one in this folder, and otherwise changes nothing.\n' "$(clean_name "${staging[0]}")" >&2
 }
 
 # stderr line for restore-secret-placeholder (#2015): says the file is empty
@@ -2804,11 +2813,27 @@ print_start_blocked_guidance() {
   fi
 }
 
+# #1990: true when a finding ($1, its own action $2) is manual only because an
+# update is unfinished: it has an action of its own, or the one thing it
+# waits for is the staging folder that update left, which this same run's
+# restore-transaction clears.
+held_by_update_only() {
+  [[ "$2" == manual ]] || return 0
+  [[ "$1" == services-not-running || "$1" == folder-moved ]] &&
+    [[ "$update_unfinished_restore_ok" == 1 && "$(start_services_blocker)" == staging-evidence-present ]]
+}
+
 # One manual-step line on stderr for a finding planned manual: printed by
 # --plan beside its plan line, and by --execute when it reports that entry
-# skipped (#1804), so the operator is told what to do in either mode.
+# skipped (#1804), so the operator is told what to do in either mode. $3 is 1
+# for a finding that is manual only because an update is unfinished (#1990):
+# one line, the same for every class, since its own fix is planned later.
 print_manual_guidance() {
-  local fclass="$1" ftarget="$2"
+  local fclass="$1" ftarget="$2" held="${3:-0}"
+  if [[ "$held" == 1 ]]; then
+    printf 'manual step: an update in this folder has not finished; finish it first (see the update-unfinished line), then re-run repair, which plans this after it (resolves=%s)\n' "$fclass" >&2
+    return 0
+  fi
   # SF2-F10: secret-missing resolves to manual for several targets
   # (document-kek, oidc-client-secret, vapid-private-key #2053), each needing
   # its own guidance — try the target-keyed entry first, fall back to the
@@ -2846,7 +2871,7 @@ print_manual_guidance() {
 # exact byte-for-byte stream (same function, not a third reimplementation)
 # in its exported content — see "EXPORT MODE (--export-diagnostics)" above.
 print_plan_lines() {
-  local class entry fclass ftarget fseverity action
+  local class entry fclass ftarget fseverity action held=0
   local actions=0 manual=0
   local volume_retained_without_credentials=0
   local document_volume_retained=0
@@ -2875,6 +2900,7 @@ print_plan_lines() {
       # gate" paragraph in the PLAN MODE header comment.
       [[ "$fseverity" == info ]] && continue
 
+      held=0
       if [[ "$fclass" == secret-missing ]]; then
         action="$(resolve_secret_missing_action "$ftarget")"
       elif [[ "$fclass" == services-not-running ]]; then
@@ -2888,6 +2914,7 @@ print_plan_lines() {
       # an update is unfinished; the update carries it on or rolls it back.
       if [[ "$update_unfinished_found" == 1 ]] &&
         ! [[ "$update_unfinished_restore_ok" == 1 && "$fclass" == staging-evidence-present && "$action" == restore-transaction ]]; then
+        ! held_by_update_only "$fclass" "$action" || held=1
         action=manual
       fi
       # #2021 B6: the one action offered while a marked record stands.
@@ -2903,7 +2930,7 @@ print_plan_lines() {
 
       if [[ "$action" == manual ]]; then
         manual=$((manual + 1))
-        print_manual_guidance "$fclass" "$ftarget"
+        print_manual_guidance "$fclass" "$ftarget" "$held"
       else
         actions=$((actions + 1))
         if [[ "$action" == recreate-services ]]; then
@@ -2950,7 +2977,7 @@ print_plan_output_and_exit() {
 # needs each finding's target (never printed by --plan itself) to know
 # exactly which file/secret/service an action instance applies to.
 compute_plan_entries() {
-  local class entry fclass ftarget fseverity action
+  local class entry fclass ftarget fseverity action held=0
   local volume_retained_without_credentials=0
   local document_volume_retained=0
   local recreate_planned=0
@@ -2958,6 +2985,7 @@ compute_plan_entries() {
   plan_entries=()
   plan_actions_count=0
   plan_manual_count=0
+  plan_held=()
   retire_smtp_withheld=0
 
   for entry in "${findings[@]:-}"; do
@@ -2983,6 +3011,7 @@ compute_plan_entries() {
         continue
       fi
 
+      held=0
       if [[ "$fclass" == secret-missing ]]; then
         action="$(resolve_secret_missing_action "$ftarget")"
       elif [[ "$fclass" == services-not-running ]]; then
@@ -2996,6 +3025,7 @@ compute_plan_entries() {
       # an update is unfinished; the update carries it on or rolls it back.
       if [[ "$update_unfinished_found" == 1 ]] &&
         ! [[ "$update_unfinished_restore_ok" == 1 && "$fclass" == staging-evidence-present && "$action" == restore-transaction ]]; then
+        ! held_by_update_only "$fclass" "$action" || held=1
         action=manual
       fi
       # #2021 B6, as print_plan_lines.
@@ -3003,6 +3033,7 @@ compute_plan_entries() {
       [[ ( "$action" == restart-services || "$action" == start-services ) && "$recreate_planned" == 1 ]] && continue
 
       plan_entries+=("$action|$fclass|$ftarget")
+      [[ "$held" != 1 || "$action" != manual ]] || plan_held["$fclass|$ftarget"]=1
       if [[ "$action" == manual ]]; then
         plan_manual_count=$((plan_manual_count + 1))
       else
@@ -4772,6 +4803,11 @@ print_update_unfinished_guidance() {
     printf 'manual step: wait for the update running in this folder to finish, then re-run repair (resolves=%s)\n' "$1" >&2
   elif [[ -n "$update_unfinished_unreadable" && "$update_unfinished_journal" != 1 ]]; then
     printf -v quoted '%q' "${update_unfinished_unreadable//[[:cntrl:]]/}"
+    if [[ "$update_unfinished_unreadable" == orbit-install-backups ]]; then
+      # #1990: the backups folder itself, not a record in it.
+      printf "manual step: An update in this folder may not have finished: its backups folder, %s, cannot be listed by this account, so Repair cannot tell whether one is still running. Run the update as the account that made the folder, or make that folder readable and searchable by the account that runs the update; then run the update again. Repair's other actions stay held. (resolves=%s)\n" "$quoted" "$1" >&2
+      return 0
+    fi
     printf "manual step: An update in this folder did not finish, and its record, %s, cannot be read by this account, so Repair cannot tell whether that update is still running. Run the update as the account that made the record, or make that file readable by the account that runs the update; then run the update again. Repair's other actions stay held. (resolves=%s)\n" "$quoted" "$1" >&2
   elif ((${#update_aside_lines[@]} > 0)); then
     # #2021 B5: one line for each marked record.
@@ -6211,6 +6247,13 @@ engine_lock_idle() {
   return 0
 }
 
+# #1990: restore-transaction's refusal when engine_lock_idle said no for any
+# reason but `unwritable`, which has its own line.
+print_engine_lock_busy() {
+  printf 'Orbit repair: refusing restore-transaction; the engine lock %s is held or was written less than 10 minutes ago, so an install or update may be running. Wait for it to finish, then run Repair again. Nothing was changed.\n' \
+    "$engine_lock_path" >&2
+}
+
 # #1834 slice 4: the modes and types of a tree's entries, one line each,
 # sorted, for comparing a saved folder with its live one. The pipeline fails
 # when any part of it does (pipefail, #1897). With `live`, as root, the
@@ -6393,6 +6436,8 @@ do_restore_transaction() {
     if [[ "$engine_lock_problem" == unwritable ]]; then
       printf "Orbit repair: refusing restore-transaction; repair can't check whether an install is running: the engine lock at %s could not be opened for writing by the user running repair (repair opens it read-write so that the open can never wait, and only as the regular file it checked); make sure no install or update is running, then run repair as root or as the deployment folder's owner, or make the lock file writable for the user running repair%s.\n" \
         "$engine_lock_path" "$lock_own_problem" >&2
+    else
+      print_engine_lock_busy
     fi
     return 1
   fi
@@ -6411,8 +6456,9 @@ do_restore_transaction() {
     has_mode "$staging_root/rollback/original" 700 || return 1
   fi
 
-  # #2010: a copy with no completion sign, left by an older release, is
-  # never restored from. With no engine running: P (every file it holds
+  # #2010: a copy with no completion sign, left by an older release or by a
+  # run stopped just before the sign, is never restored from. With no engine
+  # running: P (every file it holds
   # matches the one in the folder) removes the folder; U (anything else)
   # refuses with nothing changed. A sign that is not a regular file proves
   # nothing either way, and nothing is done. No managed path is ever
@@ -6423,15 +6469,17 @@ do_restore_transaction() {
         if [[ "$engine_lock_problem" == unwritable ]]; then
           printf "Orbit repair: refusing restore-transaction; repair can't check whether an install is running: the engine lock at %s could not be opened for writing by the user running repair (repair opens it read-write so that the open can never wait, and only as the regular file it checked); make sure no install or update is running, then run repair as root or as the deployment folder's owner, or make the lock file writable for the user running repair%s.\n" \
             "$engine_lock_path" "$lock_own_problem" >&2
+        else
+          print_engine_lock_busy
         fi
         return 1
       fi
       if restore_transaction_copy_matches_live "$staging_root"; then
         discard_staging_root "$staging_root" || return 1
-        printf 'Orbit repair: removed %s; no install is running and every file in its copy matches the one in this folder, so there was nothing to restore. An older release left it without marking the copy whole, so no file missing from the copy was touched.\n' "$(clean_name "$staging_root")" >&2
+        printf 'Orbit repair: removed %s; no install is running and every file in its copy matches the one in this folder, so there was nothing to restore. The copy is not marked as whole (an older release never marked one, and a run stopped just before the mark leaves one unmarked), so no file missing from the copy was touched.\n' "$(clean_name "$staging_root")" >&2
         return 0
       fi
-      printf 'Orbit repair: refusing restore-transaction; %s was left by an older release, which did not mark its copy of the previous files as whole, so the copy may be incomplete. Nothing was restored and nothing was changed.\n' "$(clean_name "$staging_root")" >&2
+      printf 'Orbit repair: refusing restore-transaction; %s was left by an install or update that was stopped. Its copy of the previous files is not marked as whole (an older release never marked one, and a run stopped just before the mark leaves one unmarked), so the copy may be incomplete. Nothing was restored and nothing was changed.\n' "$(clean_name "$staging_root")" >&2
       printf 'Orbit repair: if Orbit is working, or you only want to update, move %s out of this folder and run the update again. To get a file back as it was, copy it by hand from %s/rollback/original. Keep the folder until Orbit is working.\n' "$(clean_name "$staging_root")" "$(clean_name "$staging_root")" >&2
       return 1
     fi
@@ -7920,15 +7968,19 @@ start_image_proof_ok() {
 # service the Compose files declare, minus those with any container of this
 # project whose state is not exited, created or dead. Returns 1, setting
 # neither, when either read fails, the service list is empty, or a name or a
-# container line is not one repair can trust.
+# container line is not one repair can trust. $paused_services holds the
+# required services with a paused container (#1990): Compose leaves one as it
+# is, so a start cannot bring Orbit up.
 start_set=""
 left_running=""
+paused_services=""
 read_start_set() {
   local services="" containers="" service state extra name
-  local -A busy=()
+  local -A busy=() paused=()
   local -r name_pattern='^[A-Za-z0-9][A-Za-z0-9_.-]*$'
   start_set=""
   left_running=""
+  paused_services=""
   services="$(
     [[ -z "$held_lock_fd" ]] || exec {held_lock_fd}<&-
     timeout "$docker_probe_timeout" docker compose --project-name "$project" --env-file "$environment_file" config --services </dev/null 2>/dev/null)" || return 1
@@ -7949,9 +8001,11 @@ read_start_set() {
       exited | created | dead) ;;
       *) busy[$service]=1 ;;
     esac
+    [[ "$state" != paused || " ${required_services[*]} " != *" $service "* ]] || paused[$service]=1
   done <<< "$containers"
   while IFS= read -r name; do
     [[ -n "$name" ]] || continue
+    [[ -z "${paused[$name]:-}" ]] || paused_services="${paused_services:+$paused_services }$name"
     if [[ -n "${busy[$name]:-}" ]]; then
       left_running="${left_running:+$left_running }$name"
     else
@@ -7969,7 +8023,8 @@ read_start_set() {
 # starts an unchanged one as it is and creates a missing one; a running
 # container is never named, so never touched, and a service left alone is
 # named on stderr. No service to start: no Compose call (`up` with no names
-# means every service). It never builds, never removes a container Compose
+# means every service). A paused required service refuses the start (#1990).
+# It never builds, never removes a container Compose
 # does not know about, and never tears anything down. Bounded like
 # install.sh's compose up (#1518): `timeout` runs it in a process group of its
 # own, INT/TERM/HUP are ignored around the capture so a stop does not cut it
@@ -8020,6 +8075,14 @@ do_start_services() {
   if [[ -z "$refusal" ]] && ! read_start_set; then
     release_backup_restore_lock
     refusal="repair could not list this deployment's services or their containers"
+  fi
+  if [[ -z "$refusal" && -n "$paused_services" ]]; then
+    release_backup_restore_lock
+    if [[ "$paused_services" == *" "* ]]; then
+      refusal="the $paused_services containers are paused; resume them with docker unpause, then re-run repair"
+    else
+      refusal="the $paused_services container is paused; resume it with docker unpause, then re-run repair"
+    fi
   fi
   if [[ -n "$refusal" ]]; then
     printf 'Orbit repair: start-services refused, nothing was changed: %s.\n' "$refusal" >&2
@@ -8949,7 +9012,7 @@ run_safe_batch() {
       IFS='|' read -r action fclass ftarget <<< "$entry"
       is_dangerous_deferred "$action" && continue
       printf 'execute action=%s resolves=%s result=skipped\n' "$action" "$fclass"
-      [[ "$action" == manual ]] && print_manual_guidance "$fclass" "$ftarget"
+      [[ "$action" == manual ]] && print_manual_guidance "$fclass" "$ftarget" "${plan_held["$fclass|$ftarget"]:-0}"
       reported_count=$((reported_count + 1))
     done
     if [[ "$reported_count" -eq 0 ]]; then
@@ -8970,7 +9033,7 @@ run_safe_batch() {
       IFS='|' read -r action fclass ftarget <<< "$entry"
       is_dangerous_deferred "$action" && continue
       printf 'execute action=%s resolves=%s result=skipped\n' "$action" "$fclass"
-      [[ "$action" == manual ]] && print_manual_guidance "$fclass" "$ftarget"
+      [[ "$action" == manual ]] && print_manual_guidance "$fclass" "$ftarget" "${plan_held["$fclass|$ftarget"]:-0}"
     done
     printf 'execution result=declined done=0 failed=0\n'
     safe_batch_exit_code=1
@@ -8984,7 +9047,7 @@ run_safe_batch() {
     if ! is_safe_action "$action"; then
       is_dangerous_deferred "$action" && continue
       printf 'execute action=%s resolves=%s result=skipped\n' "$action" "$fclass"
-      [[ "$action" == manual ]] && print_manual_guidance "$fclass" "$ftarget"
+      [[ "$action" == manual ]] && print_manual_guidance "$fclass" "$ftarget" "${plan_held["$fclass|$ftarget"]:-0}"
       continue
     fi
 
