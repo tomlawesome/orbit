@@ -662,6 +662,11 @@ describe("L8: the hooks' stall watch covers the spool", () => {
     fakeClock();
     const samples = [];
     const held = await heldAfterFields(PREVIEW, "owner-1", HOUSEHOLD_A, 256);
+    // The stall clock starts once the route waits for more bytes. Advancing before that leaves it short of 30 s, and nothing below moves the clock again.
+    await until(() => {
+      samples.push(slot.archiveSlotHeld());
+      return spoolFiles().length === 1;
+    }, "the spool file exists when the body stalls");
     for (let elapsed = 0; elapsed < 31_000; elapsed += 500) {
       samples.push(slot.archiveSlotHeld());
       await vi.advanceTimersByTimeAsync(500);
