@@ -76,7 +76,8 @@ a check of the recorded result against the system that ran it.
    A cell skips only when all of this holds:
    - the job is in this project, has exactly this cell's name and is `success`;
    - its pipeline is a merge-request pipeline, where no caller can set
-     variables;
+     variables (readiness also accepts a hotfix's own push pipeline, decision
+     10: a protected branch, the tip's own tree, and no pass stood on);
    - its own artefacts hold this cell's `upgrade-cell PASS` line for the same
      release and shape, and a proof file naming this key, that job, its
      pipeline and commit, and a Docker version;
@@ -105,7 +106,9 @@ a check of the recorded result against the system that ran it.
    these only in shape or in the release they start from, and may stand on a
    pass from any merge-request pipeline with the same key.
 7. **A push to `hotfix/*` runs all 18.** A pipeline that is not a merge request
-   into `dev` or `preview` never skips a cell, and never reads a record.
+   into `dev` or `preview` never skips a cell, and never reads a record. Those
+   18 passes are the hotfix's upgrade proof: readiness reads them from that
+   push pipeline (decision 10).
 8. **No age limit, and the proof is kept without expiry.** A pass counts for as
    long as its key matches and GitLab still holds the job's proof file. The
    owner's reasoning: if nothing has changed, time does not matter. These
@@ -120,10 +123,20 @@ a check of the recorded result against the system that ran it.
    fails `classify`. The cell scripts also refuse their `UPGRADE_CELL_*` test
    overrides when `CI` is set.
 10. **Readiness checks it.** `release-readiness.mjs --target main` has a
-    check, `upgrade-proof`. The promotion is the merged merge request, from any
-    branch, whose merge commit is `preview`'s tip. In its pipeline, every
-    cell's latest job must be `success` and show its own PASS line, or a SKIP
-    whose named job is itself `success` in a merge-request pipeline, has the
+    check, `upgrade-proof`. It reads the cells where they ran on exactly the
+    files `preview` holds (the tested commit, as stable promotion finds it,
+    #1640). The merged merge request whose merge commit is `preview`'s tip is
+    taken first. If its own pipeline ran cell jobs, they are read there. If it
+    is a `hotfix/*` merge request, which runs none (#2066, 70a), they are read
+    from the push pipeline of that branch at the merge's second parent, and
+    only when that parent has the tip's tree; there every cell must show its
+    own PASS, and the pipeline must have run on the protected branch. If it is
+    a back-merge from `main` that ran none, the same rule is applied to its
+    first parent, and only when that parent has the tip's tree; at most three
+    such merges are walked, a hotfix's merge counted. A merge that changed
+    files and ran no cell proves nothing and is refused. In the pipeline so
+    found, every cell's latest job must be `success` and show its own PASS line,
+    or a SKIP whose named job is itself `success` in a merge-request pipeline, has the
     cell's name, the named pipeline and commit, a PASS line for the same
     release and shape, and a proof with the same key. The release in either
     line must be the one in the cell's slot when readiness runs. For the four
@@ -150,6 +163,8 @@ key on the image content ID.
   stands on, so a person can follow it (see `docs/releasing.md`).
 - Any change to a tracked file outside the deny-list reruns every cell, so a
   change to a CI script reruns all 18.
+- A hotfix through `preview` and a late back-merge no longer need a new
+  promotion to pass `upgrade-proof`.
 - The package registry and the proof files become part of the release path.
   Neither is trusted: losing either only costs runs.
 

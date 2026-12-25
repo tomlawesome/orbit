@@ -207,11 +207,15 @@ For a promotion into `main` (`--target main`): `tag-free`, `changelog`,
   variable.
 - `evidence-window`: the `preview` tip's validation evidence is no more than
   7 days old (`scripts/ci/verify-validation-evidence.sh`).
-- `upgrade-proof`: every upgrade cell of the merged promotion into
-  `preview` shows a real pass (#2152, [ADR-0053](adr/0053-upgrade-cells-stand-on-earlier-pass.md)).
-  The promotion is the merged merge request into `preview`, from any branch,
-  whose merge commit is the `preview` tip; an older promotion never stands in for
-  it. In its newest pipeline for its final commit, each of the 18 cells'
+- `upgrade-proof`: every upgrade cell shows a real pass on exactly the files
+  `preview` holds (#2152, #2178, [ADR-0053](adr/0053-upgrade-cells-stand-on-earlier-pass.md)).
+  The cells are read from the newest pipeline, for its final commit, of the
+  merged merge request whose merge commit is the `preview` tip, when that
+  pipeline ran cells. When it ran none, a `hotfix/*` merge request's cells are
+  read from that branch's own push pipeline, where each must show its own PASS,
+  and a back-merge from `main` is read as the `preview` tip beneath it, each
+  only if the merge changed no file (at most three such merges, a hotfix's
+  merge counted). In that pipeline, each of the 18 cells'
   latest job must be `success` and show its own PASS line, or a SKIP line whose
   named job is `success`, has that cell's name, the pipeline and commit the
   line names, and holds a PASS line for the same release and shape and a proof
@@ -222,11 +226,22 @@ For a promotion into `main` (`--target main`): `tag-free`, `changelog`,
   jobs' `upgrade-cells/` artefacts, not the logs. One SKIP names no job and
   is accepted: `upgrade_cell_rollback: [latest-3, rollback]` when latest-3 is
   not a blocked starting release. Anything missing, unreadable or an API error
-  fails, naming each cell at fault and its job. There is no age limit. The fix
-  is to retry the job in the promotion's pipeline, which the message names
-  (retry `build_image` first if its image has expired, as it keeps `image.tar`
-  for only 4 hours), and re-run the check. Make a new promotion if the job is
-  missing, skips again, or ran for another release.
+  fails, naming each cell at fault and its job. There is no age limit. The fix,
+  before running the check again, depends on what the message says:
+  - **A promotion's pipeline**, also when a back-merge sits on it: retry the job
+    there (retry `build_image` first if its image has expired, as it keeps
+    `image.tar` for only 4 hours). Make a new promotion if the job is missing,
+    skips again, or ran for another release; if `dev` has nothing new, merge
+    `preview` back into `dev` first, which gives `dev` a commit to promote.
+  - **A hotfix's push pipeline:** retry the job there. If the branch was deleted
+    at the merge, restore it at the same commit first with
+    `git push -o ci.skip`; retry `build_image_release` first if its image has
+    expired (7 days). Or push a new commit to the hotfix branch (an empty one
+    will do), which runs all 18 again, and merge it into `preview` again.
+  - **No cell ran on these files** (a hotfix merged onto an unreleased
+    promotion, or a conflict resolved in the merge), or their run cannot be
+    found: merge `preview` back into `dev`, run
+    `release-readiness.mjs --target preview`, and promote `dev` into `preview`.
 
 ### The signed release record
 
@@ -333,6 +348,8 @@ request: that makes a new commit nothing tested.
 A `hotfix/*` branch can also go through `preview` before `main` (owner
 decisions 70a and 71a). The hotfix branch's own pipeline is the full hotfix
 gate and it signs the evidence; the steps after it only avoid repeating that.
+The hotfix branch carries the changelog section, the in-app notes and the signed
+release record for its version; step 4's readiness checks need them.
 
 1. **Merge request `hotfix/*` into `preview`.** It runs `build_image`,
    `gitleaks`, `private-details`, `smoke_local_only` (the app boots and
@@ -378,6 +395,10 @@ gate and it signs the evidence; the steps after it only avoid repeating that.
    up the tested commit's pipeline and fetches the manifest from its successful
    `record_image` job. A hotfix branch is deleted when it merges, and the newest
    `preview` pipeline has no manifest after an empty back-merge.
+   `upgrade-proof` reads the 18 cells from the hotfix branch's own push
+   pipeline, so link that pipeline on the acceptance issue for the launcher
+   cell. If the merge into `preview` changed any file, promote through `dev`
+   instead (see `upgrade-proof`).
 5. **Back-merge `preview` into `dev`.** If it changes any file it runs `smoke`,
    `smoke_webkit`, `acceptance`, `repair_journeys` and
    `screens_chromium`, the suites the hotfix skipped. A failure files the same
@@ -1054,7 +1075,8 @@ release commit that adds only the changelog and release record does not.
   `preview` each stands only on a pass from a merge request into `preview`
   with the same key, so a re-push that changes no input does not repeat it.
   The other 14 may stand on a pass from any merge-request pipeline.
-- **A push to `hotfix/*` runs all 18**, every time.
+- **A push to `hotfix/*` runs all 18**, every time, and those passes are what
+  `upgrade-proof` reads for a hotfix.
 - **There is no age limit.** With the same key nothing has changed, so time
   does not matter. The jobs keep `upgrade-cells/` without expiry, and a pass
   counts as long as GitLab holds it. Seven days still applies to everything

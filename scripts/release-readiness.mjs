@@ -195,9 +195,15 @@ function checkUpgradeMatrix(state) {
  * Judges the upgrade-proof lookup (#2152): `{ cells: [{ name, ok, reason }] }`,
  * one entry for each of UPGRADE_CELLS. It passes only when every cell is there
  * once with `ok` exactly true; anything else, an unexpected or doubled entry
- * included, fails, naming each cell at fault and why.
+ * included, fails, naming each cell at fault and why. `{ refused }` instead of
+ * cells is a failure with that message. `route` says where the cells were read
+ * (`upgradeProofEvidence`) and picks the wording only; without one it is a
+ * promotion's own pipeline.
  */
 function checkUpgradeProof(proof) {
+  if (proof?.refused !== undefined) return { ok: false, message: String(proof.refused) || "the upgrade proof was refused" };
+  const route = proof?.route ?? { kind: "promotion" };
+  const hotfix = route.kind === "hotfix";
   const pipelineId = isIdValue(proof?.pipeline) ? `pipeline ${proof.pipeline}` : "the promotion's pipeline";
   const entries = proof !== null && typeof proof === "object" && Array.isArray(proof.cells) ? proof.cells : null;
   const problems = [];
@@ -211,11 +217,22 @@ function checkUpgradeProof(proof) {
   }
   const stray = (entries ?? []).filter((entry) => !known.has(entry?.name));
   if (stray.length > 0) problems.push(`${stray.length} verdict(s) for cells that are not upgrade cells`);
-  return problems.length === 0
-    ? { ok: true, message: `all ${UPGRADE_CELLS.length} upgrade cells show a pass on the promotion, or on a pass it stands on` }
-    : { ok: false, message: `${problems.join("; ")}. Retry the job in ${pipelineId} (retry build_image first if its image has expired). Make a new promotion if the job is missing, skips again, or ran for another release. Then run this check again` };
+  const hotfixPush = `${pipelineId}, the push pipeline of ${route.branch} at ${short(route.commit)}`;
+  if (problems.length > 0) {
+    const advice = hotfix
+      ? `These cells are read from ${hotfixPush}, which merge request !${route.mergeRequest} merged into preview with the same files. Retry the job there (if the branch was deleted, push it back at that commit with git push -o ci.skip first; retry build_image_release first if its image has expired). Or push a new commit to ${route.branch}, which runs all ${UPGRADE_CELLS.length} again, and merge it into preview again.`
+      : `Retry the job in ${pipelineId} (retry build_image first if its image has expired). Make a new promotion if the job is missing, skips again, or ran for another release (if dev has nothing new, merge preview back into dev first: that gives dev a commit to promote).`;
+    return { ok: false, message: `${problems.join("; ")}. ${advice} Then run this check again` };
+  }
+  const above = route.beneath?.length ?? 0;
+  const walked = above === 0 ? "" : `; ${above} back-merge${above === 1 ? "" : "s"} above it changed no file`;
+  const passed = hotfix
+    ? `all ${UPGRADE_CELLS.length} upgrade cells passed in ${hotfixPush}, merged into preview unchanged by !${route.mergeRequest}`
+    : `all ${UPGRADE_CELLS.length} upgrade cells show a pass on the promotion, or on a pass it stands on`;
+  return { ok: true, message: `${passed}${walked}` };
 }
 
+const short = (commit) => String(commit).slice(0, 12);
 const isIdValue = (value) => Number.isSafeInteger(value) && value > 0;
 
 const NO_SLOW_GATES_PIPELINE =
@@ -898,6 +915,11 @@ async function slowGateEvidence({ repoDir, remote, sourceSha }) {
 const UPGRADE_PAGE_CAP = 50;
 const UPGRADE_FILE_MAX_BYTES = 64 * 1024;
 const PROMOTION_TARGET = "preview";
+// The merge requests into preview that run no cell by rule (#2066 70a, #1698).
+const HOTFIX_BRANCH = /^hotfix\//u;
+const BACKMERGE_BRANCH = "main";
+// How many merges that changed no file are walked to the tested commit, as promote-stable.sh does (#1640).
+const MAX_PROOF_HOPS = 3;
 const FULL_SHA = /^[0-9a-f]{40}$/u;
 const VERSION_TAG = "v\\d+\\.\\d+\\.\\d+";
 const MERGE_REQUEST_REF = /^refs\/merge-requests\/([1-9]\d*)\/(?:head|merge|train)$/u;
@@ -924,14 +946,19 @@ function verdictLines(text) {
 }
 
 /**
- * Whether each upgrade cell shows a real pass on the merged
- * promotion whose merge commit is `sourceSha`. Returns `{ pipeline, cells: [{ name, ok,
- * reason }] }`; throws when there is no promotion or pipeline to judge. A cell
- * is never ok on doubt: whatever is missing, unreadable, unexpected or an API
- * error fails that cell, naming it and why. Reads GitLab only, with ids and
- * hashes checked before they go into a path; the credential stays in a header.
+ * Whether each upgrade cell shows a real pass on exactly the files `sourceSha`,
+ * preview's tip, holds (ADR-0053 decision 10). The cells are read where they
+ * ran: the promotion's own pipeline, or, through merges that changed no file, a
+ * hotfix branch's push pipeline or the promotion beneath a back-merge. Returns
+ * `{ pipeline, cells: [{ name, ok, reason }], route }`, or `{ refused }` with the
+ * whole message when no run on these files can be found; throws when there is no
+ * merge request or pipeline to judge. A cell is never ok on doubt: whatever is
+ * missing, unreadable, unexpected or an API error fails that cell, naming it and
+ * why. Parents and trees come from local git (`mergeOf`), asked only when the
+ * tip's own pipeline ran no cell. GitLab is only read, with ids and hashes
+ * checked before they go into a path; the credential stays in a header.
  */
-async function upgradeProofEvidence({ repoDir, remote, sourceSha, remoteTags }) {
+async function upgradeProofEvidence({ repoDir, remote, sourceSha, remoteTags, mergeOf }) {
   if (!FULL_SHA.test(String(sourceSha))) throw new Error(`the source commit "${sourceSha}" is not a commit id`);
   const api = gitlabApi(repoDir, remote);
   const seen = new Map();
@@ -955,30 +982,95 @@ async function upgradeProofEvidence({ repoDir, remote, sourceSha, remoteTags }) 
     throw new Error(`${what} runs past ${UPGRADE_PAGE_CAP} pages`);
   };
 
-  // The promotion: the merged merge request into preview (from any source branch) whose merge commit is the tip.
-  const holding = await listAll(`/repository/commits/${sourceSha}/merge_requests`, "the merge requests of the preview tip");
-  const promotions = holding.filter((mr) => mr.target_branch === PROMOTION_TARGET && mr.state === "merged" && mr.merge_commit_sha === sourceSha);
-  if (promotions.length !== 1 || !isId(promotions[0].iid) || !FULL_SHA.test(String(promotions[0].sha))) {
-    throw new Error(
-      `no single merged promotion (merge request into ${PROMOTION_TARGET}) has the preview tip ${sourceSha} as its merge commit (found ${promotions.length}): an older promotion's passes do not stand in for it`,
-    );
-  }
-  const { iid, sha: promotedSha } = promotions[0];
-
-  // Its pipeline: the newest merge-request-event pipeline of that merge request at its final commit.
-  const pipelines = (await listAll(`/merge_requests/${iid}/pipelines`, `the pipelines of merge request ${iid}`))
-    .filter((pipeline) => pipeline.source === "merge_request_event" && pipeline.sha === promotedSha && MERGE_REQUEST_REF.exec(String(pipeline.ref))?.[1] === String(iid))
-    .filter((pipeline) => isId(pipeline.id))
-    .sort((a, b) => b.id - a.id);
-  if (pipelines.length === 0) throw new Error(`merge request ${iid} has no merge-request pipeline for its final commit ${promotedSha}`);
-  const promotionPipeline = pipelines[0].id;
+  // The merged merge request into preview (from any source branch) whose merge commit is `commit`.
+  const mergedInto = async (commit) => {
+    const holding = await listAll(`/repository/commits/${commit}/merge_requests`, "the merge requests of the preview tip");
+    const promotions = holding.filter((mr) => mr.target_branch === PROMOTION_TARGET && mr.state === "merged" && mr.merge_commit_sha === commit);
+    if (promotions.length !== 1 || !isId(promotions[0].iid) || !FULL_SHA.test(String(promotions[0].sha))) {
+      throw new Error(
+        `no single merged promotion (merge request into ${PROMOTION_TARGET}) has the preview tip ${commit} as its merge commit (found ${promotions.length}): an older promotion's passes do not stand in for it`,
+      );
+    }
+    return promotions[0];
+  };
+  const newestId = (pipelines) => pipelines.map(({ id }) => id).filter(isId).sort((a, b) => b - a)[0];
 
   // Every run of every job, so that the latest of each name is known.
-  const jobs = (await listAll(`/pipelines/${promotionPipeline}/jobs?include_retried=true`, `the jobs of pipeline ${promotionPipeline}`)).map((job) => {
-    if (!isId(job.id) || typeof job.name !== "string" || typeof job.status !== "string") throw new Error(`pipeline ${promotionPipeline} lists a job in an unknown form`);
-    return job;
-  });
-  const latestOf = (name) => jobs.filter((job) => job.name === name).sort((a, b) => b.id - a.id)[0];
+  const cellJobsOf = async (pipelineId) => {
+    const jobs = (await listAll(`/pipelines/${pipelineId}/jobs?include_retried=true`, `the jobs of pipeline ${pipelineId}`)).map((job) => {
+      if (!isId(job.id) || typeof job.name !== "string" || typeof job.status !== "string") throw new Error(`pipeline ${pipelineId} lists a job in an unknown form`);
+      return job;
+    });
+    return (name) => jobs.filter((job) => job.name === name).sort((a, b) => b.id - a.id)[0];
+  };
+
+  // Where the cells ran on the files the tip holds: `{ pipeline, latestOf, ownOnly, route }`, or `{ refused }`.
+  async function proofSource(tip) {
+    const promoteAgain = "Merge preview back into dev, then promote dev into preview: that merge request's pipeline runs the cells on these files. Then run this check again";
+    const cannotFollow = (why) => ({ refused: `the upgrade cells' run on the files preview now holds cannot be found: ${why}. ${promoteAgain}` });
+    const beneath = [];
+    for (let commit = tip; ; ) {
+      const mr = await mergedInto(commit);
+      const { iid, sha: finalSha, source_branch: branch } = mr;
+      // Its pipeline: the newest merge-request-event pipeline of that merge request at its final commit.
+      const own = newestId(
+        (await listAll(`/merge_requests/${iid}/pipelines`, `the pipelines of merge request ${iid}`)).filter(
+          (pipeline) => pipeline.source === "merge_request_event" && pipeline.sha === finalSha && MERGE_REQUEST_REF.exec(String(pipeline.ref))?.[1] === String(iid),
+        ),
+      );
+      const ownJobs = own === undefined ? null : await cellJobsOf(own);
+      const isHotfix = HOTFIX_BRANCH.test(String(branch));
+      const walkable = isHotfix || branch === BACKMERGE_BRANCH;
+      if (ownJobs && (!walkable || UPGRADE_CELLS.some(({ name }) => ownJobs(name)))) {
+        return { pipeline: own, latestOf: ownJobs, ownOnly: false, route: { kind: "promotion", mergeRequest: iid, branch, commit: finalSha, beneath } };
+      }
+      const noPipeline = `merge request ${iid} has no merge-request pipeline for its final commit ${finalSha}`;
+      if (!walkable) throw new Error(noPipeline);
+
+      let merge;
+      try {
+        merge = mergeOf(commit);
+      } catch {
+        return { refused: `the upgrade cells' run on the files preview now holds cannot be found: git cannot read ${short(commit)}; fetch the whole history of preview, then run this check again` };
+      }
+      if (merge.parents.length !== 2) return cannotFollow(`${short(commit)} is not a merge commit with two parents`);
+      const from = merge.parents[isHotfix ? 1 : 0];
+      if (isHotfix && from.sha !== finalSha) return cannotFollow(`${short(commit)} was merged from ${branch}, but its second parent is not merge request !${iid}'s final commit`);
+      // Even a merge that would be refused below needs its own pipeline to show that it ran no cell.
+      if (own === undefined) throw new Error(noPipeline);
+      if (from.tree !== merge.tree) {
+        return {
+          refused: `no upgrade cell has run on the files preview now holds: merge request !${iid} (${branch} into preview) made ${short(commit)} with files that differ from ${isHotfix ? "the hotfix tip" : "the preview tip before it"} ${short(from.sha)}, and its own pipeline ran no cell. ${promoteAgain}`,
+        };
+      }
+      if (beneath.length === MAX_PROOF_HOPS) return cannotFollow(`more than ${MAX_PROOF_HOPS} merges that changed no file lie above the tested commit`);
+      if (!isHotfix) {
+        beneath.push(commit);
+        commit = from.sha;
+        continue;
+      }
+
+      // The hotfix branch's own push ran every cell on these files (decision 7).
+      // A deleted branch's pipelines are still listed. A `skipped` one ran
+      // nothing: it is what `git push -o ci.skip`, which restores a deleted
+      // branch for a retry, leaves at the same commit.
+      const pushed = newestId(
+        (await listAll(`/pipelines?sha=${from.sha}&ref=${encodeURIComponent(branch)}&source=push`, `the push pipelines of ${branch}`)).filter(
+          (pipeline) => pipeline.source === "push" && pipeline.ref === branch && pipeline.sha === from.sha && pipeline.status !== "skipped",
+        ),
+      );
+      if (pushed === undefined) return cannotFollow(`there is no push pipeline of ${branch} at ${short(from.sha)}`);
+      const latestOf = await cellJobsOf(pushed);
+      // Only the protected signing runner runs this job, so its success shows that the branch was protected.
+      if (latestOf("sign_evidence")?.status !== "success") {
+        return cannotFollow(`pipeline ${pushed}, the push pipeline of ${branch} at ${short(from.sha)}, has no successful sign_evidence job, so it did not run on a protected branch`);
+      }
+      return { pipeline: pushed, latestOf, ownOnly: true, route: { kind: "hotfix", mergeRequest: iid, branch, commit: from.sha, beneath } };
+    }
+  }
+  const source = await proofSource(sourceSha);
+  if (source.refused !== undefined) return { refused: source.refused };
+  const { pipeline: provingPipeline, latestOf, ownOnly, route } = source;
 
   // The remote's tags are read once per run; a failure is kept and fails every cell that asks.
   let stable;
@@ -1067,7 +1159,7 @@ async function upgradeProofEvidence({ repoDir, remote, sourceSha, remoteTags }) 
 
   async function judge(cell) {
     const own = latestOf(cell.name);
-    if (!own) return `no job named ${cell.name} ran in pipeline ${promotionPipeline}`;
+    if (!own) return `no job named ${cell.name} ran in pipeline ${provingPipeline}`;
     if (own.status !== "success") return `job ${own.id} is ${own.status}, not success`;
     let written;
     try {
@@ -1094,6 +1186,11 @@ async function upgradeProofEvidence({ repoDir, remote, sourceSha, remoteTags }) 
         return "";
       }
     }
+    if (ownOnly) {
+      return skipLine(cell.shape).test(lines[0])
+        ? `job ${own.id} stands on an earlier pass, and a hotfix push must run every cell itself`
+        : `job ${own.id}'s line is not this cell's own PASS`;
+    }
     await standsOn(cell, own, lines);
     return "";
   }
@@ -1111,7 +1208,7 @@ async function upgradeProofEvidence({ repoDir, remote, sourceSha, remoteTags }) 
       }
     }),
   );
-  return { pipeline: promotionPipeline, cells };
+  return { pipeline: provingPipeline, cells, route };
 }
 
 function resolveDigest(reference) {
@@ -1152,6 +1249,14 @@ export function realLookups({ repoDir, target, remote: requestedRemote, sharedCh
       .split("\n")
       .map((line) => line.split("\t")[1]?.replace(/^refs\/tags\//u, ""))
       .filter(Boolean);
+
+  // A commit's tree and its parents with theirs, from local git, never from the merge message (#2066). Throws when git lacks any of them.
+  const mergeOf = (commit) => {
+    const treeOf = (id) => git(repoDir, ["rev-parse", "--verify", `${id}^{tree}`]);
+    const [self, ...parents] = git(repoDir, ["rev-list", "--parents", "-n", "1", commit]).split(" ");
+    if (self !== commit) throw new Error(`git gave no parents for ${commit}`);
+    return { tree: treeOf(commit), parents: parents.map((id) => ({ sha: id, tree: treeOf(id) })) };
+  };
 
   return {
     version: async () => {
@@ -1202,7 +1307,7 @@ export function realLookups({ repoDir, target, remote: requestedRemote, sharedCh
       };
     },
     slowGates: async () => slowGateEvidence({ repoDir, remote, sourceSha }),
-    upgradeProof: async () => upgradeProofEvidence({ repoDir, remote, sourceSha, remoteTags }),
+    upgradeProof: async () => upgradeProofEvidence({ repoDir, remote, sourceSha, remoteTags, mergeOf }),
     releaseRecord: async (version) => sharedReleaseRecord({ repoDir, remote, sourceSha, version, sharedCheck }),
     // The pre-merge form of stable-promotion-policy.mjs's evidence (which
     // needs the merge to exist already): main is an ancestor of the preview
