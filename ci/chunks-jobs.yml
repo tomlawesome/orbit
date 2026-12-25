@@ -832,6 +832,7 @@ chunks:kit:
       scripts/install.update-forward-2028-review.test.mjs
       scripts/install.update-forward-2028-row4.test.mjs
       scripts/install.update-forward-2028-steps.test.mjs
+      scripts/install.update-forward-aside-words-1990.test.mjs
       scripts/install.update-forward-closing-1990.test.mjs
       scripts/install.update-forward-journal-2028.test.mjs
       scripts/install.update-forward-recheck-1990.test.mjs

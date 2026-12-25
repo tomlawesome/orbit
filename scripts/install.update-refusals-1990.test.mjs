@@ -4,7 +4,7 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 
 import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
 import { makeTarget, terminalFailure, treeSnapshot } from "./install-test-support.mjs";
-import { FROM, NOTHING_MORE, TO, installed, rollbackLineOf, update } from "./install-update-1987-fixture.mjs";
+import { FROM, NOTHING_MORE, TO, installed, lines, rollbackLineOf, update } from "./install-update-1987-fixture.mjs";
 import {
   backupRuns,
   buildInterruptedTemplate,
@@ -15,6 +15,7 @@ import {
   recoveryCommands,
   stoppedFolder,
   updateDetached,
+  writeRecord,
 } from "./install-update-1988-fixture.mjs";
 import { runningAsRoot, whileUnreadable } from "./update-case6-2028-shapes.mjs";
 
@@ -166,5 +167,33 @@ describe("install.sh --update, the record cannot be written before the services 
       `Orbit installer: the previous version, ${FROM}, is running again with your settings and data as they were before the update.`,
       NOTHING_MORE,
     ]);
+  });
+});
+
+// #1990 L3: the record of committed files cannot be written. The stop says that nothing was undone only when no
+// rollback follows; after a rollback (a resumed update is rolled back from the commit on) it does not.
+describe("install.sh --update, the record of the committed files cannot be written (#1990 L3)", () => {
+  const COMMITTED = "The update's files were committed, but its record could not be written, so Orbit's services were not changed";
+
+  it("a first run, no rollback follows: the stop says nothing was undone, and to run the update again", () => {
+    const result = update(installed(), { FAKE_MV_FAIL_RECORD_STATE: "committed" });
+    expect(result.status, result.stderr).toBe(1);
+    expect(count(result.stderr, `${COMMITTED}; nothing was undone. Run the update again.`), result.stderr).toBe(1);
+    expect(lines(result.stdout).filter((line) => line.startsWith("update rollback ")), "no rollback ran").toEqual([]);
+  });
+
+  describe("a resumed run", () => {
+    beforeAll(buildInterruptedTemplate);
+
+    it("a rollback follows, so the stop does not say that nothing was undone", () => {
+      const folder = stoppedFolder();
+      writeRecord(folder, { state: "backed-up" });
+      // The resume's own claim writes `committed` first (let through); the write after the engine's commit fails.
+      const result = update(folder.dir, { FAKE_MV_FAIL_RECORD_STATE: "committed", FAKE_MV_FAIL_RECORD_SKIP: "1" });
+      expect(result.status, result.stderr).toBe(1);
+      expect(lines(result.stdout).filter((line) => line.startsWith("update rollback ")), result.stderr + result.stdout).toHaveLength(1);
+      expect(count(result.stderr, `${COMMITTED}.`), result.stderr).toBe(1);
+      expect(result.stderr).not.toContain("nothing was undone");
+    });
   });
 });

@@ -1076,7 +1076,13 @@ if [ -n "\${FAKE_MV_FAIL_RECORD_STATE:-}" ]; then
   last=""; prev=""
   for a in "$@"; do prev="$last"; last="$a"; done
   case "$last" in
-    update-record | */update-record) if grep -qx "state=\${FAKE_MV_FAIL_RECORD_STATE}" "$prev" 2>/dev/null; then exit 1; fi ;;
+    update-record | */update-record)
+      if grep -qx "state=\${FAKE_MV_FAIL_RECORD_STATE}" "$prev" 2>/dev/null; then
+        # #1990: FAKE_MV_FAIL_RECORD_SKIP=<n> lets the first n such moves through (counted in $FAKE_MV_LOG.skip).
+        seen=0; [ ! -f "\${FAKE_MV_LOG}.skip" ] || seen="$(cat "\${FAKE_MV_LOG}.skip")"
+        seen=$((seen + 1)); echo "$seen" > "\${FAKE_MV_LOG}.skip"
+        [ "$seen" -le "\${FAKE_MV_FAIL_RECORD_SKIP:-0}" ] || exit 1
+      fi ;;
   esac
 fi
 # #1987 (decision C): FAKE_MV_FAIL_ADDED=1 fails a move into the backup's update-added folder (a path the update added, moved aside).
