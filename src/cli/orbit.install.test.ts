@@ -755,3 +755,28 @@ describe("orbit install: --choose and --plan with --action auto (#2001)", () => 
     expect(result.stderr).not.toContain("orbit: usage:");
   });
 });
+
+// #1990 (C/A-F1, engine half): ORBIT_INSTALL_RESUME_BACKUP_ZONE is optional, `+HHMM` or `-HHMM`; any other value is the
+// same "set only by scripts/install.sh" refusal as for the other resume values, and names the variable.
+describe("orbit update --plan: the resume backup's zone (#1990)", () => {
+  const resumeFacts = {
+    ORBIT_INSTALL_RESUME_FROM_VERSION: "v1.2.0",
+    ORBIT_INSTALL_RESUME_FROM_DIGEST: `sha256:${"9".repeat(64)}`,
+    ORBIT_INSTALL_RESUME_BACKUP: "/srv/orbit/backups/orbit-20261127-101500.tar",
+    ORBIT_INSTALL_RESUME_BACKUP_TAKEN: "1767225600",
+  };
+  const plan = (extra: Record<string, string>) => runCli(["update", "--plan", "--dir", newSandbox("orbit-cli-install-empty-")], { ...resumeFacts, ...extra });
+
+  it.each(["+5:30", "0530", "+05300", "UTC", "+0530 ", "+05:30"])("refuses %j, naming the variable", (zone) => {
+    const result = plan({ ORBIT_INSTALL_RESUME_BACKUP_ZONE: zone });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("ORBIT_INSTALL_RESUME_BACKUP_ZONE");
+    expect(result.stderr).toContain("set only by scripts/install.sh");
+    expect(result.dockerCalls).toBe("");
+  });
+
+  it.each([undefined, "+0530", "-0800"])("does not refuse the resume values with the zone %j (control)", (zone) => {
+    const result = plan(zone === undefined ? {} : { ORBIT_INSTALL_RESUME_BACKUP_ZONE: zone });
+    expect(result.stderr).not.toContain("set only by scripts/install.sh");
+  });
+});

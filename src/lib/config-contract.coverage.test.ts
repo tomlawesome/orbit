@@ -116,6 +116,8 @@ const PLATFORM_KEYS = new Set([
   "ORBIT_INSTALL_RESUME_FROM_DIGEST",
   "ORBIT_INSTALL_RESUME_BACKUP",
   "ORBIT_INSTALL_RESUME_BACKUP_TAKEN",
+  // The backup's host zone as `+HHMM` or `-HHMM`, so the resume review shows the host's wall time (#1990). Set by install.sh alone; optional.
+  "ORBIT_INSTALL_RESUME_BACKUP_ZONE",
   "ORBIT_INSTALL_RESUME_STAGING",
   // A test stop point inside the engine's copy of the originals (#1988 ruling Q), as the other ORBIT_INSTALL_TEST_*
   // keys: tests only; install.sh never passes it.
