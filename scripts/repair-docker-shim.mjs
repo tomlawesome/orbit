@@ -82,8 +82,10 @@ export function dockerShimScript({
   // answer.
   restartFails = false,
   healthMarkerPath = "",
-  // `restartLogPath`, when set, appends the container id of every successful
-  // `docker restart` to that file, one per line, in call order. A rotation
+  // `restartLogPath`, when set, appends the container id of every
+  // `docker restart` that names one to that file, one per line, in call order.
+  // The line is written before the `restartFails` exit, so a restart made to
+  // fail is logged too. A rotation
   // must refresh the database container's view of the secret file as well as
   // the application's (#629), and "which containers were restarted, in what
   // order" is the only way to assert that without real containers.

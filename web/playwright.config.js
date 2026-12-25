@@ -125,10 +125,8 @@ export default defineConfig({
     { name: "pocket-measure", workers: 4, fullyParallel: true, timeout: 60_000,
       testMatch: "**/pocket-measure.spec.js" },
     /* `pocket-webkit` (#1174, #1175) is the phone in Safari's engine: the
-       first-run film played through and every mark held at two phone widths
-       (tour-pocket-webkit.spec.js), and the belong card's create drawer
-       (pocket-belong-drawer.spec.js, #1263, which the Chromium `fidelity`
-       run above also takes). Everything else here runs in Chromium, and the pocket
+       first-run film and the other specs its `testMatch` lists. The
+       projects above run in Chromium, and the pocket
        film shipped green through all of it and broke on the owner's iPhone.
        Its own script, `pnpm --filter orbit-web fidelity:webkit`, run by CI's
        `film_webkit` job, beside the WebKit rig (#1615, #1692): WebKit's system libraries are in
