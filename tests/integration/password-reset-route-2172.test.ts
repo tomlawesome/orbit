@@ -39,7 +39,19 @@ const harness = vi.hoisted(() => ({
   override: null as null | ((typed: string) => Promise<PasswordResetOutcome>),
   /** What the route's own worker sends through. */
   mailer: null as null | { sendEmail(notification: SmtpNotification): Promise<void> },
+  /** While true, the database is a stub whose every call waits for ever. */
+  databaseHangs: false,
 }));
+
+vi.mock("@/db", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/db")>();
+  /* Anything asked of it, however chained, returns the same thing, and awaiting that never ends. */
+  const hang: object = new Proxy(function stuck() {}, {
+    get: (_target, property) => (property === "then" ? () => {} : hang),
+    apply: () => hang,
+  });
+  return { ...actual, getDb: (...args: Parameters<typeof actual.getDb>) => (harness.databaseHangs ? hang : actual.getDb(...args)) };
+});
 
 vi.mock("@/server/local-credentials/reset-request", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/server/local-credentials/reset-request")>();
@@ -196,6 +208,23 @@ describe("the forgotten-password route", () => {
     expect(JSON.parse(unknown.text)).toEqual({ accepted: true });
     expect(another.status).toBe(202);
     await until("the worker was handed the first address", () => handled.length === 1);
+  }, 30_000);
+
+  it("answers 202 for a known and an unknown address while the database never answers", async () => {
+    const known = await member();
+    harness.databaseHangs = true;
+    try {
+      const withAccount = await post(asJson({ email: known.email }));
+      const withoutAccount = await post(asJson({ email: `nobody-${randomUUID().slice(0, 8)}@example.org` }));
+
+      for (const answer of [withAccount, withoutAccount]) {
+        expect(answer.status).toBe(202);
+        expect(JSON.parse(answer.text)).toEqual({ accepted: true });
+      }
+      expect(stableHeaders(withoutAccount.response)).toEqual(stableHeaders(withAccount.response));
+    } finally {
+      harness.databaseHangs = false;
+    }
   }, 30_000);
 
   it("answers 202 for a known address while the database work and the mail are stuck", async () => {

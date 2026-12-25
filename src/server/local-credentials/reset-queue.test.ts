@@ -176,6 +176,32 @@ describe("the forgotten-password queue", () => {
     expect(held.calls).toHaveLength(WAITING_LIMIT + 1);
   });
 
+  it("joins an address already waiting when 64 are waiting, and logs nothing for it", async () => {
+    const held = heldWorker();
+    const queue = createPasswordResetQueue(held.worker);
+    queue.add("first@example.org");
+    await until("the first is being worked on", () => held.calls.length === 1);
+    for (let index = 0; index < WAITING_LIMIT; index += 1) queue.add(`waiting-${index}@example.org`);
+    expect(queue.size).toBe(WAITING_LIMIT + 1);
+
+    queue.add("Waiting-7@Example.org ");
+
+    expect(queue.size).toBe(WAITING_LIMIT + 1);
+    expect(resetLines()).toEqual([]);
+  });
+
+  it("hands the worker the text trimmed, in the case it was typed in", async () => {
+    const held = heldWorker();
+    const queue = createPasswordResetQueue(held.worker);
+
+    queue.add("   Member@Example.org \t");
+
+    await until("worked on", () => held.calls.length === 1);
+    expect(held.calls[0].typed).toBe("Member@Example.org");
+    held.calls[0].finish();
+    await until("empty", () => queue.size === 0);
+  });
+
   it("takes a dropped address again once there is room", async () => {
     const held = heldWorker();
     const queue = createPasswordResetQueue(held.worker);
