@@ -1,5 +1,6 @@
 /**
- * THE SETUP AND RECOVERY MAIL, AND NOTHING ELSE (#911, ADR-0023 §3).
+ * THE MAILS ABOUT A LOCAL PASSWORD AND ITS ADDRESS, AND NOTHING ELSE (#911,
+ * ADR-0023 §3; #2172, ADR-0053 §3 and §8).
  *
  * The link an administrator issues is emailed to the address the account is
  * registered with and is never shown to the administrator (owner ruling,
@@ -155,6 +156,99 @@ export function renderAddressChangedMail(context: AddressChangedMailContext): Se
     headline: subject,
     body: [`Hello ${given},`, ...lines],
     footer: [unexpected, householdLine(host)],
+    text,
+  });
+}
+
+export interface ResetMailContext {
+  /** The recipient's chosen display name; only its first word is used. */
+  displayName: string;
+  /** One absolute link, built from the instance's public base URL. */
+  link: string;
+  /** How long the link works from now: 20 minutes, or 4 hours after repeated requests (ADR-0053 §4). */
+  expiresInMs: number;
+}
+
+/** A lifetime in words: whole hours as hours, anything else as whole minutes. */
+function lifetimeWords(milliseconds: number): string {
+  const minutes = Math.floor(milliseconds / 60_000);
+  const [count, unit] = minutes >= 60 && minutes % 60 === 0 ? [minutes / 60, "hour"] : [minutes, "minute"];
+  return `${count} ${unit}${count === 1 ? "" : "s"}`;
+}
+
+/**
+ * The mail a forgotten-password request sends (#2172, ADR-0053). Anybody who
+ * types the address can cause it, so it says that, says that nothing has
+ * changed yet, and speaks for nobody else: no administrator sent it.
+ */
+export function renderResetMail(context: ResetMailContext): SetupMail {
+  const given = firstName(context.displayName);
+  const host = hostOf(context.link);
+  const lifetime = lifetimeWords(context.expiresInMs);
+  const subject = "Reset your Orbit password";
+  const asked = "You, or somebody who typed your address, asked to reset your Orbit password.";
+  const choose = "If it was you, choose a new password";
+  const unasked = "If that was not you, do nothing: your password has not changed.";
+
+  const text = [
+    `Hello ${given},`,
+    "",
+    asked,
+    `${choose}:`,
+    "",
+    `  ${context.link}`,
+    "",
+    `The link works once, for ${lifetime}.`,
+    unasked,
+    "",
+    householdLine(host),
+    "",
+  ].join("\n");
+
+  return renderMail({
+    subject,
+    preheader: "Choose a new password, or do nothing if you did not ask.",
+    headline: subject,
+    body: [`Hello ${given},`, asked, `${choose}.`],
+    ...(isMailLink(context.link) ? { button: { label: "choose a new password", href: context.link } } : {}),
+    footer: [`The button works once, for ${lifetime}.`, unasked, householdLine(host)],
+    text,
+  });
+}
+
+export interface PasswordChangedMailContext {
+  /** The recipient's chosen display name; only its first word is used. */
+  displayName: string;
+  /** The instance's own `APP_URL`, for the host line; unreadable leaves it out. */
+  appUrl?: string;
+}
+
+/**
+ * The notice that a link replaced an account's password (#2172, ADR-0053 §8).
+ * It says what happened and what to do if it was somebody else, and holds no
+ * link at all: a notice must never be a way to set a password.
+ */
+export function renderPasswordChangedMail(context: PasswordChangedMailContext): SetupMail {
+  const given = firstName(context.displayName);
+  const host = hostOf(context.appUrl ?? "");
+  const where = host ? ` at ${host}` : "";
+  const subject = "Your Orbit password was changed";
+  const lines = [
+    `The password for your Orbit account${where} was changed.`,
+    "Every device that was using the account was signed out.",
+  ];
+  const unexpected = [
+    "If this was not you, reset your password again from the sign-in page,",
+    "and tell whoever runs this Orbit.",
+  ];
+
+  const text = [`Hello ${given},`, "", ...lines, "", ...unexpected, "", householdLine(host), ""].join("\n");
+  return renderMail({
+    subject,
+    preheader: "Every device was signed out.",
+    headline: subject,
+    body: [`Hello ${given},`, ...lines],
+    footer: [unexpected.join(" "), householdLine(host)],
     text,
   });
 }
