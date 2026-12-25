@@ -575,7 +575,7 @@
                 {#snippet mark()}<span class="st-glyph">⌘</span>{/snippet}
               </Row>
             {/each}
-            {#if providerOffered && identities.length === 0}
+            {#if providerOffered && !identities.some((one) => one.current)}
               <Row title="identity provider" meta="not linked">
                 {#snippet mark()}<span class="st-glyph off">⌘</span>{/snippet}
                 {#snippet below()}<button class="p-pill act-accent" onclick={() => openMethod("link_oidc")}>link your provider →</button>{/snippet}

@@ -1061,6 +1061,8 @@ export interface LinkedIdentity {
   issuer: string;
   linkedAt: Date;
   lastLoginAt: Date;
+  /** At the provider the instance uses now, so it signs its owner in. */
+  current: boolean;
 }
 
 /** The caller's own sign-in methods (ADR-0023 §6). */
@@ -1124,13 +1126,14 @@ export async function listMethods(userId: string): Promise<SignInMethods> {
     .from(externalIdentities)
     .where(eq(externalIdentities.userId, userId))
     .orderBy(asc(externalIdentities.createdAt));
+  const issuer = usableIssuer();
 
   /* The subject is deliberately absent: it is the provider's opaque
      identifier for the person, it is of no use on the screen, and the issuer
      plus the dates are what a reader needs to recognise the account. */
   return {
     local: { set: Boolean(credential), changedAt: credential?.changedAt ?? null },
-    oidc: identities,
+    oidc: identities.map((identity) => ({ ...identity, current: identity.issuer === issuer })),
   };
 }
 
