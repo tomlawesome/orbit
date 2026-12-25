@@ -333,11 +333,11 @@ export function issueBody({ pipelineUrl, sha, failed }) {
   return lines.join("\n");
 }
 
-export const BACKMERGE_TITLE = "Browser suites failed on the preview \u2192 dev back-merge";
+export const BACKMERGE_TITLE = "Jobs failed on the preview \u2192 dev back-merge";
 
 export function backmergeBody({ pipelineUrl, mergeRequest, failed }) {
   const lines = [
-    `The browser suites failed on the preview \u2192 dev back-merge, merge request !${mergeRequest.iid} (${mergeRequest.url}), at head ${String(mergeRequest.sha).slice(0, 12)}.`,
+    `Jobs failed on the preview \u2192 dev back-merge, merge request !${mergeRequest.iid} (${mergeRequest.url}), at head ${String(mergeRequest.sha).slice(0, 12)}.`,
     `Pipeline: ${pipelineUrl}`,
     "",
     "Failed jobs:",
@@ -428,7 +428,8 @@ export async function main(argv, env = process.env, { fetchImpl = fetch, out = c
             ? {
                 iid: env.CI_MERGE_REQUEST_IID,
                 url: `${env.CI_MERGE_REQUEST_PROJECT_URL}/-/merge_requests/${env.CI_MERGE_REQUEST_IID}`,
-                sha: env.CI_MERGE_REQUEST_SOURCE_BRANCH_SHA,
+                // Empty unless the pipeline runs on a merged result (#1990).
+                sha: env.CI_MERGE_REQUEST_SOURCE_BRANCH_SHA || env.CI_COMMIT_SHA,
               }
             : null,
         fetchImpl,

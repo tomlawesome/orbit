@@ -74,7 +74,9 @@
 #                         Which public key the verifiers trust follows from
 #                         the same flag (scripts/ci/lib-trusted-key.sh).
 #   CI_PIPELINE_SOURCE    From the predefined GitLab job environment; read
-#                         only for the rehearsal's push refusal.
+#                         for the rehearsal's push refusal, and by
+#                         lib-trusted-key.sh, which trusts a rehearsal's key
+#                         only in a merge request pipeline.
 #
 # The caller must already be logged in to the registry; this script only ever
 # reads image content and creates tags, never pushes bytes.

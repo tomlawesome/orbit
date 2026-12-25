@@ -295,6 +295,15 @@ describe("startup configuration", () => {
       expect(pushIssues()).toEqual([]);
     });
 
+    // #1990 (G/A-F2): start-up accepts the public key absent altogether, not only empty; readiness (config-contract.ts) now says the same.
+    it("T10b: a valid private key with no VAPID_PUBLIC_KEY at all raises no push issue", () => {
+      const pair = generateVapidKeyPair();
+      const environment: Record<string, string | undefined> = { ...baseEnvironment(), ...subject, VAPID_PRIVATE_KEY_FILE: privateKeyFile(`${pair.privateKey}\n`) };
+      delete environment.VAPID_PUBLIC_KEY;
+      expect(() => validateStartupConfiguration(environment as NodeJS.ProcessEnv)).not.toThrow();
+      expect(pushIssues()).toEqual([]);
+    });
+
     it("T11: a private key that does not derive is one optional push issue, and start-up goes on", () => {
       const environment = { ...baseEnvironment(), ...subject, VAPID_PRIVATE_KEY_FILE: privateKeyFile("private-key\n") };
       expect(() => validateStartupConfiguration(environment)).not.toThrow();

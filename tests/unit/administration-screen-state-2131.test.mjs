@@ -709,6 +709,41 @@ describe("hiding the recovery bundle's row", () => {
   });
 });
 
+/* #1990 R2a: the row goes away by the time the server stored (from the answer to the save), not by the browser's own clock. */
+describe("hiding the recovery bundle's row, whatever the browser's clock says (#1990 R2a)", () => {
+  const ROTATED = "2026-12-20T09:00:00.000Z";
+  const unsaved = () => aView({ recoveryBundle: { exported: false, rotationCompletedAt: ROTATED } });
+  const shown = (/** @type {any} */ s) => s.needs.some((/** @type {any} */ row) => row.id === "bundle");
+  const stored = (/** @type {string} */ at) => ({ preference: { recoveryBundleWarningDismissedAt: at } });
+  afterEach(() => { vi.useRealTimers(); });
+  const clockAt = (/** @type {string} */ iso) => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date(iso)); };
+
+  it("a slow browser clock (before the key change): the row still goes at once, as the server stored a later time", async () => {
+    clockAt("2026-12-01T09:00:00.000Z");
+    calls.dismissRecoveryBundleWarning.mockResolvedValue(stored("2026-12-25T09:00:00.000Z"));
+    const { s } = await started({ view: unsaved() });
+    expect(shown(s)).toBe(true);
+    await s.hideBundle();
+    expect(shown(s)).toBe(false);
+  });
+
+  it("a fast browser clock: the row stays when the server stored a time before the key change", async () => {
+    clockAt("2027-01-15T09:00:00.000Z");
+    calls.dismissRecoveryBundleWarning.mockResolvedValue(stored("2026-12-10T09:00:00.000Z"));
+    const { s } = await started({ view: unsaved() });
+    await s.hideBundle();
+    expect(shown(s)).toBe(true);
+  });
+
+  it("a correct clock and a later stored time: the row goes", async () => {
+    clockAt("2026-12-25T09:00:00.000Z");
+    calls.dismissRecoveryBundleWarning.mockResolvedValue(stored("2026-12-25T09:00:00.000Z"));
+    const { s } = await started({ view: unsaved() });
+    await s.hideBundle();
+    expect(shown(s)).toBe(false);
+  });
+});
+
 describe("saying a value is saved without repeating it", () => {
   it("replaces the success line, and lets a failure or a stale screen through as it is", () => {
     const say = vi.fn();

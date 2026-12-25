@@ -10,7 +10,8 @@
  * and then see the row. A failed send deletes its row, so the next occurrence
  * tries again. The row holds the kind, a short hash of the fault key, the
  * recipient's user id, when the fault began, a `pending` flag and, once a
- * recovery ends it, when it ended: no address, household name or secret.
+ * recovery ends it, when it ended and whether an all-clear is due (`back`):
+ * no address, household name or secret.
  *
  * The claim is an expiring lease (#1810 A-R2): written `pending: true`, and
  * set false once the mail is sent. A process killed between the two leaves a
@@ -24,7 +25,7 @@
  * without the error text, which could carry a connection string.
  */
 import { createHash, randomUUID } from "node:crypto";
-import { and, desc, eq, gt, isNull, lt, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNull, lt, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { auditLog, users } from "@/db/schema";
 import { log, operationalDetail } from "@/lib/logger";
@@ -308,7 +309,10 @@ async function mailBack(sentTo: Map<string, Date>, endedAt: Date): Promise<void>
  * With `mailBackToo` (#2080) each administrator whose alert was actually sent
  * for the outage is then mailed one all-clear. The end is recorded first, so
  * a retry after a failed write cannot mail twice; a failed all-clear is
- * logged, not retried.
+ * logged, not retried. An alert still being sent (its row pending) is left to
+ * its sender: the end writes `back: true`, and the sender's confirm write
+ * reads it and mails that all-clear (#1990). The row's own lock orders the
+ * two writes, so exactly one of them mails.
  */
 export async function endAdminAlertFault(kind: AdminAlertKind, faultKey: string, endedAt: Date, mailBackToo = false): Promise<boolean> {
   let ended: Array<{ changes: unknown }>;
@@ -316,10 +320,19 @@ export async function endAdminAlertFault(kind: AdminAlertKind, faultKey: string,
     const faultHash = faultHashOf(faultKey);
     ended = await getDb().transaction(async (transaction) => {
       await lockFault(transaction, kind, faultHash);
-      return transaction.update(auditLog)
-        .set({ changes: sql`${auditLog.changes} || ${JSON.stringify({ endedAt: endedAt.toISOString() })}::jsonb` })
+      const rows = await transaction.update(auditLog)
+        .set({ changes: sql`${auditLog.changes} || ${JSON.stringify({ endedAt: endedAt.toISOString(), ...(mailBackToo ? { back: true } : {}) })}::jsonb` })
         .where(sameFault(kind, faultHash, true))
-        .returning({ changes: auditLog.changes });
+        .returning({ id: auditLog.id, changes: auditLog.changes });
+      // An administrator told once already, whose 24-hour repeat is still being
+      // sent, is mailed back below: the repeat's sender must not mail them too.
+      const claims = rows.map((row) => ({ id: row.id, ...(row.changes as { userId?: string; pending?: boolean } | null) }));
+      const told = new Set(claims.filter((row) => row.pending === false).map((row) => row.userId));
+      const repeats = claims.filter((row) => row.pending !== false && told.has(row.userId)).map((row) => row.id);
+      if (mailBackToo && repeats.length > 0) {
+        await transaction.update(auditLog).set({ changes: sql`${auditLog.changes} - 'back'` }).where(inArray(auditLog.id, repeats));
+      }
+      return rows;
     });
   } catch {
     logFailure(operationalDetail`administrator alert recovery not recorded; the next alert continues the same fault`);
@@ -370,10 +383,22 @@ export async function raiseAdminAlert(alert: AdminAlert): Promise<void> {
           if (!sent) logFailure(operationalDetail`administrator alert not sent (${outcome.sendError}); tried again on the next occurrence`);
           // Sent: the lease becomes a lasting claim. If this write is lost the
           // claim expires and the administrator may be mailed twice, never not at all.
-          else await getDb().update(auditLog)
-            .set({ changes: sql`${auditLog.changes} || '{"pending":false}'::jsonb` })
-            .where(eq(auditLog.id, claim.id))
-            .catch(() => logFailure(operationalDetail`administrator alert sent but not confirmed; it may be sent again once its claim expires`));
+          else {
+            const confirmed = await getDb().update(auditLog)
+              .set({ changes: sql`${auditLog.changes} || '{"pending":false}'::jsonb` })
+              .where(eq(auditLog.id, claim.id))
+              .returning({ changes: auditLog.changes })
+              .catch(() => {
+                logFailure(operationalDetail`administrator alert sent but not confirmed; it may be sent again once its claim expires`);
+                return [];
+              });
+            // The fault ended while this mail was being sent: the all-clear is this sender's to mail (#1990).
+            const changes = confirmed[0]?.changes as { endedAt?: string; back?: boolean } | null | undefined;
+            if (changes?.endedAt && changes.back === true) {
+              await mailBack(new Map([[admin.id, claim.since]]), new Date(changes.endedAt))
+                .catch(() => logFailure(operationalDetail`administrator all-clear not mailed: it could not be prepared`));
+            }
+          }
         } finally {
           // Unsent: the claim is given back so the next occurrence mails this administrator.
           if (!sent) await getDb().delete(auditLog).where(eq(auditLog.id, claim.id));

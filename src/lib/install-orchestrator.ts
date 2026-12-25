@@ -163,7 +163,7 @@ export interface InstallContext {
    * update record). The review is the resume's: the release that update was
    * leaving, the backup it took and when, and "Carry on with the update?".
    */
-  resume?: { fromVersion: string; fromDigest: string; backupPath: string; backupTakenAt: Date };
+  resume?: { fromVersion: string; fromDigest: string; backupPath: string; backupTakenAt: Date; backupZone?: string };
   /**
    * #2028: ORBIT_INSTALL_FORWARD=1, install.sh's forward run (the new release
    * installed fresh over an unfinished update with no way back). The plan
@@ -603,7 +603,9 @@ const MONTHS = ["January", "February", "March", "April", "May", "June", "July", 
 /**
  * #1988 (note 72943): the review when an interrupted update is resumed. The
  * `Backup` row names the file the update record names and when it was taken,
- * in the machine's own zone: a rollback after the resume returns to that
+ * in the host's zone when `backup.zone` (`+HHMM` or `-HHMM`) gives it, else
+ * the engine's own (#1990); the epoch itself is install.sh's "the time could
+ * not be read". A rollback after the resume returns to that
  * moment, so it is done only after a yes (#2034, ruling U). `installed` is the release the interrupted update was leaving,
  * `target` the one it was going to. No room figures on the row; the
  * short-rollback-room line follows it as on a fresh update.
@@ -612,20 +614,24 @@ export function resumeReviewText(
   folder: string,
   installed: { version: string; digest: string },
   target: { version: string; digest: string },
-  backup: { path: string; takenAt: Date },
+  backup: { path: string; takenAt: Date; zone?: string },
   room?: BackupRoom,
 ): string {
   const row = (label: string, value: string) => `  ${label.padEnd(12)}${value}\n`;
-  const taken = backup.takenAt;
+  const unknown = backup.takenAt.getTime() === 0;
   const two = (value: number) => String(value).padStart(2, "0");
-  const when = `${taken.getDate()} ${MONTHS[taken.getMonth()]} ${taken.getFullYear()}, ${two(taken.getHours())}:${two(taken.getMinutes())}`;
+  const wall = (taken: Date) => `${taken.getUTCDate()} ${MONTHS[taken.getUTCMonth()]} ${taken.getUTCFullYear()}, ${two(taken.getUTCHours())}:${two(taken.getUTCMinutes())}`;
+  const zone = /^([+-])([0-9]{2})([0-9]{2})$/u.exec(backup.zone ?? "");
+  // Minutes ahead of UTC: the host's offset, or the engine's own for that moment.
+  const ahead = zone ? Number(`${zone[1]}1`) * (Number(zone[2]) * 60 + Number(zone[3])) : -backup.takenAt.getTimezoneOffset();
+  const when = wall(new Date(backup.takenAt.getTime() + ahead * 60_000));
   const rollbackShort = room !== undefined && room.freeBytes < room.rollbackNeedsBytes;
   return [
     "Update Orbit\n\n",
     row("Folder", folder),
     row("Installed", `${installed.version}  (build ${installed.digest})`),
     row("Update to", `${target.version}  (build ${target.digest})`),
-    row("Backup", `${backup.path}  (taken ${when})`),
+    row("Backup", `${backup.path}  (taken ${unknown ? "at an unknown time" : when})`),
     rollbackShort
       ? `  If the update had to be rolled back, about ${formatBackupSize(room.rollbackNeedsBytes - room.freeBytes)} more would be needed here; the rollback would then stop and say what to do instead.\n`
       : "",
@@ -634,7 +640,7 @@ export function resumeReviewText(
     "stopped. No new backup is taken: the one above was taken and checked before\n",
     "that update changed anything. If this run fails or is stopped, it asks before\n",
     "it restores that backup, because anything Orbit stored after\n",
-    `${when} would be lost.\n\n`,
+    `${unknown ? "that backup was taken" : when} would be lost.\n\n`,
   ].join("");
 }
 
@@ -1022,7 +1028,7 @@ async function runInstallSteps(context: InstallContext, dependencies: InstallDep
         terminal.write(`\n${forwardReviewText(folder, installed, target, backupDir, context.backupRoom)}`);
       } else if (context.resume !== undefined) {
         const resumed = { version: context.resume.fromVersion, digest: context.resume.fromDigest };
-        terminal.write(`\n${resumeReviewText(folder, resumed, target, { path: context.resume.backupPath, takenAt: context.resume.backupTakenAt }, context.backupRoom)}`);
+        terminal.write(`\n${resumeReviewText(folder, resumed, target, { path: context.resume.backupPath, takenAt: context.resume.backupTakenAt, zone: context.resume.backupZone }, context.backupRoom)}`);
       } else if (configurePlan) {
         const was = (now: string, before: string) => (now === before ? `${now}  (unchanged)` : `${now}  (was ${before})`);
         const scannerName = (choice: ScannerChoice | undefined) => (choice === "off" ? "ClamAV off" : "ClamAV on");

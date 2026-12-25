@@ -514,8 +514,7 @@ variables:
   # the content, so both registries serve the same bytes.
   ORBIT_BASE_IMAGE_REGISTRY: registry.tomlawson.io/ai
   # build_launcher's job image (ADR-0031 #3): at least the Go version in
-  # launcher/pin.json's go.mod (go 1.27.4 at the pin this repository
-  # currently carries, v0.4.7). 1.27.3 fixes CVE-2026-111943 (crypto/x509 refuses the
+  # the go.mod of the launcher commit launcher/pin.json names. 1.27.3 fixes CVE-2026-111943 (crypto/x509 refuses the
   # compromised eMudhra intermediates), so the launcher binary built here
   # does not trust certificates forged with them (ai/orbit-launcher#280).
   # A pin bump to a launcher release needing a newer Go needs this bumped
@@ -6587,7 +6586,8 @@ install_bootstrap_latest:
 #                       evidence. Environment scope `ci-read-tokens` (owner,
 #                       2026-10-28), as are ORBIT_BASE_IMAGE_PULL_USER/_TOKEN:
 #                       only the jobs declaring that environment -- classify,
-#                       build_image, release_readiness (owner 50a, #1860)
+#                       build_image, build_image_release, release_readiness
+#                       (owner 50a, #1860), hotfix_tag_free
 #                       and signing_image_age -- receive them;
 #                       scripts/gitlab-ci-lanes.test.mjs keeps that list
 #                       and the readers equal.

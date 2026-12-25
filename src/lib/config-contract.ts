@@ -581,9 +581,10 @@ export function evaluateReadiness(
   appManaged("imap");
 
   const pushPresent = isSet(record, "VAPID_SUBJECT");
+  // The app works the public key out of the private one (#2055), so
+  // VAPID_PUBLIC_KEY is only a record and is not asked for (#1990).
   const pushReady =
     isSet(record, "VAPID_SUBJECT") &&
-    isSet(record, "VAPID_PUBLIC_KEY") &&
     exactlyOneSet(record, "VAPID_PRIVATE_KEY", "VAPID_PRIVATE_KEY_FILE");
   optional("push", pushReady, pushPresent);
 

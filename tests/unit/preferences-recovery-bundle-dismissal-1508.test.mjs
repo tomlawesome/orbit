@@ -87,12 +87,15 @@ beforeEach(() => {
 });
 
 describe("PUT /api/preferences recoveryBundleWarningDismissedAt", () => {
-  it("accepts an ISO timestamp, stores that instant, and answers it in the saved preference", async () => {
+  it("accepts an ISO timestamp, stores the server's time for it (#1990 W-S1), and answers that in the saved preference", async () => {
     const { writes } = stubDatabase();
+    const before = Date.now();
     const response = await put(whole({ recoveryBundleWarningDismissedAt: DISMISSED_AT }));
     expect(response.status).toBe(200);
-    expect(iso(writes[0].recoveryBundleWarningDismissedAt)).toBe(DISMISSED_AT);
-    expect(iso((await response.json()).preference.recoveryBundleWarningDismissedAt)).toBe(DISMISSED_AT);
+    const stored = Date.parse(iso(writes[0].recoveryBundleWarningDismissedAt));
+    expect(stored).toBeGreaterThanOrEqual(before);
+    expect(stored).toBeLessThanOrEqual(Date.now());
+    expect(iso((await response.json()).preference.recoveryBundleWarningDismissedAt)).toBe(new Date(stored).toISOString());
   });
 
   it("leaves a stored dismissal alone when the body does not carry it: not written", async () => {

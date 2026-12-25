@@ -79,9 +79,10 @@ export const stepUpReturnOf = (action) => {
 
 /** What a sign-in method refusal means in the block's own words, from the bounded code. */
 /** @param {unknown} error */
-export function methodWords(error) {
+export function methodWords(error, hasPassword = true) {
   const code = /** @type {{ code?: string, message?: string }} */ (error)?.code;
-  if (code === "recent_authentication_required") return "that isn't your current password — nothing was changed";
+  /* #1990 R4: with no password none was typed, so none can be wrong: the server's own words. */
+  if (code === "recent_authentication_required") return hasPassword ? "that isn't your current password — nothing was changed" : wordsOf(error);
   if (code === "too_many_attempts") return "too many attempts at once; try again shortly";
   if (code === "password_rejected") return wordsOf(error, "that password was refused");
   if (code === "link_last_method") return "keep at least one way to sign in: add another method before removing this one";

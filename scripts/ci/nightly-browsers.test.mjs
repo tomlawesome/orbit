@@ -607,8 +607,42 @@ describe("report on a preview -> dev back-merge (#2066)", () => {
     const api = await start({ failedJobs });
     const result = await run(["report"], mergeRequest(api));
     expect(result.code, result.err).toBe(0);
-    expect(seen.created.title).toBe("Browser suites failed on the preview \u2192 dev back-merge");
+    expect(seen.created.title).toBe("Jobs failed on the preview \u2192 dev back-merge");
     expect(seen.created.title).not.toBe(ISSUE_TITLE);
+  });
+
+  // #1990 (G/D-R4): the alarm is raised for any failed job, so it does not say
+  // "Browser suites". The failed jobs are listed as before.
+  it("says jobs failed, not browser suites, when a non-browser job failed, and still lists it", async () => {
+    const lintJob = { id: 12, name: "lint_scripts", failure_reason: "script_failure", web_url: "https://gitlab.example.test/job/12", allow_failure: false };
+    const api = await start({ failedJobs: [lintJob] });
+    const result = await run(["report"], mergeRequest(api));
+    expect(result.code, result.err).toBe(0);
+    expect(seen.created.title).not.toMatch(/browser suites/iu);
+    expect(seen.created.description).not.toMatch(/browser suites/iu);
+    expect(seen.created.title).toContain("Jobs failed on the preview \u2192 dev back-merge");
+    expect(seen.created.description).toContain("Jobs failed on the preview \u2192 dev back-merge");
+    expect(seen.created.description).toContain("`lint_scripts`");
+  });
+
+  // #1990 (G/D-F1): outside a merge request pipeline CI_MERGE_REQUEST_SOURCE_BRANCH_SHA
+  // is not set; the report then names CI_COMMIT_SHA.
+  it.each([
+    ["unset", undefined],
+    ["empty", ""],
+  ])("names CI_COMMIT_SHA as the head commit when CI_MERGE_REQUEST_SOURCE_BRANCH_SHA is %s", async (_name, value) => {
+    const api = await start({ failedJobs });
+    const result = await run(["report"], mergeRequest(api, { CI_MERGE_REQUEST_SOURCE_BRANCH_SHA: value, CI_COMMIT_SHA: OTHER_SHA }));
+    expect(result.code, result.err).toBe(0);
+    expect(seen.created.description).toContain(OTHER_SHA.slice(0, 12));
+    expect(seen.created.description).not.toContain("undefined");
+  });
+
+  it("prefers CI_MERGE_REQUEST_SOURCE_BRANCH_SHA over CI_COMMIT_SHA when both are set", async () => {
+    const api = await start({ failedJobs });
+    await run(["report"], mergeRequest(api, { CI_COMMIT_SHA: OTHER_SHA }));
+    expect(seen.created.description).toContain(SHA.slice(0, 12));
+    expect(seen.created.description).not.toContain(OTHER_SHA.slice(0, 12));
   });
 
   it("names the merge request (iid and link) and its head commit, lists the failed jobs, and has no promotion sentence", async () => {
