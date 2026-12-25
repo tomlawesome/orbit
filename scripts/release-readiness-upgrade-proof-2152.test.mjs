@@ -1029,6 +1029,16 @@ describe("upgrade-proof: a hotfix merged into preview", () => {
     expect(result.message).toContain(`no push pipeline of ${HOTFIX_BRANCH} at ${twelve(shapes.HF)}`);
   });
 
+  // `git push -o ci.skip`, which restores a deleted branch for a retry, leaves a `skipped` pipeline at the same commit.
+  it("reads past a newer push pipeline that ran nothing, but not past a newer one that failed", async () => {
+    const state = mergedWorld();
+    state.pipeline(HOTFIX_PIPELINE + 60, shapes.HF, HOTFIX_BRANCH, "push", "skipped");
+    const { message } = await expectPass(state);
+    expect(message).toContain(`pipeline ${HOTFIX_PIPELINE}`);
+    const result = await failsAfter((other) => other.pipeline(HOTFIX_PIPELINE + 60, shapes.HF, HOTFIX_BRANCH, "push", "failed"), hotfixOptions());
+    expect(result.message).toContain(`pipeline ${HOTFIX_PIPELINE + 60}`);
+  });
+
   it.each([
     ["missing", (state) => state.jobs.delete(SIGN_JOB)],
     ["failed", (state) => Object.assign(state.jobs.get(SIGN_JOB), { status: "failed" })],
