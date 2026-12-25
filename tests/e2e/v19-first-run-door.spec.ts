@@ -1,7 +1,7 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Browser } from "@playwright/test";
 import { claimCodeFromLog, claimInstanceAsAdministrator, stackLog } from "./support/bootstrap";
 import { bodyClassAdds, bodyClassOrder, bodyClassSeen, witnessBodyClasses } from "./support/arrival";
-import { householdRegister } from "./support/households";
+import { cleanupHousehold, householdRegister, sessionHeaders } from "./support/households";
 import { workerAccount } from "./support/worker-identity";
 import { resetDatabaseBetweenSpecFiles } from "./support/database";
 import { signIn } from "./support/signed-in";
@@ -36,7 +36,8 @@ resetDatabaseBetweenSpecFiles();
  * unnecessary: within this file the identity is still the only guarantee.
  */
 
-const OWN_SYSTEM = `Doorstep's Own ${Date.now()}`;
+/** One name per attempt (set in the test, from the retry number), so a retry never meets the previous attempt's household by name. */
+let ownSystem = "";
 const households = householdRegister();
 let seeded = false;
 
@@ -146,9 +147,41 @@ test.afterAll(async ({ browser }) => {
   }
 });
 
-test("a fresh sign-in returned to /home meets the arrival, not the item form", async ({ page, request }) => {
+/**
+ * A CLEAN START FOR EVERY ATTEMPT. When an attempt's afterAll does not finish
+ * (nightly 8382, job 100605: the WebKit network process died inside the
+ * sweep), its household stays with the account, and the retry's sign-in is
+ * rightly sent to /home, not the arrival. The tracked sweep cannot help: the
+ * register died with the worker. So, before the test's own steps, read the
+ * doorstep account's households as that account and remove each one as the
+ * worker administrator (the hard delete is an instance-admin power).
+ */
+async function removeDoorstepLeftovers(browser: Browser) {
+  const doorContext = await browser.newContext({ ignoreHTTPSErrors: true });
+  const adminContext = await browser.newContext({ ignoreHTTPSErrors: true });
+  try {
+    const door = await doorContext.newPage();
+    await signIn(door, { account: workerAccount("doorstep") });
+    const read = await door.request.get("/api/workspace", { maxRetries: 2 });
+    if (!read.ok()) throw new Error(`the doorstep account's households could not be read (${read.status()})`);
+    const { workspace } = (await read.json()) as { workspace: { households: { id: string; name: string }[] } };
+    if (workspace.households.length === 0) return;
+
+    const admin = await adminContext.newPage();
+    await signIn(admin);
+    const headers = await sessionHeaders(admin);
+    for (const household of workspace.households) await cleanupHousehold(admin, headers, household.id, household.name);
+  } finally {
+    await doorContext.close();
+    await adminContext.close();
+  }
+}
+
+test("a fresh sign-in returned to /home meets the arrival, not the item form", async ({ page, browser, request }) => {
   test.skip(!(await providerConfigured(request)), "signs in through the identity provider");
   test.setTimeout(120_000);
+  ownSystem = `Doorstep's Own ${Date.now()} r${test.info().retry}`;
+  await removeDoorstepLeftovers(browser);
 
   /* THE WHOLE POINT: a signed-out visit to /home is exactly what carries this
      returnTo (hooks.server.js's OPEN_ROUTES gate, then the login route's own
@@ -173,7 +206,7 @@ test("a fresh sign-in returned to /home meets the arrival, not the item form", a
   /* THE CREATE, through the drawer itself -- not the seam -- because the
      point of this spec is that a first-timer returned to /home reaches this
      UI at all. */
-  await page.fill("#hhname", OWN_SYSTEM);
+  await page.fill("#hhname", ownSystem);
   /* #862 round 3: the act reads `Create`, one word, and no longer grows with
      the typed name — the owner's ratified rule, so what is asserted is that
      the button is armed by a name, not that it repeats one. */
@@ -190,7 +223,7 @@ test("a fresh sign-in returned to /home meets the arrival, not the item form", a
      the door handed a first-timer on, the same promise its own returnTo made
      and, before #840, never kept. */
   await expect(page).toHaveURL(/\/home$/, { timeout: 30_000 });
-  await expect(page.locator("#dial-name")).toHaveText(OWN_SYSTEM);
+  await expect(page.locator("#dial-name")).toHaveText(ownSystem);
 
   /* The server's own account of it: one system, theirs, with the answers the
      drawer asked for. */
@@ -204,7 +237,7 @@ test("a fresh sign-in returned to /home meets the arrival, not the item form", a
   });
   expect(workspace.households).toHaveLength(1);
   expect(workspace.households[0]).toMatchObject({
-    name: OWN_SYSTEM,
+    name: ownSystem,
     canManage: true,
     onboardingComplete: true,
     timezone: zone,

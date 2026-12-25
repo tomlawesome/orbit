@@ -105,3 +105,10 @@ resolved image (ADR-0019). A fresh install is both cheaper and more faithful.
   used, so the difference is bounded.
 - **R6** The OIDC shape proves that OIDC configuration survives the update,
   not OIDC sign-in, which needs a browser and is out of scope.
+
+## Note, 2026-12-24 (#2152)
+
+Decision 7 (the skip rule) is replaced by
+[ADR-0053](0053-upgrade-cells-stand-on-earlier-pass.md): a cell skips only on
+a verified pass with the same content key, not when a list of paths is
+unchanged. The other decisions stand.

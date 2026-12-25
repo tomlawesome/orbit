@@ -1,11 +1,16 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
 
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { FAST_GATES, realLookups, runReadiness } from "./release-readiness.mjs";
+import { UPGRADE_CELLS } from "./ci/upgrade-cell-key.mjs";
+// A namespace import, so a missing constant fails its own test, not the whole file.
+import * as readiness from "./release-readiness.mjs";
+
+const { FAST_GATES, realLookups, runReadiness } = readiness;
 
 /*
  * The real lookups behind scripts/release-readiness.mjs (#1860), run against
@@ -14,40 +19,6 @@ import { FAST_GATES, realLookups, runReadiness } from "./release-readiness.mjs";
  */
 const root = mkdtempSync(join(tmpdir(), "release-readiness-lookups-test-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
-
-const GUIDE = [
-  "# Releasing",
-  "",
-  "## What you do, in short",
-  "",
-  "To ship a stable release:",
-  "",
-  "1. Open the promotion into preview.",
-  "2. Accept the release on the preview.",
-  "   More words about step two.",
-  "3. Update the roadmap.",
-  "",
-  "## The rest",
-  "",
-  "1. Not a step of the short list.",
-  "",
-].join("\n");
-
-const VERSION = "v0.3.9";
-
-function recordText({ blob, version = VERSION, signoff = "Ada Agent", steps } = {}) {
-  const lines = steps ?? ["step 1: after-merge", "step 2: done: https://example.test/job/1", "step 3: not-needed: owner decision 2026-11-16"];
-  return [
-    `version: ${version}`,
-    `guide-blob: ${blob}`,
-    "guide-commit: 0000000000000000000000000000000000000000",
-    "",
-    ...lines,
-    "",
-    ...(signoff === null ? [] : [`Signed-off-by: ${signoff}`]),
-    "",
-  ].join("\n");
-}
 
 function git(dir, args, env = {}) {
   const result = spawnSync("git", args, {
@@ -85,22 +56,10 @@ function commit(dir, message, { trailer, author } = {}) {
   return git(dir, ["rev-parse", "HEAD"]);
 }
 
-const blobOf = (dir) => git(dir, ["rev-parse", "HEAD:docs/releasing.md"]);
-
-// A repo holding the guide and a record for VERSION, committed as `options` say.
-function repoWithRecord({ record = {}, commitOptions = { trailer: "Ada Agent" } } = {}) {
-  const dir = newRepo();
-  write(dir, "docs/releasing.md", GUIDE);
-  commit(dir, "guide");
-  write(dir, `docs/releases/${VERSION}.md`, recordText({ blob: blobOf(dir), ...record }));
-  commit(dir, "record", commitOptions);
-  return dir;
-}
-
 const lookupsFor = (dir, target = "preview") => realLookups({ repoDir: dir, target, remote: "origin" });
 
 const savedEnv = {};
-const ENV_NAMES = ["CI_MERGE_REQUEST_SOURCE_BRANCH_SHA", "CI_COMMIT_SHA", "CI_API_V4_URL", "CI_PROJECT_ID", "CI_JOB_TOKEN", "ORBIT_REUSE_TOKEN", "GITLAB_TOKEN"];
+const ENV_NAMES = ["CI_MERGE_REQUEST_SOURCE_BRANCH_SHA", "CI_COMMIT_SHA", "CI_API_V4_URL", "CI_PROJECT_ID", "CI_SERVER_URL", "CI_JOB_TOKEN", "ORBIT_REUSE_TOKEN", "GITLAB_TOKEN"];
 beforeEach(() => {
   for (const name of ENV_NAMES) {
     savedEnv[name] = process.env[name];
@@ -115,105 +74,436 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("guideSteps", () => {
-  it("lists the numbered steps under 'What you do, in short' only", async () => {
-    const dir = repoWithRecord();
-    expect((await lookupsFor(dir).guideSteps()).map(String)).toEqual(["1", "2", "3"]);
+// --- the release record, through agent-infra's shared check (#2160) ------------
+
+const VERSION = "v0.3.9";
+const RECORD = `docs/releases/${VERSION}.md`;
+const SCRIPT_PATH = "scripts/release-record/release-record.sh";
+// An unchanged copy of agent-infra's script, for these tests only.
+const SHARED_SCRIPT = readFileSync(new URL("./test-support/fixtures/release-record.sh", import.meta.url), "utf8");
+const JOB_TOKEN = "fake-job-word";
+const API_TOKEN = "fake-api-word";
+const REUSE_TOKEN = "fake-reuse-word";
+// Each starts many git processes; the host may be busy.
+const RECORD_TIMEOUT = 60_000;
+
+const GUIDE = ["# R", "", "## What you do, in short", "", "1. a", "2. b", "", "## Rest", ""].join("\n");
+
+/** The spec's good case: a guide and a record, both committed by Ada. Each option changes one thing. */
+function goodRepo({ record = true, version = VERSION, step1 = "step 1: done: job 12", step2 = true, author = "Ada", trailer = "Ada" } = {}) {
+  const dir = newRepo();
+  write(dir, "docs/releasing.md", GUIDE);
+  commit(dir, "guide", { author: "Ada" });
+  if (!record) return dir;
+  const lines = [
+    `version: ${version}`,
+    `guide-blob: ${git(dir, ["rev-parse", "HEAD:docs/releasing.md"])}`,
+    `guide-commit: ${git(dir, ["rev-parse", "HEAD"])}`,
+    "",
+    step1,
+    ...(step2 ? ["step 2: after-merge"] : []),
+    "",
+    "Signed-off-by: Ada",
+    "",
+  ];
+  write(dir, RECORD, lines.join("\n"));
+  commit(dir, "record", { author, trailer });
+  return dir;
+}
+
+function blobIdOf(text) {
+  const result = spawnSync("git", ["hash-object", "--no-filters", "--stdin"], { input: text, encoding: "utf8" });
+  if (result.status !== 0) throw new Error(`git hash-object: ${result.stderr}`);
+  return result.stdout.trim();
+}
+
+/** A repository standing in for ai/agent-infra, holding `text` as the shared script. */
+function agentInfra(text = SHARED_SCRIPT) {
+  const dir = newRepo();
+  write(dir, SCRIPT_PATH, text);
+  const sha = commit(dir, "the shared script");
+  return { gitUrl: pathToFileURL(dir).href, commit: sha, blob: blobIdOf(text) };
+}
+
+/** The CI route: a job token, and a git repository to fetch from. */
+function ciRoute(sharedCheck = agentInfra()) {
+  process.env.CI_JOB_TOKEN = JOB_TOKEN;
+  return sharedCheck;
+}
+
+/** The local route: no job token, a GitLab-style remote on a made-up host, and the files API stubbed. */
+function localRoute(dir, { status = 200, content = SHARED_SCRIPT, blob = blobIdOf(SHARED_SCRIPT), token = API_TOKEN } = {}) {
+  git(dir, ["remote", "set-url", "origin", "https://gitlab.made-up.example/ai/orbit.git"]);
+  if (token) process.env.GITLAB_TOKEN = token;
+  const body = { file_path: SCRIPT_PATH, encoding: "base64", content: Buffer.from(content).toString("base64"), blob_id: blob };
+  const requests = stubFetch(async () => ({ ok: status === 200, status, headers: new Headers(), json: async () => (status === 200 ? body : { message: "refused" }) }));
+  return { requests, sharedCheck: { gitUrl: "https://git.made-up.invalid/never-asked.git", commit: "c".repeat(40), blob } };
+}
+
+function stubFetch(answer) {
+  const requests = [];
+  vi.stubGlobal("fetch", async (input, init = {}) => {
+    requests.push({ url: new URL(String(input)), init });
+    return answer();
   });
-  it("rejects when the guide has no such section", async () => {
-    const dir = newRepo();
-    write(dir, "docs/releasing.md", "# Releasing\n\nNothing here.\n");
-    commit(dir, "guide");
-    await expect(lookupsFor(dir).guideSteps()).rejects.toThrow();
+  return requests;
+}
+
+const recordLookups = (dir, sharedCheck) => realLookups({ repoDir: dir, target: "main", remote: "origin", sharedCheck });
+const verdictOf = (dir, sharedCheck) => recordLookups(dir, sharedCheck).releaseRecord(VERSION);
+
+/** The whole readiness report for `main`, everything else ready, with the real record lookup. */
+async function reportWith(dir, sharedCheck) {
+  const ready = join(root, `ready-${counter++}`);
+  write(ready, "CHANGELOG.md", "# Changelog\n\n## Unreleased\n\n## [0.3.9] - 2026-11-16\n\n### Added\n\n- A thing (#1).\n");
+  write(ready, "src/release-notes/index.ts", 'import { notes as v0_3_9 } from "./v0.3.9";\nexport const releaseNotes: ReleaseNotes[] = [v0_3_9];\n');
+  write(ready, "src/release-notes/v0.3.9.ts", 'export const notes = { version: "v0.3.9" };\n');
+  const lookups = {
+    version: async () => VERSION,
+    tagExists: async () => false,
+    releaseRecord: recordLookups(dir, sharedCheck).releaseRecord,
+    mainTreeEqualsPreview: async () => true,
+    ghcrImage: async () => ({ shaTag: true, previewTag: true, handoff: true }),
+    evidenceAgeDays: async () => 2,
+    upgradeProof: async () => ({ cells: UPGRADE_CELLS.map(({ name }) => ({ name, ok: true, reason: "" })) }),
+  };
+  return runReadiness({ target: "main", repoDir: ready, lookups });
+}
+
+/** The lookup throws, the check reports "could not check", the release is not ready. Returns the error's message. */
+async function couldNotCheck(dir, sharedCheck) {
+  const outcome = await verdictOf(dir, sharedCheck).then((value) => ({ value }), (error) => ({ error }));
+  expect(outcome.error, `the lookup must throw; it returned ${JSON.stringify(outcome.value)}`).toBeInstanceOf(Error);
+  const report = await reportWith(dir, sharedCheck);
+  const result = report.results.find((r) => r.id === "release-record");
+  expect(result.ok).toBe(false);
+  expect(result.message).toMatch(/^could not check: /u);
+  expect(report.ok).toBe(false);
+  expect(report.results.filter((r) => !r.ok).map((r) => r.id)).toEqual(["release-record"]);
+  return outcome.error.message;
+}
+
+describe("the shared release-record check's pin (#2160)", () => {
+  it("names the reviewed commit and blob, and the test copy of the script is that blob", () => {
+    expect(readiness.RELEASE_RECORD_COMMIT).toBe("351f757fd207c086d6ef6545a78aa1e1fc44f207");
+    expect(readiness.RELEASE_RECORD_BLOB).toBe("38ee6adafd153bfe61859e7700389a828976395f");
+    expect(blobIdOf(SHARED_SCRIPT)).toBe(readiness.RELEASE_RECORD_BLOB);
+  });
+
+  it("writes each value once in release-readiness.mjs, so a pin cannot move in one place only", () => {
+    const text = readFileSync(new URL("./release-readiness.mjs", import.meta.url), "utf8");
+    for (const value of ["351f757fd207c086d6ef6545a78aa1e1fc44f207", "38ee6adafd153bfe61859e7700389a828976395f"]) {
+      expect(text.split(value).length - 1, value).toBe(1);
+    }
   });
 });
 
-describe("guideCommit and the record's guide pin", () => {
-  it("matches the blob the record names", async () => {
-    const dir = repoWithRecord();
-    const lookups = lookupsFor(dir);
-    const record = await lookups.releaseRecord(VERSION);
-    expect(record.guideCommit).toBe(await lookups.guideCommit());
-    expect(record.guideCommit).toBe(blobOf(dir));
+describe("releaseRecord, through the real shared script (#2160)", { timeout: RECORD_TIMEOUT }, () => {
+  it("T1: accepts a complete, signed record with the script's own line, and the release is ready", async () => {
+    const dir = goodRepo();
+    const shared = ciRoute();
+    const verdict = await verdictOf(dir, shared);
+    expect(verdict.ok).toBe(true);
+    expect(verdict.message).toContain("v0.3.9 is complete: 2 steps, 1 after the merge");
+    expect(verdict.message).not.toContain("release-record: ");
+    expect((await reportWith(dir, shared)).results.filter((r) => !r.ok)).toEqual([]);
   });
-  it("no longer matches after the guide is edited", async () => {
-    const dir = repoWithRecord();
-    write(dir, "docs/releasing.md", `${GUIDE}\nAn extra sentence.\n`);
-    commit(dir, "edit guide");
-    const lookups = lookupsFor(dir);
-    const record = await lookups.releaseRecord(VERSION);
-    expect(record.guideCommit).not.toBe(await lookups.guideCommit());
+
+  it.each([
+    ["T2: no record file", { record: false }, "docs/releases/v0.3.9.md does not exist at this commit"],
+    ["T3: a step left out", { step2: false }, "step 2: missing"],
+    ["T5: committed by someone else", { author: "Bob" }, "is not the author of the commit that last changed the record"],
+    ["T6: no trailer on the commit", { trailer: null }, "must end with the trailer Signed-off-by: Ada"],
+    ["T7: another release's version", { version: "v0.3.8" }, "is not this release"],
+  ])("%s is refused with the script's reason", async (_name, change, reason) => {
+    const verdict = await verdictOf(goodRepo(change), ciRoute());
+    expect(verdict.ok).toBe(false);
+    expect(verdict.message).toContain(reason);
+    expect(verdict.message).not.toContain("release-record: ");
   });
-  it("still matches after a commit that does not change the guide", async () => {
-    const dir = repoWithRecord();
-    write(dir, "other.txt", "x\n");
-    commit(dir, "unrelated");
-    const lookups = lookupsFor(dir);
-    expect((await lookups.releaseRecord(VERSION)).guideCommit).toBe(await lookups.guideCommit());
+
+  // ai/agent-infra#261: a step line that is bulleted, indented or hidden behind a blank was not judged,
+  // and evidence of nothing but a Unicode space counted as evidence.
+  it.each([
+    ["a bulleted step line", "- step 1: done: job 12"],
+    ["an indented step line", "  step 1: done: job 12"],
+    ["a step line behind a no-break space", "\u00a0step 1: done: job 12"],
+    ["a numbered-list step line", "1. step 1: done: job 12"],
+  ])("T32: %s is refused, asking for the first column", async (_name, step1) => {
+    const verdict = await verdictOf(goodRepo({ step1 }), ciRoute());
+    expect(verdict.ok).toBe(false);
+    expect(verdict.message).toContain("write step lines in the first column");
+  });
+
+  it.each([
+    ["an em space", "\u2003"],
+    ["an ideographic space", "\u3000"],
+    ["a thin space", "\u2009"],
+  ])("T33: evidence of only %s is refused as missing", async (_name, blank) => {
+    const verdict = await verdictOf(goodRepo({ step1: `step 1: done: ${blank}` }), ciRoute());
+    expect(verdict.ok).toBe(false);
+    expect(verdict.message).toContain("step 1");
+  });
+
+  it("T4: a guide edited after the record was written is refused, naming the new blob id", async () => {
+    const dir = goodRepo();
+    write(dir, "docs/releasing.md", `${GUIDE}\nMore.\n`);
+    commit(dir, "edit the guide", { author: "Ada" });
+    const verdict = await verdictOf(dir, ciRoute());
+    expect(verdict.ok).toBe(false);
+    expect(verdict.message).toContain("the guide changed after the record was written");
+    expect(verdict.message).toContain(git(dir, ["rev-parse", "HEAD:docs/releasing.md"]));
+  });
+
+  it("T8: two problems are both reported, joined with '; ', not only the first or the last", async () => {
+    const verdict = await verdictOf(goodRepo({ step2: false, version: "v0.3.8" }), ciRoute());
+    expect(verdict).toEqual({
+      ok: false,
+      message: "version: v0.3.8 is not this release: write version: v0.3.9; step 2: missing: add a step 2 line",
+    });
+  });
+
+  it("T9: reads the merge request's source commit, then the pipeline's commit, and only then HEAD", async () => {
+    const dir = goodRepo();
+    const good = git(dir, ["rev-parse", "HEAD"]);
+    rmSync(join(dir, RECORD));
+    const deleted = commit(dir, "delete the record", { author: "Ada" });
+    const shared = ciRoute();
+    expect((await verdictOf(dir, shared)).ok, "HEAD has no record").toBe(false);
+    process.env.CI_COMMIT_SHA = good;
+    expect((await verdictOf(dir, shared)).ok, "CI_COMMIT_SHA").toBe(true);
+    process.env.CI_COMMIT_SHA = deleted;
+    process.env.CI_MERGE_REQUEST_SOURCE_BRANCH_SHA = good;
+    expect((await verdictOf(dir, shared)).ok, "the source commit").toBe(true);
   });
 });
 
-describe("releaseRecord", () => {
-  it("parses a committed, signed record", async () => {
-    const dir = repoWithRecord();
-    const record = await lookupsFor(dir).releaseRecord(VERSION);
-    expect(record.exists).toBe(true);
-    expect(record.signed).toBe(true);
-    expect(record.steps.map(String)).toEqual(["1", "2", "3"]);
-  });
-  it("says the record does not exist when none is committed for the version", async () => {
-    const dir = repoWithRecord();
-    const record = await lookupsFor(dir).releaseRecord("v0.4.0");
-    expect(record.exists).toBe(false);
-    expect(record.signed).toBe(false);
-  });
-  it("leaves out a step whose evidence is empty or a placeholder", async () => {
-    const dir = repoWithRecord({
-      record: { steps: ["step 1: after-merge", "step 2: done: <link or job id>", "step 3: done:"] },
-    });
-    const record = await lookupsFor(dir).releaseRecord(VERSION);
-    expect(record.steps.map(String)).toEqual(["1"]);
-  });
-  it("leaves out a step with an unknown status", async () => {
-    const dir = repoWithRecord({ record: { steps: ["step 1: after-merge", "step 2: maybe", "step 3: after-merge"] } });
-    expect((await lookupsFor(dir).releaseRecord(VERSION)).steps.map(String)).toEqual(["1", "3"]);
+describe("the shared check fails closed when it cannot be fetched, verified or trusted (#2160)", { timeout: RECORD_TIMEOUT }, () => {
+  // A script that is harmless as pinned and, with one byte changed, leaves a marker when run.
+  function tampered() {
+    const marker = join(root, `marker-${counter++}`);
+    const pinned = `#!/bin/sh\n#: > '${marker}'\nexit 0\n`;
+    const altered = pinned.replace("\n#:", "\n :");
+    expect(Buffer.byteLength(altered)).toBe(Buffer.byteLength(pinned));
+    return { marker, pinned, altered };
+  }
+
+  it("T10: the CI route cannot reach the repository: names it, the commit and the job token, and does not try the API", async () => {
+    process.env.GITLAB_TOKEN = API_TOKEN;
+    process.env.ORBIT_REUSE_TOKEN = REUSE_TOKEN;
+    const requests = stubFetch(async () => ({ ok: false, status: 500, headers: new Headers(), json: async () => ({}) }));
+    const sharedCheck = ciRoute({ ...agentInfra(), gitUrl: pathToFileURL(join(root, "no-such-repository")).href });
+    const message = await couldNotCheck(goodRepo(), sharedCheck);
+    for (const part of ["ai/agent-infra", sharedCheck.commit, "job token", "ai/orbit"]) expect(message).toContain(part);
+    expect(requests).toEqual([]);
   });
 
-  describe("sign-off", () => {
-    it("is signed when the line equals the author name and a Signed-off-by trailer", async () => {
-      const dir = repoWithRecord({ commitOptions: { trailer: "Ada Agent" } });
-      expect((await lookupsFor(dir).releaseRecord(VERSION)).signed).toBe(true);
+  it("T11: the pinned commit is not in the repository", async () => {
+    const sharedCheck = ciRoute({ ...agentInfra(), commit: "1".repeat(40) });
+    const message = await couldNotCheck(goodRepo(), sharedCheck);
+    expect(message).toContain("ai/agent-infra");
+    expect(message).toContain("1".repeat(40));
+  });
+
+  it("T12: a script altered by one byte is not run on the CI route", async () => {
+    const { marker, pinned, altered } = tampered();
+    const infra = agentInfra(altered);
+    const message = await couldNotCheck(goodRepo(), ciRoute({ ...infra, blob: blobIdOf(pinned) }));
+    for (const part of ["ai/agent-infra", infra.commit, blobIdOf(pinned), blobIdOf(altered)]) expect(message).toContain(part);
+    expect(existsSync(marker)).toBe(false);
+    // The marker is a real witness: pinned as it is, the same script runs and leaves it.
+    await couldNotCheck(goodRepo(), ciRoute(infra));
+    expect(existsSync(marker)).toBe(true);
+  });
+
+  it("T13: a local run without GITLAB_TOKEN says what to set, and never borrows ORBIT_REUSE_TOKEN", async () => {
+    const dir = goodRepo();
+    const { requests, sharedCheck } = localRoute(dir, { token: null });
+    process.env.ORBIT_REUSE_TOKEN = REUSE_TOKEN;
+    const message = await couldNotCheck(dir, sharedCheck);
+    for (const part of ["ai/agent-infra", sharedCheck.commit, "GITLAB_TOKEN", "read_api"]) expect(message).toContain(part);
+    expect(requests).toEqual([]);
+  });
+
+  it("T14: the files API answers 404", async () => {
+    const dir = goodRepo();
+    const { sharedCheck } = localRoute(dir, { status: 404 });
+    const message = await couldNotCheck(dir, sharedCheck);
+    for (const part of ["404", "ai/agent-infra", sharedCheck.commit]) expect(message).toContain(part);
+    expect(message).not.toContain(API_TOKEN);
+  });
+
+  it("T15: an altered script is not run on the local route, whatever blob_id the reply claims", async () => {
+    const { marker, pinned, altered } = tampered();
+    const dir = goodRepo();
+    const { sharedCheck } = localRoute(dir, { content: altered, blob: blobIdOf(pinned) });
+    const message = await couldNotCheck(dir, sharedCheck);
+    for (const part of ["ai/agent-infra", sharedCheck.commit, blobIdOf(pinned), blobIdOf(altered)]) expect(message).toContain(part);
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  it.each([
+    ["T16: exits 2 with an error", "echo 'release-record: the made-up fault' >&2\nexit 2\n", ["the made-up fault"]],
+    ["any other exit code", "echo 'release-record: the made-up fault' >&2\nexit 3\n", ["the made-up fault"]],
+    ["killed, even after a success line", "echo 'release-record: v0.3.9 is complete: 2 steps'\nkill -9 $$\n", []],
+    ["T17: exits 0 and prints nothing", "exit 0\n", ["v0.3.9", /no verdict/iu]],
+    ["T18: exits 0 with another release's success line", "echo 'release-record: v9.9.9 is complete: 2 steps, 1 after the merge, signed off by Ada'\nexit 0\n", ["v0.3.9", /no verdict/iu]],
+  ])("%s: could not check, never a pass or a plain refusal", async (_name, body, parts) => {
+    const message = await couldNotCheck(goodRepo(), ciRoute(agentInfra(`#!/bin/sh\n${body}`)));
+    for (const part of parts) expect(message).toEqual(typeof part === "string" ? expect.stringContaining(part) : expect.stringMatching(part));
+  });
+
+  it("exit 1 with no output is a refusal, saying it came without a reason", async () => {
+    const verdict = await verdictOf(goodRepo(), ciRoute(agentInfra("#!/bin/sh\nexit 1\n")));
+    expect(verdict.ok).toBe(false);
+    expect(verdict.message).toMatch(/without a reason/iu);
+  });
+});
+
+describe("the two routes to the shared check, their tokens and what they leave behind (#2160)", { timeout: RECORD_TIMEOUT }, () => {
+  // The header git sends holds the token in base64, so that form counts as the token too.
+  const TOKEN_FORMS = [JOB_TOKEN, API_TOKEN, Buffer.from(`gitlab-ci-token:${JOB_TOKEN}`).toString("base64")];
+  const expectNoToken = (text, where) => {
+    for (const form of TOKEN_FORMS) expect(text.includes(form), `${where} holds a token`).toBe(false);
+  };
+
+  it("T19: a local run asks the files API once, for the pinned commit, with GITLAB_TOKEN and no redirects", async () => {
+    const dir = goodRepo();
+    const { requests, sharedCheck } = localRoute(dir);
+    process.env.ORBIT_REUSE_TOKEN = REUSE_TOKEN;
+    const verdict = await verdictOf(dir, sharedCheck);
+    expect(verdict.ok).toBe(true);
+    expect(verdict.message).toContain("v0.3.9 is complete: 2 steps, 1 after the merge");
+    expect(requests).toHaveLength(1);
+    const [{ url, init }] = requests;
+    expect(url.href).toBe(
+      `https://gitlab.made-up.example/api/v4/projects/ai%2Fagent-infra/repository/files/scripts%2Frelease-record%2Frelease-record.sh?ref=${sharedCheck.commit}`,
+    );
+    expect(new Headers(init.headers).get("PRIVATE-TOKEN")).toBe(API_TOKEN);
+    expect(init.redirect).toBe("error");
+  });
+
+  /** Runs the lookup in its own node process, with a recording git first on PATH, so real stdout and stderr are seen. */
+  function runRecorded(dir, sharedCheck) {
+    const bin = join(root, `bin-${counter++}`);
+    const temp = join(root, `tmp-${counter++}`);
+    mkdirSync(bin);
+    mkdirSync(temp);
+    const realGit = spawnSync("which", ["git"], { encoding: "utf8" }).stdout.trim();
+    const log = (name) => join(bin, `${name}.log`);
+    const wrapper = [
+      "#!/bin/sh",
+      `printf '%s\\n' "$@" >> '${log("args")}'`,
+      `for arg in "$@"; do if [ "$arg" = fetch ]; then env | grep '^GIT_' >> '${log("fetch")}'; echo END >> '${log("fetch")}'; fi; done`,
+      `'${realGit}' "$@"`,
+      "status=$?",
+      // Anything the step left on disk that holds a token.
+      ...TOKEN_FORMS.map((form) => `grep -rlF -e '${form}' '${temp}' >> '${log("files")}' 2> /dev/null`),
+      'exit "$status"',
+      "",
+    ].join("\n");
+    writeFileSync(join(bin, "git"), wrapper, { mode: 0o755 });
+    const code = [
+      `import { realLookups } from ${JSON.stringify(new URL("./release-readiness.mjs", import.meta.url).href)};`,
+      "const { options, version } = JSON.parse(process.argv[1]);",
+      "try { console.log('verdict: ' + JSON.stringify(await realLookups(options).releaseRecord(version))); }",
+      "catch (error) { console.log('threw: ' + error.stack + ' ' + String(error.cause ?? '')); }",
+    ].join("\n");
+    const input = JSON.stringify({ options: { repoDir: dir, target: "main", remote: "origin", sharedCheck }, version: VERSION });
+    const child = spawnSync(process.execPath, ["--input-type=module", "-e", code, "--", input], {
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        PATH: `${bin}:${process.env.PATH}`,
+        TMPDIR: temp,
+        CI_JOB_TOKEN: JOB_TOKEN,
+        GITLAB_TOKEN: API_TOKEN,
+        // The pair the pipeline sets; the token's pair must come after it, not replace it.
+        GIT_CONFIG_COUNT: "1",
+        GIT_CONFIG_KEY_0: "safe.directory",
+        GIT_CONFIG_VALUE_0: "/fake/project/dir",
+      },
     });
-    it("is not signed when the commit has no Signed-off-by trailer", async () => {
-      const dir = repoWithRecord({ commitOptions: {} });
-      expect((await lookupsFor(dir).releaseRecord(VERSION)).signed).toBe(false);
+    const read = (name) => (existsSync(log(name)) ? readFileSync(log(name), "utf8") : "");
+    return { child, args: read("args"), fetches: read("fetch").split("END\n").filter(Boolean), files: read("files") };
+  }
+
+  it.each([
+    ["the good case", () => agentInfra(), "verdict: "],
+    ["an unreachable repository", () => ({ ...agentInfra(), gitUrl: pathToFileURL(join(root, "no-such-repository")).href }), "threw: "],
+  ])("T20: the job token reaches one git fetch by its environment and is seen nowhere else, in %s", (_name, shared, outcome) => {
+    const { child, args, fetches, files } = runRecorded(goodRepo(), shared());
+    expect(child.status, child.stderr).toBe(0);
+    expect(child.stdout).toContain(outcome);
+    // First that the token was there to leak: git's one fetch was handed it.
+    expect(fetches, "git fetch runs").toHaveLength(1);
+    const env = new Map(fetches[0].split("\n").filter(Boolean).map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]));
+    const pairs = Array.from({ length: Number(env.get("GIT_CONFIG_COUNT")) }, (_unused, n) => [env.get(`GIT_CONFIG_KEY_${n}`), env.get(`GIT_CONFIG_VALUE_${n}`)]);
+    expect(pairs[0]).toEqual(["safe.directory", "/fake/project/dir"]);
+    const header = pairs.find(([key]) => /^http\..+\.extraheader$/iu.test(key))?.[1] ?? "";
+    const decoded = Buffer.from(/Basic (\S+)$/iu.exec(header)?.[1] ?? "", "base64").toString("utf8");
+    expect(`${header} ${decoded}`.includes(JOB_TOKEN), "the extra header carries the job token").toBe(true);
+    expect(pairs.find(([key]) => /^http\.(?:.+\.)?followredirects$/iu.test(key))?.[1]).toBe("false");
+    expect(env.get("GIT_TERMINAL_PROMPT")).toBe("0");
+    // And then that it leaked nowhere.
+    expectNoToken(args, "a git argument");
+    expectNoToken(child.stdout, "stdout or the message");
+    expectNoToken(child.stderr, "stderr");
+    expect(files, "files holding a token").toBe("");
+  });
+
+  it("T21: the shared script runs without either token in its environment", async () => {
+    process.env.GITLAB_TOKEN = API_TOKEN;
+    process.env.ORBIT_REUSE_TOKEN = REUSE_TOKEN;
+    const verdict = await verdictOf(goodRepo(), ciRoute(agentInfra("#!/bin/sh\nenv | sed 's/^/release-record: /'\nexit 1\n")));
+    expect(verdict.ok).toBe(false);
+    expect(verdict.message, "the environment is in the message").toContain("PATH=");
+    expectNoToken(verdict.message, "the script's environment");
+    expect(verdict.message).not.toContain(REUSE_TOKEN);
+  });
+
+  describe("T22: leaves no temporary file and does not change the checkout", () => {
+    const state = (dir) => ({
+      remotes: git(dir, ["remote", "-v"]),
+      refs: git(dir, ["for-each-ref"]),
+      shallow: git(dir, ["rev-parse", "--is-shallow-repository"]),
+      files: git(dir, ["status", "--porcelain", "--ignored"]),
+      fetched: existsSync(join(dir, ".git", "FETCH_HEAD")),
     });
-    it("is not signed when the line's name differs from the author name", async () => {
-      const dir = repoWithRecord({ record: { signoff: "Someone Else" }, commitOptions: { trailer: "Someone Else" } });
-      expect((await lookupsFor(dir).releaseRecord(VERSION)).signed).toBe(false);
-    });
-    it("is not signed when the trailer's name differs from the line", async () => {
-      const dir = repoWithRecord({ commitOptions: { trailer: "Someone Else" } });
-      expect((await lookupsFor(dir).releaseRecord(VERSION)).signed).toBe(false);
-    });
-    it("is not signed when the line holds an email, and says why", async () => {
-      const dir = repoWithRecord({
-        record: { signoff: "Ada Agent <ada@example.test>" },
-        commitOptions: { trailer: "Ada Agent <ada@example.test>" },
-      });
-      const record = await lookupsFor(dir).releaseRecord(VERSION);
-      expect(record.signed).toBe(false);
-      expect(JSON.stringify(record.problems ?? [])).toMatch(/email/iu);
-    });
-    it("is not signed when the record has no Signed-off-by line", async () => {
-      const dir = repoWithRecord({ record: { signoff: null } });
-      expect((await lookupsFor(dir).releaseRecord(VERSION)).signed).toBe(false);
-    });
-    it("reads the last commit that touched the record", async () => {
-      const dir = repoWithRecord();
-      write(dir, `docs/releases/${VERSION}.md`, `${recordText({ blob: blobOf(dir) })}\n`);
-      commit(dir, "edit record without a trailer");
-      expect((await lookupsFor(dir).releaseRecord(VERSION)).signed).toBe(false);
+
+    it.each([
+      ["success (T1)", {}, () => agentInfra(), (v) => expect(v.ok).toBe(true)],
+      ["refusal (T2)", { record: false }, () => agentInfra(), (v) => expect(v.ok).toBe(false)],
+      [
+        "error (T10)",
+        {},
+        () => ({ ...agentInfra(), gitUrl: pathToFileURL(join(root, "no-such-repository")).href }),
+        (v) => expect(String(v.threw), JSON.stringify(v)).toContain("ai/agent-infra"),
+      ],
+      [
+        // The witness: the script really was under TMPDIR while it ran.
+        "a script that says where it is",
+        {},
+        () => agentInfra('#!/bin/sh\necho "release-record: ran from $0"\nexit 1\n'),
+        (v, temp) => expect(String(v.message)).toContain(`ran from ${temp}/`),
+      ],
+    ])("after %s", async (_name, change, shared, expectVerdict) => {
+      const dir = goodRepo(change);
+      const sharedCheck = ciRoute(shared());
+      const temp = join(root, `tmp-${counter++}`);
+      mkdirSync(temp);
+      const before = state(dir);
+      const savedTemp = process.env.TMPDIR;
+      process.env.TMPDIR = temp;
+      let verdict;
+      try {
+        verdict = await verdictOf(dir, sharedCheck).catch((error) => ({ threw: error.message }));
+      } finally {
+        process.env.TMPDIR = savedTemp;
+      }
+      expectVerdict(verdict, temp);
+      expect(readdirSync(temp)).toEqual([]);
+      expect(state(dir)).toEqual(before);
     });
   });
 });

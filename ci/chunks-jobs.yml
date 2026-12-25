@@ -401,6 +401,7 @@ chunks:kit:
       scripts/release-readiness-limits-1866.test.mjs
       scripts/release-readiness-lookups.test.mjs
       scripts/release-readiness-package-warn.test.mjs
+      scripts/release-readiness-upgrade-proof-2152.test.mjs
       scripts/release-readiness.test.mjs
       scripts/renovate-config.test.mjs
       scripts/restore-finish-removing-2024.test.mjs
@@ -598,6 +599,7 @@ chunks:kit:
       scripts/ci/release-image-keep-2063.test.mjs
       scripts/ci/release-manifest-digest-2126.test.mjs
       scripts/ci/release-readiness-ci.test.mjs
+      scripts/ci/release-record-ci-2160.test.mjs
       scripts/ci/release-tokens-scope-2041.test.mjs
       scripts/ci/reuse-gate.test.mjs
       scripts/ci/reuse-lookup.test.mjs
@@ -606,7 +608,9 @@ chunks:kit:
       scripts/ci/scan-shellcheck.test.mjs
       scripts/ci/sign-release-manifest.test.mjs
       scripts/ci/trusted-key-helper.test.mjs
+      scripts/ci/upgrade-cell-key.test.mjs
       scripts/ci/upgrade-cell-launcher.test.mjs
+      scripts/ci/upgrade-cell-proof.test.mjs
       scripts/ci/upgrade-cell-rollback.test.mjs
       scripts/ci/upgrade-cell.test.mjs
       scripts/ci/upgrade-cells-gate.test.mjs

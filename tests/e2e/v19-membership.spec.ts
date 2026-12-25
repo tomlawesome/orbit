@@ -200,7 +200,11 @@ test("a newcomer sees the labelled sky, asks, is approved, and enters the system
       if (new URL(request.url()).pathname.startsWith("/api/join-requests")) asked.push(request.url());
     });
     await signIn(adminPage, { returnTo: "/administration" });
+    /* The section is drawn once every read of the screen is back, and the
+       rosters are the last of them, asked for after the rest. */
+    const rosters = adminPage.waitForResponse((response) => new URL(response.url()).pathname === `/api/households/${householdId}/members`);
     await adminPage.goto("/administration");
+    await rosters;
     await expect(adminPage.getByRole("heading", { name: "Administration", level: 1 })).toBeVisible();
     /* People, the section a desk opens on, then Systems, where a request to
        join one would be: each has rendered, so the absence is a real one */

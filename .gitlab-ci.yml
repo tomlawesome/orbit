@@ -83,6 +83,22 @@ include:
   - project: ai/agent-infra
     ref: 7392eef3ae8e613e642aa42b60f7de07bfbb7a74
     file: scripts/chunks/ci-template.yml
+  # The shared release-record check (#2160, ai/agent-infra#261): its
+  # `release-record` job judges the signed record of a promotion's version
+  # against docs/releasing.md. Pinned by commit, for the reason above; `ref`,
+  # `sha` and RELEASE_RECORD_COMMIT in scripts/release-readiness.mjs, which runs
+  # the same script, are one commit and move together. What is Orbit's is set at
+  # the job below. The version command fetches the tags first: the clone has
+  # none, and without them the version is wrong. `policy` stays off: its rules
+  # are not yet checked against Orbit's release branches (#2160).
+  - project: ai/agent-infra
+    ref: 351f757fd207c086d6ef6545a78aa1e1fc44f207
+    file: scripts/release-record/ci-template.yml
+    inputs:
+      sha: 351f757fd207c086d6ef6545a78aa1e1fc44f207
+      steps: 'What you do, in short'
+      policy: 'off'
+      version_command: 'git fetch --quiet --tags origin && node scripts/calculate-version.mjs --channel preview'
 
 # The template's backmerge-check names gitleaks by tag alone, and it runs on
 # back-merge MRs, which hold the protected publishing tokens. Pin it to the
@@ -1348,10 +1364,11 @@ variables:
 # Release readiness (#1860, owner 2026-11-16): first on every promotion merge
 # request, and everything else waits for it: `classify`, which has no `needs:`,
 # waits for it by stage, every job rooted at `classify` waits through it, and
-# the other jobs with no `needs:` wait by stage too. The three cheap static
-# checks (gitleaks, private-details, flake_check) keep `needs: []` and start
-# beside it (decided on #1860: under a minute each). Anything else that would
-# start beside it fails scripts/ci/release-readiness-ci.test.mjs. It runs every check scripts/release-readiness.mjs knows in one go and
+# the other jobs with no `needs:` wait by stage too. Four jobs keep `needs: []`
+# and start beside it: the three cheap static checks (gitleaks,
+# private-details, flake_check; decided on #1860: under a minute each) and
+# `release-record` below (#2160). Anything else that would start beside it
+# fails scripts/ci/release-readiness-ci.test.mjs. It runs every check scripts/release-readiness.mjs knows in one go and
 # ends with the list of every failure, so nothing long runs on a promotion that
 # was never ready (v0.3.9 lost two days to checks that only ran at the end).
 # The same script runs locally before the promotion is opened
@@ -1384,8 +1401,8 @@ release_readiness:
     - when: never
   needs: []
   variables:
-    # Full history: the record's signature is read from the last commit that
-    # touched it, and the containment check walks the target branch.
+    # Full history: the shared record check reads the last commit that touched
+    # the record, and the containment check walks the target branch.
     GIT_DEPTH: 0
   script:
     - *docker_cli
@@ -1394,6 +1411,30 @@ release_readiness:
       git fetch --quiet --tags origin \
         "+refs/heads/${CI_MERGE_REQUEST_TARGET_BRANCH_NAME}:refs/remotes/origin/${CI_MERGE_REQUEST_TARGET_BRANCH_NAME}"
       node scripts/release-readiness.mjs --target "$CI_MERGE_REQUEST_TARGET_BRANCH_NAME" --remote origin
+
+# The shared check of the signed release record (#2160), beside
+# `release_readiness` and on the same merge requests. GitLab merges this block
+# over the template's job of that name, whose script stays the template's; the
+# template forbids a before_script and an after_script here. Its default image
+# has no node, which the version command needs.
+release-record:
+  tags: [light]
+  timeout: 10m
+  image:
+    name: $NODE_IMAGE
+    entrypoint: [""]
+  needs: []
+  rules:
+    - !reference [.dev-landing, job_rule]
+    - !reference [.backmerge-skip, job_rule]
+    - *batch_intake_skip
+    - *hotfix_preview_skip
+    - *promotion_mr
+    - when: never
+  variables:
+    # Full history. With less the template fetches the rest without file
+    # contents, which can break a later job in a checkout the runner reuses.
+    GIT_DEPTH: 0
 
 # The hotfix merge request into `preview` checks that its release tag is still
 # free (#2066, owner 70a): the version is what `publish_channel` will give the
@@ -1662,8 +1703,8 @@ classify:
       printf 'ORBIT_LAUNCHER_COMPAT=%s\n' "$launcher_compat" >> classify.env
       printf 'ORBIT_LANE=%s\n' "$lane" >> classify.env
       cat classify.env
-    # The upgrade matrix's keys (#1665): the newest stable tags per slot and
-    # whether anything install-relevant changed since the last one. Appended to
+    # The upgrade matrix's releases (#1665): the newest stable tag for each
+    # slot, and the newest of them by name. Appended to
     # the file above so they reach the pipeline in the same dotenv report. The
     # tags are fetched because the checkout carries none. With no tags every
     # slot is empty and every cell would SKIP, so on the pipelines that run the
@@ -1680,29 +1721,24 @@ classify:
       fi
       node scripts/ci/upgrade-versions.mjs >> classify.env
       cat classify.env
-    # Whether the cells re-run on this commit (owner 60a, #1665 note 51643):
-    # on the merge request into preview, after a passed run, only a change to
-    # what updates depend on runs them again. The gate never fails this job and
-    # answers `run` on any doubt; a gate that fails or writes nothing counts as
-    # `run` too. Its file is kept as an artefact: later pipelines into preview,
-    # on this merge request or another (#1767), read it to find the commit a
-    # chain of skips relies on and the slot tags the run had. The gate reads
-    # this pipeline's slot tags from its environment, so they are exported from
-    # classify.env first; only its UPGRADE_CELLS lines are appended back, since
-    # the slot lines are in classify.env already and dotenv is capped at twenty.
+    # Which upgrade cells may stand on an earlier pass with the same inputs
+    # (#2152, owner 123c): one line per cell, `run` or `skip`, read in the cell's
+    # job by upgrade-cell-verdict.sh. The gate reads this pipeline's slot tags
+    # from its environment, so they are exported from classify.env first.
+    # Its file travels as an artefact, not in classify.env: eighteen cells do
+    # not fit a dotenv report, which is capped at twenty variables. The gate
+    # answers `run` on any doubt and never fails this job; one that crashes or
+    # writes nothing leaves an empty file, which runs every cell.
     - |
       set -u
       mkdir -p .orbit-upgrade
-      rm -f .orbit-upgrade/gate.env
+      : > .orbit-upgrade/gate.env
       while IFS= read -r line; do
         case "$line" in ORBIT_UPGRADE_SLOT_*=*) export "$line" ;; esac
       done < classify.env
-      if node scripts/ci/upgrade-cells-gate.mjs .orbit-upgrade/gate.env && [ -s .orbit-upgrade/gate.env ]; then
-        sed -n '/^UPGRADE_CELLS/p' .orbit-upgrade/gate.env >> classify.env
-      else
+      if ! node scripts/ci/upgrade-cells-gate.mjs .orbit-upgrade/gate.env; then
         echo "upgrade cells gate: no answer, so the cells run"
-        printf 'UPGRADE_CELLS=run\n' > .orbit-upgrade/gate.env
-        printf 'UPGRADE_CELLS=run\n' >> classify.env
+        : > .orbit-upgrade/gate.env
       fi
     # The reuse keys and, for the jobs whose keys are complete here, the
     # verdict (#898, rekeyed by ADR-0028). A source key per candidate job --
@@ -4632,16 +4668,23 @@ acceptance:
 # `preview` promotion; owner 59a, which overrides #1546's quick-checks-only rule
 # for these two jobs), on a push to `hotfix/*`, and on a merge request into
 # `dev` that changes a path in `.upgrade_cell_paths` (#1752, owner 126a), where
-# GitLab's `changes:` decides at pipeline creation and the gate answers `run`.
+# GitLab's `changes:` decides at pipeline creation.
 # Never on the `preview` push, a schedule, `main` or a merge request into any
-# other branch. On a merge request into `preview` a new commit re-runs the
-# cells only when it touches what updates depend on (owner 60a): `classify`
-# writes UPGRADE_CELLS=run|skip, and each job's first step honours a skip.
+# other branch.
 #
-# `classify` supplies the slot's tag as ORBIT_UPGRADE_SLOT_<SLOT> and the skip
-# flag ORBIT_UPGRADE_MATRIX through its dotenv file; an empty slot or a diff
-# that touched nothing install-relevant makes the cell print a SKIP verdict and
-# end green. The SLOT list is the one place in this file that repeats
+# A cell whose inputs already passed is skipped (#2152, owner 123c). `classify`
+# decides per cell (scripts/ci/upgrade-cells-gate.mjs); each job's first step,
+# upgrade-cell-verdict.sh, honours a skip only on the Docker version the pass
+# ran on, and its last step, upgrade-cell-record.sh, records a pass. The proof is
+# upgrade-cells/, kept without expiry because a pass counts for as long as its
+# proof is held. GitLab gives a job one expiry, so nothing bulky may be added to
+# these jobs' artefacts. On a merge request into `preview` four of the cells
+# stand only on a pass from a merge request into `preview`; a push to `hotfix/*`
+# runs them all.
+#
+# `classify` supplies the slot's tag as ORBIT_UPGRADE_SLOT_<SLOT> through its
+# dotenv file; an empty slot makes the cell print a SKIP verdict and end green.
+# The SLOT list is the one place in this file that repeats
 # UPGRADE_FROM_COUNT (scripts/ci/upgrade-versions.mjs); a test fails when the
 # two differ. Same in-job daemon as `acceptance`, for the same reason: the
 # candidate registry publishes on 127.0.0.1:5000 and the installed stack
@@ -4694,16 +4737,11 @@ upgrade_cell:
   script:
     - *reach_helpers
     - orbit_lane_admits upgrade_cell || exit 0
-    - |
-      if [ "${UPGRADE_CELLS:-}" = "skip" ]; then
-        slot_key="ORBIT_UPGRADE_SLOT_$(printf '%s' "${SLOT:-}" | tr 'a-z-' 'A-Z_')"
-        eval "slot_tag=\${${slot_key}:-}"
-        echo "upgrade-cell SKIP version=${slot_tag:--} shape=${SHAPE:-plain} reason=\"nothing update-relevant changed since ${UPGRADE_CELLS_SINCE:-?} (#1665)\""
-        exit 0
-      fi
+    - if bash scripts/ci/upgrade-cell-verdict.sh upgrade_cell "$SLOT" "$SHAPE"; then exit 0; fi
     - *docker_in_job
     - mkdir -p "$RUNNER_TEMP"
     - bash scripts/ci/upgrade-cell.sh
+    - bash scripts/ci/upgrade-cell-record.sh upgrade_cell "$SLOT" "$SHAPE"
   after_script:
     - *docker_in_job_teardown
   artifacts:
@@ -4711,7 +4749,7 @@ upgrade_cell:
       - upgrade-cells/
     reports:
       junit: upgrade-cells/*.xml
-    expire_in: 7 days
+    expire_in: never
     when: always
 
 # The two-hop cell (#2113): latest-3 is a blocked starting release, so its
@@ -4761,16 +4799,11 @@ upgrade_cell_two_hop:
   script:
     - *reach_helpers
     - orbit_lane_admits upgrade_cell_two_hop || exit 0
-    - |
-      if [ "${UPGRADE_CELLS:-}" = "skip" ]; then
-        slot_key="ORBIT_UPGRADE_SLOT_$(printf '%s' "${SLOT:-}" | tr 'a-z-' 'A-Z_')"
-        eval "slot_tag=\${${slot_key}:-}"
-        echo "upgrade-cell SKIP version=${slot_tag:--} shape=${SHAPE:-plain} reason=\"nothing update-relevant changed since ${UPGRADE_CELLS_SINCE:-?} (#1665)\""
-        exit 0
-      fi
+    - if bash scripts/ci/upgrade-cell-verdict.sh upgrade_cell_two_hop "$SLOT" "$SHAPE"; then exit 0; fi
     - *docker_in_job
     - mkdir -p "$RUNNER_TEMP"
     - bash scripts/ci/upgrade-cell.sh
+    - bash scripts/ci/upgrade-cell-record.sh upgrade_cell_two_hop "$SLOT" "$SHAPE"
   after_script:
     - *docker_in_job_teardown
   artifacts:
@@ -4778,7 +4811,7 @@ upgrade_cell_two_hop:
       - upgrade-cells/
     reports:
       junit: upgrade-cells/*.xml
-    expire_in: 7 days
+    expire_in: never
     when: always
 
 # The rollback cell (#1987, note 74182 decision 10): latest-1 x plain, updated
@@ -4829,16 +4862,11 @@ upgrade_cell_rollback:
   script:
     - *reach_helpers
     - orbit_lane_admits upgrade_cell_rollback || exit 0
-    - |
-      if [ "${UPGRADE_CELLS:-}" = "skip" ]; then
-        slot_key="ORBIT_UPGRADE_SLOT_$(printf '%s' "${SLOT:-latest-1}" | tr 'a-z-' 'A-Z_')"
-        eval "slot_tag=\${${slot_key}:-}"
-        echo "upgrade-cell SKIP version=${slot_tag:--} shape=rollback reason=\"nothing update-relevant changed since ${UPGRADE_CELLS_SINCE:-?} (#1665)\""
-        exit 0
-      fi
+    - if bash scripts/ci/upgrade-cell-verdict.sh upgrade_cell_rollback "$SLOT" "$SHAPE"; then exit 0; fi
     - *docker_in_job
     - mkdir -p "$RUNNER_TEMP"
     - bash scripts/ci/upgrade-cell-rollback.sh
+    - bash scripts/ci/upgrade-cell-record.sh upgrade_cell_rollback "$SLOT" "$SHAPE"
   after_script:
     - *docker_in_job_teardown
   artifacts:
@@ -4846,7 +4874,7 @@ upgrade_cell_rollback:
       - upgrade-cells/
     reports:
       junit: upgrade-cells/*.xml
-    expire_in: 7 days
+    expire_in: never
     when: always
 
 # The launcher half of the matrix (#1647f, #1666): the plain shape updated
@@ -4897,20 +4925,9 @@ upgrade_cell_launcher:
   script:
     - *reach_helpers
     - orbit_lane_admits upgrade_cell_launcher || exit 0
+    - if bash scripts/ci/upgrade-cell-verdict.sh upgrade_cell_launcher latest-1 launcher; then exit 0; fi
     - |
       set -eu
-      if [ "${UPGRADE_CELLS:-}" = "skip" ]; then
-        echo "upgrade-cell SKIP version=${ORBIT_UPGRADE_SLOT_LATEST_1:--} shape=launcher reason=\"nothing update-relevant changed since ${UPGRADE_CELLS_SINCE:-?} (#1665)\""
-        exit 0
-      fi
-      if [ "${ORBIT_UPGRADE_LAUNCHER:-true}" = "false" ]; then
-        echo "upgrade-cell SKIP version=${ORBIT_UPGRADE_SLOT_LATEST_1:--} shape=launcher reason=\"ORBIT_UPGRADE_LAUNCHER=false: no launcher-relevant change since ${ORBIT_UPGRADE_SINCE:-?} (#1647)\""
-        exit 0
-      fi
-      if [ "${ORBIT_UPGRADE_MATRIX:-true}" = "false" ]; then
-        echo "upgrade-cell SKIP version=${ORBIT_UPGRADE_SLOT_LATEST_1:--} shape=launcher reason=\"ORBIT_UPGRADE_MATRIX=false: the upgrade matrix is off\""
-        exit 0
-      fi
       if [ -z "${ORBIT_UPGRADE_SLOT_LATEST_1:-}" ]; then
         echo "upgrade-cell SKIP version=- shape=launcher reason=\"ORBIT_UPGRADE_SLOT_LATEST_1 is empty: no latest-1 release to upgrade from\""
         exit 0
@@ -4963,6 +4980,7 @@ upgrade_cell_launcher:
       export UPGRADE_CELL_LAUNCHER_SRC="$CI_PROJECT_DIR/.orbit-launcher-src"
       export UPGRADE_CELL_OLD_TREE="$CI_PROJECT_DIR/.orbit-upgrade-old"
       setpriv --reuid=orbit-ci --regid=orbit-ci --init-groups -- env HOME=/home/orbit-ci bash scripts/ci/upgrade-cell-launcher.sh
+    - bash scripts/ci/upgrade-cell-record.sh upgrade_cell_launcher latest-1 launcher
   after_script:
     - *docker_in_job_teardown
   artifacts:
@@ -4970,7 +4988,7 @@ upgrade_cell_launcher:
       - upgrade-cells/
     reports:
       junit: upgrade-cells/*.xml
-    expire_in: 14 days
+    expire_in: never
     when: always
 
 # Live evidence for the repair journeys (#532): a real stack, broken for real,

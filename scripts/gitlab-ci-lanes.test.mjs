@@ -1079,11 +1079,14 @@ describe("browser jobs by event (#1412)", () => {
        merge request alone, overriding #1546 for these two jobs only. Their own
        rules are checked under "upgrade matrix wiring (#1665)". And
        release_readiness, which #1860 runs on promotion merge requests only;
-       scripts/ci/release-readiness-ci.test.mjs checks its rules. */
+       scripts/ci/release-readiness-ci.test.mjs checks its rules. And
+       release-record, which has the same rules (#2160;
+       scripts/ci/release-record-ci-2160.test.mjs): its stage is the
+       template's, so this filter may not see it, but it is left out by name. */
     const everyJob = jobs
       .filter(([, block]) => /^ {2}stage: /mu.test(block))
       .map(([name]) => name)
-      .filter((name) => name !== "upgrade_cell" && name !== "upgrade_cell_launcher" && name !== "release_readiness");
+      .filter((name) => name !== "upgrade_cell" && name !== "upgrade_cell_launcher" && name !== "release_readiness" && name !== "release-record");
     for (const name of everyJob) {
       expect(jobVerdict(name, events.promotionMergeRequest), name).toBe(jobVerdict(name, events.devMergeRequest));
     }
@@ -2962,131 +2965,99 @@ describe("upgrade matrix wiring (#1665)", () => {
     for (const name of UPGRADE_JOBS) expect(named, name).not.toContain(name);
   });
 
-  describe("skip guard (#1665, 60a)", () => {
-    const admitsIndex = (items, name) => items.findIndex((item) => new RegExp(`^orbit_lane_admits ${name}( |$)`, "u").test(item.trim()));
-    const guardIndex = (items) => items.findIndex((item) => /UPGRADE_CELLS\b/u.test(item) && /upgrade-cell SKIP/u.test(item));
-    const SKIP_REASON = (since) => `reason="nothing update-relevant changed since ${since} (#1665)"`;
+  /*
+   * #2152 part 1: every cell job reads its verdict first and records last. The
+   * contract is in scripts/ci/upgrade-cell-key.test.mjs. Run, not read, with
+   * the real verdict script, a gate file as classify writes it and a stub
+   * `dockerd`, so the job's own arguments are what is tested.
+   */
+  describe("the reuse verdict first, the record last (#2152)", () => {
+    const KEY = "ab".repeat(32);
+    const COMMIT = "fedcba987654".padEnd(40, "a");
+    const CELLS = {
+      upgrade_cell: { slot: "latest-2", shape: "oidc", version: "v0.3.11" },
+      upgrade_cell_two_hop: { slot: "latest-3", shape: "secrets-file", version: "v0.3.10" },
+      upgrade_cell_rollback: { slot: "latest-1", shape: "rollback", version: "v0.3.12" },
+      upgrade_cell_launcher: { slot: "latest-1", shape: "launcher", version: "v0.3.12" },
+    };
+    const skipLine = (id) => `${id}=skip ${KEY} 900 800 ${COMMIT} https://gitlab.example.test/ai/orbit/-/jobs/900 29.6.2`;
+    const cellId = (name) => `${name}-${CELLS[name].slot}-${CELLS[name].shape}`;
 
-    // The items between the lane gate and the point that must come after the guard (inclusive of the guard,
-    // exclusive of that point), then a marker that only prints if nothing exited. Run in one shell, as GitLab does.
-    const runGuard = (name, stop, environment) => {
+    // What runs between the lane gate and the daemon, then a marker that only prints if nothing exited.
+    const runVerdict = (name, gateText, { docker = "29.6.2", env = {} } = {}) => {
       const items = scriptItems(name);
-      const from = admitsIndex(items, name);
-      const to = stop(items);
+      const from = items.findIndex((item) => new RegExp(`^orbit_lane_admits ${name}( |$)`, "u").test(item.trim()));
+      const to = items.indexOf("*docker_in_job");
       expect(from, `${name} does not call orbit_lane_admits`).toBeGreaterThan(-1);
-      expect(to, `${name}: the point the guard must precede is missing`).toBeGreaterThan(from);
-      const directory = realpathSync(mkdtempSync(join(tmpdir(), "orbit-skip-guard-")));
+      expect(to, `${name} does not start the daemon`).toBeGreaterThan(from);
+      const directory = realpathSync(mkdtempSync(join(tmpdir(), "orbit-cell-verdict-")));
       try {
-        stubBin(directory);
-        const marker = "GUARD-FELL-THROUGH";
-        const result = runItems([...items.slice(from + 1, to), `echo ${marker}`], jobEnvironment(directory, environment), directory);
-        return { result, ranCell: result.stdout.includes(marker), out: result.stdout };
+        stubBin(directory, { dockerd: `#!/bin/sh\necho "Docker version ${docker}, build 0123abc"\n` });
+        const script = new URL("./ci/upgrade-cell-verdict.sh", import.meta.url);
+        expect(existsSync(script), "scripts/ci/upgrade-cell-verdict.sh is missing").toBe(true);
+        writeFileSync(join(directory, "scripts", "ci", "upgrade-cell-verdict.sh"), readFileSync(script));
+        if (gateText !== undefined) {
+          mkdirSync(join(directory, ".orbit-upgrade"));
+          writeFileSync(join(directory, ".orbit-upgrade", "gate.env"), `${gateText}\n`);
+        }
+        const { slot, shape } = CELLS[name];
+        const environment = {
+          CI: "true",
+          // The launcher job has no matrix, so GitLab gives it neither.
+          ...(name === "upgrade_cell_launcher" ? {} : { SLOT: slot, SHAPE: shape }),
+          ORBIT_UPGRADE_SLOT_LATEST_1: "v0.3.12",
+          ORBIT_UPGRADE_SLOT_LATEST_2: "v0.3.11",
+          ORBIT_UPGRADE_SLOT_LATEST_3: "v0.3.10",
+          ...env,
+        };
+        const result = runItems([...items.slice(from + 1, to), "echo GUARD-FELL-THROUGH"], jobEnvironment(directory, environment), directory);
+        return { result, ranCell: result.stdout.includes("GUARD-FELL-THROUGH") };
       } finally {
         rmSync(directory, { recursive: true, force: true });
       }
     };
-    // upgrade_cell: the guard must precede the daemon. upgrade_cell_launcher has no daemon: it must precede the cell body.
-    const CELLS = {
-      upgrade_cell: { stop: (items) => items.indexOf("*docker_in_job"), shape: "oidc", slot: "latest-2", version: "v0.3.5" },
-      upgrade_cell_two_hop: { stop: (items) => items.indexOf("*docker_in_job"), shape: "oidc", slot: "latest-3", version: "v0.3.8" },
-      upgrade_cell_launcher: {
-        stop: (items) => items.indexOf("*docker_in_job"),
-        shape: "launcher",
-        slot: undefined,
-        version: "-",
-      },
-      upgrade_cell_rollback: { stop: (items) => items.indexOf("*docker_in_job"), shape: "rollback", slot: "latest-1", version: "v0.3.4" },
-    };
 
-    it.each(CELL_JOBS)("%s: the guard follows orbit_lane_admits and precedes the Docker daemon", (name) => {
-      const items = scriptItems(name);
-      const admits = admitsIndex(items, name);
-      const guard = guardIndex(items);
-      expect(admits, `${name} does not call orbit_lane_admits`).toBeGreaterThan(-1);
-      expect(guard, `${name} has no UPGRADE_CELLS skip guard`).toBeGreaterThan(-1);
-      expect(guard).toBeGreaterThan(admits);
-      const docker = items.findIndex((item) => item === "*docker_in_job" || /\bdockerd\b/u.test(item));
-      if (docker !== -1) expect(guard).toBeLessThan(docker);
-      expect(guard, "the guard comes before the cell itself").toBeLessThan(CELLS[name].stop(items));
+    it.each(CELL_JOBS)("%s: a skip verdict prints the SKIP line and ends the job green before the daemon, so nothing is recorded", (name) => {
+      const { result, ranCell } = runVerdict(name, skipLine(cellId(name)));
+      expect(result.status, result.stderr).toBe(0);
+      expect(ranCell, "the job went on to the cell and its record").toBe(false);
+      const { version, shape } = CELLS[name];
+      expect(result.stdout).toContain(
+        `upgrade-cell SKIP version=${version} shape=${shape} reason="same inputs passed in job 900, pipeline 800, commit fedcba987654, key abababababab"`,
+      );
     });
 
-    it.each(UPGRADE_JOBS)("%s: UPGRADE_CELLS=skip prints the SKIP line and ends the job green", (name) => {
-      const cell = CELLS[name];
-      const environment = {
-        UPGRADE_CELLS: "skip",
-        UPGRADE_CELLS_SINCE: "9f8e7d6c",
-        SHAPE: name === "upgrade_cell_launcher" ? "" : cell.shape,
-        ...(cell.slot ? { SLOT: cell.slot, [`ORBIT_UPGRADE_SLOT_${cell.slot.toUpperCase().replace("-", "_")}`]: cell.version } : {}),
+    it.each(CELL_JOBS)("%s: goes on to the cell when its verdict is run, missing, another cell's, or on another Docker version", (name) => {
+      const id = cellId(name);
+      const cases = {
+        run: runVerdict(name, `${id}=run ${KEY}`),
+        "no gate file": runVerdict(name),
+        "an empty gate file": runVerdict(name, ""),
+        "another cell's skip": runVerdict(name, skipLine("upgrade_cell-latest-2-mail")),
+        "another Docker version": runVerdict(name, skipLine(id), { docker: "29.7.0" }),
       };
-      const { result, ranCell, out } = runGuard(name, cell.stop, environment);
-      expect(result.status, result.stderr).toBe(0);
-      expect(ranCell, "the job went on past the guard").toBe(false);
-      expect(out).toContain(`upgrade-cell SKIP version=${cell.version} shape=${cell.shape} ${SKIP_REASON("9f8e7d6c")}`);
-    });
-
-    it("upgrade_cell_rollback: UPGRADE_CELLS=skip prints the SKIP line with shape=rollback and ends the job green (#2020)", () => {
-      const cell = CELLS.upgrade_cell_rollback;
-      const { result, ranCell, out } = runGuard("upgrade_cell_rollback", cell.stop, {
-        UPGRADE_CELLS: "skip",
-        UPGRADE_CELLS_SINCE: "9f8e7d6c",
-        SLOT: cell.slot,
-        SHAPE: cell.shape,
-        ORBIT_UPGRADE_SLOT_LATEST_1: cell.version,
-      });
-      expect(result.status, result.stderr).toBe(0);
-      expect(ranCell, "the job went on past the guard").toBe(false);
-      expect(out).toContain(`upgrade-cell SKIP version=${cell.version} shape=rollback ${SKIP_REASON("9f8e7d6c")}`);
-    });
-
-    // #2113 (Done-when 3): the latest-3 rollback cell skips with its own slot's release.
-    it("upgrade_cell_rollback: UPGRADE_CELLS=skip on SLOT=latest-3 names latest-3's release, not latest-1's (#2113)", () => {
-      const cell = CELLS.upgrade_cell_rollback;
-      const { result, ranCell, out } = runGuard("upgrade_cell_rollback", cell.stop, {
-        UPGRADE_CELLS: "skip",
-        UPGRADE_CELLS_SINCE: "9f8e7d6c",
-        SLOT: "latest-3",
-        SHAPE: "rollback",
-        ORBIT_UPGRADE_SLOT_LATEST_1: "v0.3.10",
-        ORBIT_UPGRADE_SLOT_LATEST_3: "v0.3.8",
-      });
-      expect(result.status, result.stderr).toBe(0);
-      expect(ranCell, "the job went on past the guard").toBe(false);
-      expect(out).toContain(`upgrade-cell SKIP version=v0.3.8 shape=rollback ${SKIP_REASON("9f8e7d6c")}`);
-    });
-
-    it("upgrade_cell: a slot with no tag prints version=-", () => {
-      const { result, ranCell, out } = runGuard("upgrade_cell", CELLS.upgrade_cell.stop, {
-        UPGRADE_CELLS: "skip",
-        UPGRADE_CELLS_SINCE: "abc123",
-        SLOT: "latest-3",
-        SHAPE: "mail",
-      });
-      expect(result.status, result.stderr).toBe(0);
-      expect(ranCell).toBe(false);
-      expect(out).toContain(`upgrade-cell SKIP version=- shape=mail ${SKIP_REASON("abc123")}`);
-    });
-
-    it("upgrade_cell: with no SHAPE the line says shape=plain", () => {
-      const { result, out } = runGuard("upgrade_cell", CELLS.upgrade_cell.stop, {
-        UPGRADE_CELLS: "skip",
-        UPGRADE_CELLS_SINCE: "abc123",
-        SLOT: "latest-1",
-        ORBIT_UPGRADE_SLOT_LATEST_1: "v0.3.4",
-      });
-      expect(result.status, result.stderr).toBe(0);
-      expect(out).toContain(`upgrade-cell SKIP version=v0.3.4 shape=plain ${SKIP_REASON("abc123")}`);
-    });
-
-    const NOT_SKIP = { "unset": undefined, "empty": "", run: "run", SKIP: "SKIP", Skip: "Skip", "skip with a space": "skip ", skipped: "skipped", "true": "true", "0": "0" };
-    it.each(CELL_JOBS)("%s: any value but exactly 'skip' runs the cell", (name) => {
-      for (const [label, value] of Object.entries(NOT_SKIP)) {
-        const environment = { UPGRADE_CELLS_SINCE: "abc123", SLOT: "latest-1", SHAPE: "plain", ORBIT_UPGRADE_SLOT_LATEST_1: "v0.3.6" };
-        if (value !== undefined) environment.UPGRADE_CELLS = value;
-        const { result, ranCell, out } = runGuard(name, CELLS[name].stop, environment);
-        expect(result.status, `${name} with UPGRADE_CELLS ${label}: ${result.stderr}`).toBe(0);
-        expect(ranCell, `${name} with UPGRADE_CELLS ${label} must run the cell`).toBe(true);
-        expect(out, `${name} with UPGRADE_CELLS ${label}`).not.toMatch(/upgrade-cell SKIP[^\n]*#1665/u);
+      for (const [label, { result, ranCell }] of Object.entries(cases)) {
+        expect(result.status, `${label}: ${result.stderr}`).toBe(0);
+        expect(ranCell, label).toBe(true);
+        expect(result.stdout, label).not.toContain("upgrade-cell SKIP");
       }
+    });
+
+    it.each(CELL_JOBS)("%s: no variable skips the cell any more", (name) => {
+      const env = { UPGRADE_CELLS: "skip", UPGRADE_CELLS_SINCE: "abc123", ORBIT_UPGRADE_MATRIX: "false", ORBIT_UPGRADE_LAUNCHER: "false" };
+      const { result, ranCell } = runVerdict(name, undefined, { env });
+      expect(result.status, result.stderr).toBe(0);
+      expect(ranCell).toBe(true);
+    });
+
+    // script: stops at the first failing step, so a last step is reached only after the cell exited 0;
+    // after_script runs after a failure too, so the record must not be there.
+    it.each(CELL_JOBS)("%s: records as its last script step, once, and never in after_script", (name) => {
+      const items = scriptItems(name);
+      const args = name === "upgrade_cell_launcher" ? "upgrade_cell_launcher latest-1 launcher" : `${name} "$SLOT" "$SHAPE"`;
+      expect(items.at(-1).trim()).toBe(`bash scripts/ci/upgrade-cell-record.sh ${args}`);
+      expect(items.at(-2), "the cell runs just before the record").toMatch(/scripts\/ci\/upgrade-cell(-rollback|-launcher)?\.sh/u);
+      expect(withoutComments(blockOf(name)).match(/upgrade-cell-record\.sh/gu)).toHaveLength(1);
     });
   });
 
@@ -3113,9 +3084,9 @@ describe("upgrade matrix wiring (#1665)", () => {
       'case "$1" in',
       "  scripts/ci/upgrade-cells-gate.mjs)",
       '    case "$GATE_MODE" in',
-      '      skip) mkdir -p "$(dirname "$2")"; printf "UPGRADE_CELLS=skip\\nUPGRADE_CELLS_SINCE=feedface\\n" > "$2" ;;',
-      '      run) mkdir -p "$(dirname "$2")"; printf "UPGRADE_CELLS=run\\n" > "$2" ;;',
-      '      skip-then-fail) mkdir -p "$(dirname "$2")"; printf "UPGRADE_CELLS=skip\\nUPGRADE_CELLS_SINCE=feedface\\n" > "$2"; exit 1 ;;',
+      '      skip) mkdir -p "$(dirname "$2")"; printf "upgrade_cell-latest-1-mail=skip x\\n" > "$2" ;;',
+      '      run) mkdir -p "$(dirname "$2")"; printf "upgrade_cell-latest-1-mail=run x\\n" > "$2" ;;',
+      '      skip-then-fail) mkdir -p "$(dirname "$2")"; printf "upgrade_cell-latest-1-mail=skip x\\n" > "$2"; exit 1 ;;',
       "      fail) exit 1 ;;",
       "      nothing) exit 0 ;;",
       "    esac ;;",
@@ -3133,7 +3104,13 @@ describe("upgrade matrix wiring (#1665)", () => {
         writeFileSync(join(directory, "classify.env"), "ORBIT_LANE=full\n", "utf8");
         const result = runItems(step, jobEnvironment(directory, { GATE_MODE: mode }), directory);
         const calls = readFileSync(join(directory, "git.log"), "utf8").split("\n").filter(Boolean);
-        return { result, calls, env: readFileSync(join(directory, "classify.env"), "utf8") };
+        const gateFile = join(directory, ".orbit-upgrade", "gate.env");
+        return {
+          result,
+          calls,
+          env: readFileSync(join(directory, "classify.env"), "utf8"),
+          gate: existsSync(gateFile) ? readFileSync(gateFile, "utf8") : "",
+        };
       } finally {
         rmSync(directory, { recursive: true, force: true });
       }
@@ -3152,36 +3129,19 @@ describe("upgrade matrix wiring (#1665)", () => {
       expect(calls).toContain(`node ${GATE_ARGS}`);
     });
 
-    it("appends what the gate wrote to classify.env, keeping the lines already there", () => {
-      const { result, env } = runGate("skip");
+    // #2152: the verdicts travel in the artefact. classify.env is a dotenv report, capped at twenty variables.
+    it.each(["skip", "run"])("keeps a %s verdict in gate.env as the gate wrote it, and adds nothing to classify.env", (mode) => {
+      const { result, env, gate } = runGate(mode);
       expect(result.status, result.stderr).toBe(0);
-      expect(env).toBe("ORBIT_LANE=full\nUPGRADE_CELLS=skip\nUPGRADE_CELLS_SINCE=feedface\n");
+      expect(gate).toBe(`upgrade_cell-latest-1-mail=${mode} x\n`);
+      expect(env).toBe("ORBIT_LANE=full\n");
     });
 
-    it("appends a run verdict as the gate wrote it", () => {
-      const { result, env } = runGate("run");
+    it.each(["fail", "skip-then-fail", "nothing"])("leaves no skip behind and does not fail the job when the gate does this: %s", (mode) => {
+      const { result, env, gate } = runGate(mode);
       expect(result.status, result.stderr).toBe(0);
-      expect(env).toBe("ORBIT_LANE=full\nUPGRADE_CELLS=run\n");
-    });
-
-    it("falls back to UPGRADE_CELLS=run when the gate exits non-zero, and does not fail the job", () => {
-      const { result, env } = runGate("fail");
-      expect(result.status, result.stderr).toBe(0);
-      expect(env).toBe("ORBIT_LANE=full\nUPGRADE_CELLS=run\n");
-    });
-
-    it("falls back to run when the gate exits non-zero after writing a skip: a failed gate is never a skip", () => {
-      const { result, env } = runGate("skip-then-fail");
-      expect(result.status, result.stderr).toBe(0);
-      expect(env).not.toMatch(/UPGRADE_CELLS=skip/u);
-      expect(env).not.toMatch(/UPGRADE_CELLS_SINCE/u);
-      expect(env).toMatch(/^UPGRADE_CELLS=run$/mu);
-    });
-
-    it("falls back to UPGRADE_CELLS=run when the gate exits 0 but writes no file", () => {
-      const { result, env } = runGate("nothing");
-      expect(result.status, result.stderr).toBe(0);
-      expect(env).toBe("ORBIT_LANE=full\nUPGRADE_CELLS=run\n");
+      expect(gate, "a failed gate is never a skip").not.toMatch(/=skip/u);
+      expect(env).toBe("ORBIT_LANE=full\n");
     });
 
     it("keeps .orbit-upgrade/gate.env as a classify artefact, next to the reuse file and the dotenv report", () => {
@@ -3247,13 +3207,13 @@ describe("upgrade matrix wiring (#1665)", () => {
       const directory = realpathSync(mkdtempSync(join(tmpdir(), "orbit-classify-upgrade-")));
       try {
         stubBin(directory, {
-          node: '#!/bin/sh\nprintf "%s\\n" "node $*" >> "$STUB_GIT_LOG"\nprintf "ORBIT_UPGRADE_MATRIX=true\\nORBIT_UPGRADE_LATEST_1=v0.3.5\\nORBIT_UPGRADE_LATEST_2=\\n"\n',
+          node: '#!/bin/sh\nprintf "%s\\n" "node $*" >> "$STUB_GIT_LOG"\nprintf "ORBIT_UPGRADE_SINCE=v0.3.5\\nORBIT_UPGRADE_LATEST_1=v0.3.5\\nORBIT_UPGRADE_LATEST_2=\\n"\n',
         });
         writeFileSync(join(directory, "classify.env"), "ORBIT_LANE=full\n", "utf8");
         const result = runItems(step, jobEnvironment(directory, {}), directory);
         expect(result.status, result.stderr).toBe(0);
         expect(readFileSync(join(directory, "classify.env"), "utf8")).toBe(
-          "ORBIT_LANE=full\nORBIT_UPGRADE_MATRIX=true\nORBIT_UPGRADE_LATEST_1=v0.3.5\nORBIT_UPGRADE_LATEST_2=\n",
+          "ORBIT_LANE=full\nORBIT_UPGRADE_SINCE=v0.3.5\nORBIT_UPGRADE_LATEST_1=v0.3.5\nORBIT_UPGRADE_LATEST_2=\n",
         );
         const calls = readFileSync(join(directory, "git.log"), "utf8").split("\n").filter(Boolean);
         const fetch = calls.findIndex((call) => /^fetch\b.*--tags\b/u.test(call));
