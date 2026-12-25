@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { parseTrustedProxies } from "./trusted-proxies";
+
 // The .env-orbit configuration contract (ADR-0011, issue #292): the single
 // TypeScript source of truth for the deployment configuration, mirroring the
 // operator-facing semantics implemented today by scripts/configure.sh and
@@ -39,6 +41,7 @@ export const ALLOWED_KEYS = [
   "VAPID_PRIVATE_KEY_FILE",
   "ORBIT_BIND_ADDRESS",
   "ORBIT_PORT",
+  "ORBIT_TRUSTED_PROXIES",
   "ORBIT_MEMORY_LIMIT",
   "ORBIT_LOG_LEVEL",
   "ORBIT_LOG_FORMAT",
@@ -191,6 +194,11 @@ export function memoryLimitBytes(value: string): number | null {
   if (!match) return null;
   const unit = (match[2] ?? "b").toLowerCase().charAt(0);
   return Math.trunc(Number(match[1]) * (MEMORY_LIMIT_UNIT_BYTES[unit] as number));
+}
+
+/** The readiness-contract shape check for ORBIT_TRUSTED_PROXIES (ADR-0054): the reader the app itself uses. */
+export function isValidTrustedProxies(value: string): boolean {
+  return parseTrustedProxies(value) !== null;
 }
 
 /** Operator-facing wording, kept identical across bash and TypeScript. */
@@ -398,6 +406,14 @@ export const envOrbitSchema = z
       .refine((value) => value === "" || isValidMemoryLimit(value), {
         message:
           "ORBIT_MEMORY_LIMIT must be a number with an optional unit b, k, m, g, t or p (optionally followed by b or ib), such as 2g, 3.5g, 1.5GiB or 2048m",
+      })
+      .optional(),
+    // Empty means no proxy is trusted.
+    ORBIT_TRUSTED_PROXIES: z
+      .string()
+      .refine(isValidTrustedProxies, {
+        message:
+          "ORBIT_TRUSTED_PROXIES must be at most 32 IP addresses or ranges separated by commas, no range wider than /16 (IPv4) or /64 (IPv6), and no host names",
       })
       .optional(),
   })
@@ -616,6 +632,14 @@ export function evaluateReadiness(
     lines.push(
       "warning ORBIT_MEMORY_LIMIT is below about 1 GB; checking a maximum-size archive before import needs about 350 MB and importing one about 700 MB that cannot be reclaimed, and may be stopped part-way (docs/administrator-operations.md)",
     );
+  }
+
+  // Shaped like the session-ttl check above. The app starts with a value that
+  // does not parse and trusts no proxy (src/lib/startup-config.ts), so this
+  // value-free line is where the operator is told to correct it.
+  if (isSet(record, "ORBIT_TRUSTED_PROXIES") && !isValidTrustedProxies(record.ORBIT_TRUSTED_PROXIES as string)) {
+    lines.push("missing trusted-proxies");
+    ok = false;
   }
 
   return { lines, ok };

@@ -1063,6 +1063,7 @@ chunks:kit:
       src/lib/target-identity.parity.test.ts
       src/lib/target-identity.test.ts
       src/lib/target-identity.unsigned-copy-2010.test.ts
+      src/lib/trusted-proxies-config-2173.test.ts
       src/lib/trusted-proxies.test.ts
       src/lib/uuid.test.ts
       src/lib/vapid-keys.test.ts

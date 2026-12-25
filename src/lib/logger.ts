@@ -245,6 +245,8 @@ export const configurationSettings = [
   "ai",
   /* OPERATOR_ALERT_ADDRESS (#1405): where Orbit writes when it cannot run safely. */
   "alerts",
+  /* ORBIT_TRUSTED_PROXIES (ADR-0054): the proxies Orbit takes a client's address from. */
+  "trusted-proxies",
 ] as const;
 export type ConfigurationSetting = typeof configurationSettings[number];
 
