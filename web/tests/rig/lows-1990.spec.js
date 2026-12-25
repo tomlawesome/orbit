@@ -47,12 +47,12 @@ const ADDRESS = "ada.k3x9@relay.example.test";
 const stateLine = (page) => page.locator(".closedline .state:visible, .pki-relay-line .pki-state:visible").first();
 
 /** @param {import("@playwright/test").Page} page @param {{ down?: boolean, address?: string, listening?: string, ingest?: string }} relay */
-async function openInbox(page, relay) {
+async function openInbox(page, relay, shown = stateLine(page)) {
   await page.route("**/api/settings/mail-relay**", (route) => (relay.down
     ? route.fulfill({ status: 500, json: { error: { message: "down" } } })
     : route.fulfill({ json: { relay: { address: relay.address ?? ADDRESS, listening: relay.listening ?? "connected · listening", ingest: relay.ingest ?? "on", lastReceivedLabel: "2 hours ago" } } })));
   await page.goto(`${APP}/inbox`, { waitUntil: "load" });
-  await expect(stateLine(page)).toBeVisible();
+  await expect(shown).toBeVisible();
 }
 
 test.describe("the Inbox relay line follows the relay's state (H/W-R2)", () => {
@@ -141,7 +141,8 @@ test.describe("the step-up's way back is named in the address (W-S2)", () => {
       await signedIn(AT, "any-dialect")(page);
       await page.goto(`${APP}${AT}?stepup=${intent}`, { waitUntil: "load" });
       await expect(archiveCard(page, phone)).toBeVisible();
-      await expect(page.getByText(/back from signing in again/).first()).toBeVisible();
+      /* Both layouts are in the page; the reader sees one of them. */
+      await expect(page.getByText(/back from signing in again/).filter({ visible: true }).first()).toBeVisible();
       await expect.poll(() => new URL(page.url()).searchParams.has("stepup")).toBe(false);
       expect(new URL(page.url()).pathname).toBe(AT);
     });
@@ -160,7 +161,8 @@ test.describe("the step-up's way back is named in the address (W-S2)", () => {
 /** An Inbox with nothing waiting and the relay as given. @param {import("@playwright/test").Page} page @param {{ down?: boolean, ingest?: string, address?: string, listening?: string }} relay */
 async function openEmptyInbox(page, relay) {
   await page.route("**/api/imap-inbox", (route) => route.fulfill({ json: { receipts: [], filed: [] } }));
-  await openInbox(page, relay);
+  /* With nothing waiting the relay stands open, so there is no one-line state to wait for. */
+  await openInbox(page, relay, emptySlot(page));
 }
 /** The slot the reader sees: the desk's or the phone's. @param {import("@playwright/test").Page} page */
 const emptySlot = (page) => page.locator(".g-review .slot:visible, .pki-empty-slot:visible").first();
