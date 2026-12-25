@@ -126,7 +126,7 @@
       {#if me}
         {#if !locked}{@render address()}{/if}
       {:else}
-        {#if damaged}{@render address()}{/if}
+        {#if damaged && !person.isPrimaryAdministrator}{@render address()}{/if}
         {#if s.form === of("place")}
           <ActForm id={of("place")} go={`place ${first}`} intro={`${first} can see everything in the system you pick.`} onsubmit={place}>
             <Choice label="System" bind:value={s.draft.system} choices={others.map((system) => ({ value: system.id, words: system.name }))} />
@@ -134,10 +134,11 @@
         {:else if others.length}
           <Act id={of("place")} name="Place in a system" what={`Add ${first} to a system that’s already here`} onclick={() => s.open(of("place"), { system: others[0].id }, PLACE)} />
         {/if}
-        {#if !damaged && !locked}{@render address()}{/if}
+        <!-- The primary administrator's address and way back in are theirs alone: the server refuses anyone else. -->
+        {#if !damaged && !locked && !person.isPrimaryAdministrator}{@render address()}{/if}
         {#if s.form === of("link")}
           <LinkForm id={of("link")} place={PLACE} {person} />
-        {:else}
+        {:else if !person.isPrimaryAdministrator}
           <Act id={of("link")} name="Send a new setup link" what={`If ${first} is locked out or never got the first one`} onclick={() => s.openLink(of("link"), PLACE, person)} />
         {/if}
         {#if !person.isPrimaryAdministrator && (person.isInstanceAdmin || !person.disabledAt)}
