@@ -20,21 +20,21 @@ describe("the trusted proxies setting is read as a list of addresses and ranges 
   });
 
   it("reads one address of each family and says which addresses it holds", () => {
-    const list = parseTrustedProxies("192.0.2.1, 2001:db8:1::/48");
+    const list = parseTrustedProxies("192.0.2.1, 2001:db8:0:1::/64");
     expect(list?.size).toBe(2);
     expect(list?.includes("192.0.2.1")).toBe(true);
     expect(list?.includes("192.0.2.2")).toBe(false);
-    expect(list?.includes("2001:db8:1:ffff::5")).toBe(true);
-    expect(list?.includes("2001:db8:2::1")).toBe(false);
+    expect(list?.includes("2001:db8:0:1:ffff::5")).toBe(true);
+    expect(list?.includes("2001:db8:0:2::1")).toBe(false);
   });
 
   it("reads ranges: an address inside holds, the next one outside does not", () => {
-    const list = parseTrustedProxies("198.51.100.0/25,2001:db8:a::/48");
+    const list = parseTrustedProxies("198.51.100.0/25,2001:db8:a:1::/64");
     expect(list?.size).toBe(2);
     expect(list?.includes("198.51.100.127")).toBe(true);
     expect(list?.includes("198.51.100.128")).toBe(false);
-    expect(list?.includes("2001:db8:a:1::1")).toBe(true);
-    expect(list?.includes("2001:db8:b::1")).toBe(false);
+    expect(list?.includes("2001:db8:a:1:1::1")).toBe(true);
+    expect(list?.includes("2001:db8:a:2::1")).toBe(false);
   });
 
   it("holds a single address as that address alone", () => {
@@ -50,6 +50,18 @@ describe("the trusted proxies setting is read as a list of addresses and ranges 
     expect(list?.includes("192.0.2.2")).toBe(true);
   });
 
+  it("accepts the widest ranges: a /16 of IPv4 and a /64 of IPv6", () => {
+    expect(parseTrustedProxies("198.51.100.0/16")?.size).toBe(1);
+    expect(parseTrustedProxies("2001:db8:0:1::/64")?.size).toBe(1);
+  });
+
+  it("takes a range written with host bits set as its whole range", () => {
+    const list = parseTrustedProxies("198.51.100.1/16");
+    expect(list?.size).toBe(1);
+    expect(list?.includes("198.51.100.200")).toBe(true);
+    expect(list?.includes("203.0.113.1")).toBe(false);
+  });
+
   it("accepts 32 entries", () => {
     expect(parseTrustedProxies(entries(32))?.size).toBe(32);
   });
@@ -61,6 +73,18 @@ describe("the trusted proxies setting is read as a list of addresses and ranges 
     ["an IPv6 prefix over 128", "2001:db8::/129"],
     ["a keyword", "private"],
     ["33 entries", entries(33)],
+    ["an IPv4 range wider than /16 (/8, host bits set)", "192.0.2.0/8"],
+    ["an IPv4 range of /15", "198.51.100.0/15"],
+    ["every IPv4 address", "0.0.0.0/0"],
+    ["an IPv6 range of /63", "2001:db8:0:0::/63"],
+    ["an IPv6 range of /32", "2001:db8::/32"],
+    ["an IPv6 range of /8", "2001::/8"],
+    ["every IPv6 address", "::/0"],
+    ["an empty entry between two addresses", "192.0.2.1,,192.0.2.2"],
+    ["a trailing comma", "192.0.2.1,"],
+    ["a leading comma", ",192.0.2.1"],
+    ["an address with a zone", "2001:db8::1%eth0"],
+    ["a wide range beside a valid address", "192.0.2.1,198.51.100.0/15"],
   ])("rejects %s", (_name, text) => {
     expect(parseTrustedProxies(text)).toBeNull();
   });
