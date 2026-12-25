@@ -281,12 +281,13 @@ export function validateTarget(targetDir: string, options: { resumedStaging?: st
       .sort();
     if (staging.length > 0) {
       // #2010: an unmarked folder holding rollback/original with no sign
-      // beside it was made by an older release and its copy may be
-      // incomplete; the Repair of such a release takes away what the copy
-      // lacks, so the refusal does not send the person there.
+      // beside it is not marked as whole: an older release made it, or a run
+      // stopped just before the mark (#1990). Its copy may be incomplete, and
+      // an older release's Repair takes away what the copy lacks, so the
+      // refusal does not send the person there.
       const unsigned = staging.some((entry) => isUnsignedUnmarkedCopy(join(targetDir, entry)));
       const next = unsigned
-        ? "If it does not, and it holds no rollback/original.whole file, an older release made it and its copy of the previous files may be incomplete: do not run Repair on it. Move it out of this folder and rerun; to get a file back as it was, copy it by hand from its rollback/original."
+        ? "If it does not, and it holds no rollback/original.whole file, its copy of the previous files is not marked as whole and may be incomplete (an older release made such copies, and so does a run stopped just before the mark): do not run Repair on it. Move it out of this folder and rerun; to get a file back as it was, copy it by hand from its rollback/original."
         : 'If it does not, run "bash scripts/repair.sh" to put the previous files back, then rerun.';
       throw new TargetValidationRefusal(
         `A previous update was interrupted and left ${staging.join(" ")} behind in this deployment. If it holds a "committed" marker the update finished: remove it once you have confirmed the deployment is working. ${next}`,

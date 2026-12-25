@@ -89,6 +89,10 @@ export async function computeRecoveryBundleStatus(executor: StatusExecutor): Pro
  * failure #968 was filed to prevent. So this defaults to `exported: false`,
  * not `true` — do not "fix" this back to match `getKekRotationStatus`; the
  * two functions are guarding different failure modes on purpose.
+ *
+ * One administrator is the exception: one who dismissed the notice. A failed
+ * read also answers `rotationCompletedAt: null`, which counts every dismissal
+ * (#1508), so for them the notice stays hidden until a read succeeds.
  */
 export async function getRecoveryBundleStatus(): Promise<RecoveryBundleStatus> {
   try {

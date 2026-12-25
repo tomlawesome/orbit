@@ -1837,7 +1837,13 @@ function commandInstallOrUpdate(command: "install" | "update", deployDirArg: str
     process.env.ORBIT_INSTALL_RESUME_BACKUP,
     process.env.ORBIT_INSTALL_RESUME_BACKUP_TAKEN,
   ];
-  let resume: { fromVersion: string; fromDigest: string; backupPath: string; backupTakenAt: Date } | undefined;
+  // #1990: the backup's zone on the host, so the review shows the host's wall
+  // time. Optional: absent or empty, the time is shown in the engine's own zone.
+  const backupZone = process.env.ORBIT_INSTALL_RESUME_BACKUP_ZONE || undefined;
+  if (backupZone !== undefined && !/^[+-][0-9]{4}$/u.test(backupZone)) {
+    fail("orbit: ORBIT_INSTALL_RESUME_BACKUP_ZONE is set only by scripts/install.sh, as +HHMM or -HHMM, for the plan run of a resumed update.");
+  }
+  let resume: { fromVersion: string; fromDigest: string; backupPath: string; backupTakenAt: Date; backupZone?: string } | undefined;
   if (resumeValues.some((value) => value !== undefined && value !== "")) {
     const [fromVersion, fromDigest, backupPath, taken] = resumeValues;
     if (
@@ -1854,7 +1860,7 @@ function commandInstallOrUpdate(command: "install" | "update", deployDirArg: str
     ) {
       fail("orbit: ORBIT_INSTALL_RESUME_FROM_VERSION, _FROM_DIGEST, _BACKUP and _BACKUP_TAKEN are set only by scripts/install.sh, all four, for the plan run of a resumed update.");
     }
-    resume = { fromVersion, fromDigest, backupPath, backupTakenAt: new Date(Number(taken) * 1000) };
+    resume = { fromVersion, fromDigest, backupPath, backupTakenAt: new Date(Number(taken) * 1000), backupZone };
   }
   // #1988: an earlier update's staging folder install.sh has read, named only
   // for a plan-only run (--plan), which leaves it as it is: the record's own
