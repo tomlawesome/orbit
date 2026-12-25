@@ -277,7 +277,7 @@
       <!-- #2086: nothing waits, so For your review says so in one dashed slot. -->
       <div class="group g-review">
         <h2>For your review</h2>
-        <div class="slot">the dish is listening — nothing waiting · forward a document to your relay address and it lands here</div>
+        <div class="slot">{relayState?.tone === "on" ? "the dish is listening — nothing waiting · forward a document to your relay address and it lands here" : "nothing waiting"}</div>
       </div>
     {/if}
 

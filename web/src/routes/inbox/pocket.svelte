@@ -232,7 +232,7 @@
         <h1 class="p-title">Inbox</h1>
         <!-- The relay's dish (§1.10: art that survives whole stays), the
              inbox's own mark: it listens while the relay does. -->
-        <div class="pki-dish" class:quiet={!view} aria-hidden="true"><span></span><span></span><span></span><i></i></div>
+        <div class="pki-dish {relayState?.dish ?? ''}" class:quiet={!view} aria-hidden="true"><span></span><span></span><span></span><i></i></div>
       </div>
     </header>
 
@@ -268,7 +268,7 @@
           <h2 class="p-caps pki-lanehead" id="pki-review-h">
             <span class="p-body sug" aria-hidden="true"></span>for your review
           </h2>
-          <p class="pki-empty-slot">the dish is listening — nothing waiting · forward a document to your relay address and it lands here</p>
+          <p class="pki-empty-slot">{relayState?.tone === "on" ? "the dish is listening — nothing waiting · forward a document to your relay address and it lands here" : "nothing waiting"}</p>
         </section>
       {/if}
 
@@ -399,6 +399,10 @@
   .pki-dish span:nth-child(2){animation-delay:1s}
   .pki-dish span:nth-child(3){animation-delay:2s}
   .pki-dish.quiet span{animation:none}
+  /* #1990: the desk's tones. Still: a steady warm dot. Off: a hollow dim one. Neither has rings. */
+  .pki-dish.still i{background:var(--warm)}
+  .pki-dish.off i{background:none;border:1px solid var(--ink-quiet)}
+  .pki-dish.still span,.pki-dish.off span{display:none}
   @keyframes pki-signal{from{opacity:.7;transform:scale(.3)}to{opacity:0;transform:scale(1.4)}}
 
   /* LANES (§2.6): stacked in priority order, each head carrying its mark,

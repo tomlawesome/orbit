@@ -612,9 +612,11 @@ export class AdminScreen {
   /** Hides the recovery bundle's row until the next key change, once that is kept for this administrator. */
   hideBundle() {
     return this.run("hide", "needs", async (on) => {
-      const at = new Date().toISOString();
+      /* #1990 R2a: the row is judged by the time the server stored, not the browser's clock. */
+      let at = new Date().toISOString();
       try {
-        await dismissRecoveryBundleWarning();
+        const answer = /** @type {any} */ (await dismissRecoveryBundleWarning());
+        at = answer?.preference?.recoveryBundleWarningDismissedAt ?? at;
       } catch (error) {
         on.problem = notSavedWords(error);
         return;

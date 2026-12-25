@@ -39,7 +39,7 @@ export async function proveAtProvider(action, card) {
   try {
     await startStepUp({ intent: intentOf(action), returnTo: stepUpReturnOf(action) });
   } catch (error) {
-    card.problem = methodWords(error);
+    card.problem = methodWords(error, false);
   }
 }
 
@@ -85,7 +85,7 @@ export async function changeMethod(action, { hasPassword, currentPassword, newPa
     landed();
     wake(outcome);
   } catch (error) {
-    card.problem = methodWords(error);
+    card.problem = methodWords(error, hasPassword);
     card.busy = false;
     return;
   }

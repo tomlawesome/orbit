@@ -146,6 +146,11 @@ export function createArchiveController({ householdId, limits, tabIdPrefix, wake
     challengeProblem = null;
   }
 
+  /** #1990 R1: a challenge held for a file closes with it; the export's is left alone. */
+  function dropImportChallenge() {
+    if (challengeOpen && retryIntent === "archive_import") cancelChallenge();
+  }
+
   /** The phone's Sheet closes itself; this only drops the held act. */
   function dropRetry() {
     sending = false;
@@ -200,7 +205,8 @@ export function createArchiveController({ householdId, limits, tabIdPrefix, wake
       rest.delete("stepup");
       history.replaceState(history.state, "", `${location.pathname}${rest.size ? `?${rest}` : ""}${location.hash}`);
     }, 0);
-    stepUpNotice = "back from signing in again · choose the file once more to carry on";
+    if (returning === "archive_import") stepUpNotice = "back from signing in again · choose the file once more to carry on";
+    else stepUpNotice = "back from signing in again";
   });
 
   const readyUntil = $derived(written
@@ -406,6 +412,7 @@ export function createArchiveController({ householdId, limits, tabIdPrefix, wake
     if (inPhase === "bringing") return;
     if (!next) return;
     lookSeq += 1;
+    dropImportChallenge();
     inProblem = archiveFileProblem(next, limits());
     preview = null;
     file = next;
@@ -456,6 +463,7 @@ export function createArchiveController({ householdId, limits, tabIdPrefix, wake
 
   function startOver() {
     lookSeq += 1;
+    dropImportChallenge();
     file = null;
     preview = null;
     passIn = "";
