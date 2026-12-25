@@ -64,10 +64,10 @@ const PROMPT = "Orbit repair: \\d+ safe action\\(s\\) proposed above\\. Proceed\
 const afterPrompt = (re) => new RegExp(`(?:^|${PROMPT})${re.source.slice(1)}`, "gmu");
 const printedOnce = (output, re) => expect(output.match(afterPrompt(re)) ?? [], output).toHaveLength(1);
 const PLAN_NOTICE = line(
-  `Orbit repair: ${F} was left by an older release, which did not mark its copy of the previous files as whole\\. Repair does not restore from it: with --execute it removes the folder if every file in that copy matches the one in this folder, and otherwise changes nothing\\.`,
+  `Orbit repair: ${F} holds a copy of the previous files that is not marked as whole \\(an older release never marked one, and a run stopped just before the mark leaves one unmarked\\)\\. Repair does not restore from it: with --execute it removes the folder if every file in that copy matches the one in this folder, and otherwise changes nothing\\.`,
 );
 const P_LINE = line(
-  `Orbit repair: removed ${F}; no install is running and every file in its copy matches the one in this folder, so there was nothing to restore\\. An older release left it without marking the copy whole, so no file missing from the copy was touched\\.`,
+  `Orbit repair: removed ${F}; no install is running and every file in its copy matches the one in this folder, so there was nothing to restore\\. The copy is not marked as whole \\(an older release never marked one, and a run stopped just before the mark leaves one unmarked\\), so no file missing from the copy was touched\\.`,
 );
 // #1990 (D/A-F1): a run of this release killed just before the mark is written leaves the same copy, so the refusal
 // gives both causes. How the folder's name joins the sentence is the builder's.
