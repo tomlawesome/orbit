@@ -29,7 +29,7 @@ vi.mock("orbit/server/upload-limit", async (importOriginal) => ({
 }));
 vi.mock("orbit/server/key-state", () => ({ assertKeyUsable: mocks.assertKeyUsable, noteRefusedSignIn: vi.fn() }));
 
-const { GET, POST } = await import("../../web/src/routes/api/admin/upload-limit/+server.js");
+const { GET, POST } = await import("../../src/server/http/routes/admin/upload-limit.ts");
 const { UPLOAD_LIMIT_MAX_MEGABYTES, UPLOAD_LIMIT_MIN_MEGABYTES } = await import("orbit/server/upload-limit");
 const { csrfTokenForSession } = await import("orbit/lib/auth/session");
 const { AuthError } = await import("orbit/lib/auth/errors");
@@ -84,7 +84,8 @@ describe("GET /api/admin/upload-limit", () => {
 
   it("answers the 50 MiB default under fixtures with the published bounds, without the engine", async () => {
     vi.stubEnv("ORBIT_FIXTURES", "1");
-    const { uploadLimit: fixture } = await (await GET(getEvent())).json();
+    const { harness } = await import("../../web/src/lib/server/fixture-routes.js");
+    const { uploadLimit: fixture } = await (await GET(getEvent(), (seen) => harness({ id: "/api/admin/upload-limit", method: "GET" }, seen))).json();
     expect(fixture).toMatchObject({
       maxBytes: 50 * MIB,
       overrideBytes: null,

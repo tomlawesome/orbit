@@ -45,9 +45,12 @@ function event(path, params) {
    admin-systems-route.test.mjs for why a copy imported at the top would turn
    every refusal into a 500. */
 async function routes() {
+  // First, alone: Vitest registers the vi.mock calls during the first import, and
+  // another started at the same moment can load the real modules instead.
+  await import("orbit/lib/app-error");
   const [stored, staged, errors] = await Promise.all([
-    import("../../web/src/routes/api/documents/[documentId]/preview/+server.js"),
-    import("../../web/src/routes/api/imap-inbox/[receiptId]/attachments/[attachmentId]/preview/+server.js"),
+    import("../../src/server/http/routes/documents/[documentId]/preview.ts"),
+    import("../../src/server/http/routes/imap-inbox/[receiptId]/attachments/[attachmentId]/preview.ts"),
     import("orbit/lib/app-error"),
   ]);
   return { stored: stored.GET, staged: staged.GET, AppError: errors.AppError };
@@ -150,15 +153,18 @@ describe("preview routes: ?page=N and X-Orbit-Page-Count (#1300)", () => {
   it("answers the fixture harness's placeholder as one page, and refuses a second", async () => {
     vi.stubEnv("ORBIT_FIXTURES", "1");
     const { stored } = await routes();
+    const { harness } = await import("../../web/src/lib/server/fixture-routes.js");
     const { DOCUMENTS_FIXTURE } = await import("../../web/src/lib/data/fixtures/workspace.js");
     const fixtureId = Object.values(DOCUMENTS_FIXTURE).flat()[0]?.id;
     expect(fixtureId).toBeTruthy();
     const fixtureEvent = (query = "") => event(`/api/documents/${fixtureId}/preview${query}`, { documentId: fixtureId });
 
-    const one = await stored(fixtureEvent());
+    const ask = (query) => stored(fixtureEvent(query), (seen) => harness({ id: "/api/documents/[documentId]/preview", method: "GET" }, seen));
+
+    const one = await ask();
     expect(one.status).toBe(200);
     expect(one.headers.get("x-orbit-page-count")).toBe("1");
-    const two = await stored(fixtureEvent("?page=2"));
+    const two = await ask("?page=2");
     expect(two.status).toBe(404);
     expect((await two.json()).error.code).toBe("document_preview_page_not_found");
     expect(mocks.readDocumentPagePreview).not.toHaveBeenCalled();

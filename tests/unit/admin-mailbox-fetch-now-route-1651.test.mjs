@@ -26,7 +26,7 @@ vi.mock("orbit/server/mail-in/mailbox-settings", async (importOriginal) => ({
 }));
 vi.mock("orbit/server/key-state", () => ({ assertKeyUsable: mocks.assertKeyUsable, noteRefusedSignIn: vi.fn() }));
 
-const route = () => import("../../web/src/routes/api/admin/mailbox/+server.js");
+const route = () => import("../../src/server/http/routes/admin/mailbox.ts");
 const { csrfTokenForSession } = await import("orbit/lib/auth/session");
 const { AuthError } = await import("orbit/lib/auth/errors");
 const { AppError } = await import("orbit/lib/app-error");

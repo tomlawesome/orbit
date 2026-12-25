@@ -21,10 +21,10 @@ const CHUNK = 64 * 1024;
 
 vi.mock("orbit/server/upload-limit", () => ({ readEffectiveUploadLimit: async () => 50 * 1_048_576 }));
 
-/** @type {typeof import("../../web/src/lib/server/archive-slot.js")} */
+/** @type {typeof import("../../src/server/http/archive-slot.ts")} */
 let slot;
 beforeAll(async () => {
-  slot = await import("../../web/src/lib/server/archive-slot.js");
+  slot = await import("../../src/server/http/archive-slot.ts");
 }, COLD_IMPORT_TIMEOUT_MS);
 
 /** @type {Array<{ release(): void }>} */
@@ -157,10 +157,10 @@ describe("ruling 2: the stall timer counts the time the route waits for the clie
   });
 });
 
-describe("ruling 2: archive-slot.js says why", () => {
+describe("ruling 2: archive-slot.ts says why", () => {
   it("its comment says the stall timer is paused while the route is not pulling (scan, structure check, encryption)", () => {
-    // The ruling asks for the comment in archive-slot.js; read as text, the comment lines only.
-    const source = readFileSync(new URL("../../web/src/lib/server/archive-slot.js", import.meta.url), "utf8");
+    // The ruling asks for the comment in archive-slot.ts; read as text, the comment lines only.
+    const source = readFileSync(new URL("../../src/server/http/archive-slot.ts", import.meta.url), "utf8");
     const comments = [...source.matchAll(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gmu)].map((match) => match[0]).join("\n");
     expect(comments).toMatch(/scan/iu);
     expect(comments).toMatch(/not pulling|not reading|isn't pulling|isn't reading|waiting for (the )?(client|bytes)/iu);

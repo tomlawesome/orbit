@@ -18,7 +18,7 @@
 
 import { and, eq, gt, isNull, ne, sql } from "drizzle-orm";
 import { getDb } from "@/db";
-import { auditLog, credentialSetupTokens, externalIdentities, signInApprovals, users } from "@/db/schema";
+import { auditLog, credentialSetupTokens, externalIdentities, instanceAuthority, signInApprovals, users } from "@/db/schema";
 import { AppError } from "@/lib/app-error";
 import { ACCOUNT_LIFECYCLE_LOCK_KEY, userAddressLockKey } from "@/lib/auth/authority-locks";
 import { AuthError } from "@/lib/auth/errors";
@@ -101,6 +101,21 @@ export async function setUserAddress(
       .for("update")
       .limit(1);
     if (!target) throw new AppError("user_not_found", "That registered Orbit user is no longer available", 404);
+
+    /* The primary administrator's address is theirs alone, as demoting and
+       disabling them already are refused: it is where their sign-in approvals
+       and setup links go. */
+    const [authority] = await transaction
+      .select({ primaryUserId: instanceAuthority.primaryUserId })
+      .from(instanceAuthority)
+      .limit(1);
+    if (!self && authority?.primaryUserId === userId) {
+      throw new AppError(
+        "primary_administrator_protected",
+        "Only the primary administrator can change the address on their own account.",
+        409,
+      );
+    }
 
     /* A locked instance refuses (503, nothing written). A damaged ciphertext
        is what this exists to mend and is not a refusal. */

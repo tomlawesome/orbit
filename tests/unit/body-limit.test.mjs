@@ -5,8 +5,8 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
  * Per-route request body limits (#1285): adapter-node's BODY_SIZE_LIMIT is
  * one number for every route, and its 512 KB default refused every document
  * over 512 KB with a 500. The image now turns it off (Infinity, #1390), and
- * the request pipeline (web/src/hooks.server.js, through
- * web/src/lib/server/body-limit.js) holds each route to its own: the document
+ * the request pipeline (web/src/hooks.server.js and the engine's router, through
+ * src/server/http/body-limit.ts) holds each route to its own: the document
  * upload routes to the administrator's upload limit, everything else to a
  * small one. An over-limit body is a 413, never a 500.
  */
@@ -29,7 +29,7 @@ import {
   bodyLimitFor,
   discardBody,
   limitRequestBody,
-} from "../../web/src/lib/server/body-limit.js";
+} from "../../src/server/http/body-limit.ts";
 import { until } from "../../scripts/test-wait.mjs";
 
 const PREVIEW = "/api/households/[householdId]/item-document-preview";

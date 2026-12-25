@@ -140,7 +140,9 @@ a new setup link.
 An administrator who changes their own address to one they cannot read is locked
 out once the session ends, because the next sign-in waits on an approval mailed
 to it; the change is armed and must be confirmed for that reason. The way back
-is the recovery link above, or another administrator setting the address.
+is another administrator setting the address. The primary administrator's
+address and setup link are theirs alone, so for them it is only the recovery
+link above.
 
 ## Adding OIDC later
 
@@ -199,7 +201,8 @@ freshness window: a session left open at an unlocked screen is never itself
 enough to take one of these actions.
 
 - A user with a local password re-enters it inline, next to the action. It is
-  checked under the same backoff and pacing as ordinary sign-in.
+  checked under the same backoff as ordinary sign-in, but a locked password
+  is answered here with a plain request to wait.
 - A user with only an OIDC identity is sent back to the provider to sign in
   again. Orbit asks the provider for a fresh sign-in (it sends `max_age=0`)
   and accepts the result only if the provider says the sign-in happened
@@ -292,11 +295,27 @@ and `http://127.0.0.1:3000/api/auth/callback` for the callback. Do not use
 plain HTTP, loopback names, or documentation placeholder domains for a real
 deployment.
 
-Authentik currently reports `email_verified` separately from the `email`
-claim (a claim is one named field inside the sign-in token). Orbit requires
-a usable email address but does not pretend an unverified address is
-verified: it records the claim as supplied and can use that status for
-future policy decisions.
+### Email addresses your provider has not checked
+
+A provider sends two claims about an address (a claim is one named field
+inside the sign-in token): `email`, and `email_verified`, which says whether
+the provider has checked it. Orbit needs a usable address and records
+`email_verified` as supplied, but does not require it to be true. Authentik has
+sent `false` by default since version 2025.10, and that needs no change.
+
+An emailed invitation can only be accepted by somebody signed in with the
+address it was sent to, and for a provider account that address is the one the
+provider sends. So if people can sign themselves up at your provider, or change
+their own address there, make sure the provider checks each address before they
+can use it:
+
+- In Authentik, leave **System > Settings > Allow users to change email** off,
+  which is the default. If people can sign up or change their address, set up
+  [Authentik's email check](https://docs.goauthentik.io/add-secure-apps/providers/oauth2/verify-email-address/).
+- Do not add a mapping that marks every address as verified. It checks nothing.
+
+If an administrator adds every account and types its address, there is nothing
+more to do.
 
 Relevant Authentik references:
 
@@ -358,8 +377,10 @@ for readers who want to check it, is in
   instance is already claimed.
 - `credentials_invalid`: the email, password, or account state did not match —
   Orbit does not say which, on purpose.
-- `too_many_attempts`: the credential is temporarily locked from repeated
-  failures; wait for the backoff to clear.
+- `too_many_attempts`: too many passwords are being checked at once; try again
+  shortly. When confirming an action inside Orbit it can also mean your
+  password is locked for up to 15 minutes after repeated wrong tries. A locked
+  account signing in gets `credentials_invalid`, like any other failed sign-in.
 - `password_unchanged`: the new password is the one a refused sign-in marked;
   choose a different one (see "Approving each password sign-in by email").
 - `password_mismatch`: the two new-password entries do not match, or the

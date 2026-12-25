@@ -147,7 +147,7 @@ describe("src/lib/contract.ts (#1357)", () => {
 
 /* ---- 3: no browser type from an engine path but the contract ---- */
 
-const EXEMPT = [join(WEB_SRC, "hooks.server.js"), join(WEB_SRC, "lib/server") + "/", join(WEB_SRC, "routes/api") + "/"];
+const EXEMPT = [join(WEB_SRC, "hooks.server.js"), join(WEB_SRC, "lib/server") + "/"];
 const isExempt = (file) => EXEMPT.some((entry) => (entry.endsWith("/") ? file.startsWith(entry) : file === entry));
 
 /**
@@ -215,7 +215,7 @@ function* walk(directory) {
 }
 
 describe("no type under web/src comes from an engine path but the contract (#1357)", () => {
-  it("holds for every .js, .ts and .svelte file outside hooks.server.js, lib/server/ and routes/api/", () => {
+  it("holds for every .js, .ts and .svelte file outside hooks.server.js and lib/server/", () => {
     const problems = [];
     for (const file of walk(WEB_SRC)) {
       if (isExempt(file)) continue;
@@ -418,11 +418,12 @@ vi.mock("orbit/server/archive-retention", async (importOriginal) => ({
 }));
 
 const routes = {
-  contact: await import("../../web/src/routes/api/admin/contact/+server.js"),
-  "upload-limit": await import("../../web/src/routes/api/admin/upload-limit/+server.js"),
-  "mail-limit": await import("../../web/src/routes/api/admin/mail-limit/+server.js"),
-  "archive-storage": await import("../../web/src/routes/api/admin/archive-storage/+server.js"),
+  contact: await import("../../src/server/http/routes/admin/contact.ts"),
+  "upload-limit": await import("../../src/server/http/routes/admin/upload-limit.ts"),
+  "mail-limit": await import("../../src/server/http/routes/admin/mail-limit.ts"),
+  "archive-storage": await import("../../src/server/http/routes/admin/archive-storage.ts"),
 };
+const { harness } = await import("../../web/src/lib/server/fixture-routes.js");
 const answerKey = { contact: "contact", "upload-limit": "uploadLimit", "mail-limit": "mailLimit", "archive-storage": "archiveStorage" };
 
 describe("the settings answers inside routes send a date for updatedAt, as the engine always does (#1357)", () => {
@@ -430,7 +431,7 @@ describe("the settings answers inside routes send a date for updatedAt, as the e
 
   it.each(Object.keys(routes))("/api/admin/%s, in fixture mode", async (name) => {
     vi.stubEnv("ORBIT_FIXTURES", "1");
-    const response = await routes[name].GET({ cookies: {}, request: new Request(`https://orbit.example/api/admin/${name}`) });
+    const response = await routes[name].GET({ cookies: {}, request: new Request(`https://orbit.example/api/admin/${name}`) }, (seen) => harness({ id: `/api/admin/${name}`, method: "GET" }, seen));
     expect(response.status).toBe(200);
     const { updatedAt } = (await response.json())[answerKey[name]];
     expect(typeof updatedAt, "updatedAt must be an ISO date string, not null").toBe("string");

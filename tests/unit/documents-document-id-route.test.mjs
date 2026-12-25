@@ -26,8 +26,8 @@ vi.mock("orbit/server/document-repository", () => ({
 }));
 vi.mock("orbit/server/key-state", () => ({ assertKeyUsable: mocks.assertKeyUsable, noteRefusedSignIn: vi.fn() }));
 
-const { DELETE } = await import("../../web/src/routes/api/documents/[documentId]/+server.js");
-const { POST: RESTORE } = await import("../../web/src/routes/api/documents/[documentId]/restore/+server.js");
+const { DELETE } = await import("../../src/server/http/routes/documents/[documentId].ts");
+const { POST: RESTORE } = await import("../../src/server/http/routes/documents/[documentId]/restore.ts");
 const { csrfTokenForSession } = await import("orbit/lib/auth/session");
 const { AuthError } = await import("orbit/lib/auth/errors");
 const { AppError } = await import("orbit/lib/app-error");

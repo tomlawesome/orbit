@@ -46,17 +46,17 @@ const asEvent = (url, headers, params) => ({
 
 const routes = {
   "the check step": async () => {
-    const { POST } = await import("../../web/src/routes/api/households/[householdId]/item-document-inspection/+server.js");
+    const { POST } = await import("../../src/server/http/routes/households/[householdId]/item-document-inspection.ts");
     return POST(asEvent("/item-document-inspection", { "x-orbit-filename": "bill.pdf" }, { householdId: HOUSEHOLD }));
   },
   "the staging upload for a new item": async () => {
-    const { POST } = await import("../../web/src/routes/api/households/[householdId]/documents/+server.js");
+    const { POST } = await import("../../src/server/http/routes/households/[householdId]/documents.ts");
     return POST(asEvent("/documents", {
       "x-orbit-filename": "bill.pdf", "x-orbit-document-id": DOCUMENT, "x-orbit-item-id": ITEM,
     }, { householdId: HOUSEHOLD }));
   },
   "the upload to an existing item": async () => {
-    const { POST } = await import("../../web/src/routes/api/households/[householdId]/items/[itemId]/documents/+server.js");
+    const { POST } = await import("../../src/server/http/routes/households/[householdId]/items/[itemId]/documents.ts");
     return POST(asEvent("/items/documents", { "x-orbit-filename": "bill.pdf" }, { householdId: HOUSEHOLD, itemId: ITEM }));
   },
 };

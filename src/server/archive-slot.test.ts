@@ -9,7 +9,7 @@ import { until } from "../../scripts/test-wait.mjs";
  * moved, not changed. Written from the specification before the module exists.
  *
  * Contract this file asks of the builder (the core carries no Request; the
- * web module keeps the request-bound parts and calls the core):
+ * request-bound parts are in src/server/http/archive-slot.ts, which calls it):
  *   claimArchiveSlot(): { release(): void } | null     take it now, or null
  *   awaitArchiveSlot(options?: { waitMs?: number; until?: AbortSignal; signal?: AbortSignal }):
  *       Promise<{ release(): void } | null>             longest waiter first;

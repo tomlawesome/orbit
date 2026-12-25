@@ -7,9 +7,9 @@ import { nextTurn, until } from "../../scripts/test-wait.mjs";
  * signal is; the waiters behind it keep their order. Fails today (the option
  * is ignored).
  */
-/** @type {typeof import("../../web/src/lib/server/archive-slot.js")} */
+/** @type {typeof import("../../src/server/http/archive-slot.ts")} */
 let slot;
-beforeAll(async () => { slot = await import("../../web/src/lib/server/archive-slot.js"); }, 30_000);
+beforeAll(async () => { slot = await import("../../src/server/http/archive-slot.ts"); }, 30_000);
 
 const claims = [];
 afterEach(async () => {

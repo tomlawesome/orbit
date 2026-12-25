@@ -78,7 +78,7 @@ describe("POST /api/auth/local/login/pending session minting (#1151 SR1-R7)", ()
     mocks.createSession.mockResolvedValue({ token: "new-token", expiresAt: new Date() });
 
     const { POST } = await import(
-      "../../web/src/routes/api/auth/local/login/pending/+server.js"
+      "../../src/server/http/routes/auth/local/login/pending.ts"
     );
     const response = await POST(event());
 
@@ -103,7 +103,7 @@ describe("POST /api/auth/local/login/pending session minting (#1151 SR1-R7)", ()
     mocks.createSession.mockRejectedValue(new Error("database unavailable"));
 
     const { POST } = await import(
-      "../../web/src/routes/api/auth/local/login/pending/+server.js"
+      "../../src/server/http/routes/auth/local/login/pending.ts"
     );
     // api()'s own errorResponse wrapper turns the rethrown failure into a
     // response rather than letting it escape -- the behaviour this test
