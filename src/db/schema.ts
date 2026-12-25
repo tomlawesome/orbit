@@ -431,11 +431,12 @@ export const localCredentials = pgTable("local_credentials", {
 
 /**
  * A one-use token for setting or resetting a local password (ADR-0023 §2):
- * `purpose` is `setup` (an administrator-created user's first password) or
+ * `purpose` is `setup` (an administrator-created user's first password),
  * `recovery` (a forgotten one, including the primary administrator's CLI
- * path, ADR-0022 §5). `tokenHash` is the sha256 digest of a 32-byte token;
+ * path, ADR-0022 §5) or `reset` (a forgotten one, asked for by its owner,
+ * ADR-0053). `tokenHash` is the sha256 digest of a 32-byte token;
  * the token itself is never stored. `createdByUserId` is null when the CLI
- * issued it.
+ * issued it, and for every `reset`: nobody signed in asked for that one.
  */
 export const credentialSetupTokens = pgTable("credential_setup_tokens", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -448,7 +449,7 @@ export const credentialSetupTokens = pgTable("credential_setup_tokens", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [
   index("credential_setup_tokens_user_idx").on(table.userId),
-  check("credential_setup_tokens_purpose", sql`${table.purpose} IN ('setup','recovery')`),
+  check("credential_setup_tokens_purpose", sql`${table.purpose} IN ('setup','recovery','reset')`),
 ]);
 
 /**

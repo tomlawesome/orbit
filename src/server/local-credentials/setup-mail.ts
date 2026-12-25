@@ -41,7 +41,7 @@ import {
   createLocalUser,
   mintSetupToken,
   persistSetupToken,
-  type CredentialSetupTokenPurpose,
+  type IssuedSetupTokenPurpose,
   type LocalUser,
 } from "@/server/local-credentials";
 import { renderSetupMail } from "@/server/local-credentials/mail";
@@ -150,7 +150,7 @@ export function unreadableAddressError(state: MetadataFieldState | undefined): A
  */
 async function issueAndSend(
   recipient: Recipient,
-  purpose: CredentialSetupTokenPurpose,
+  purpose: IssuedSetupTokenPurpose,
   actorUserId: string,
   options: SendSetupLinkOptions,
   addressState?: MetadataFieldState,

@@ -10,17 +10,18 @@ import { readLenientJson } from "@/server/http/body";
 import { api } from "@/server/http/wrap";
 
 /**
- * Spends a setup or recovery link and signs the new password's owner in
+ * Spends a setup, recovery or reset link and signs the new password's owner in
  * (ADR-0023 §3). Signed out by design — the token in the body is the whole
  * authorisation, exactly as the invitation redemption route works — so this
  * takes the bare wrapper and asserts same-origin.
  *
- * An unknown, already-consumed or expired token is the one generic
- * `setup_token_invalid`: nothing here tells a caller which of the three it
- * was, for the same reason a sign-in failure names no field.
+ * A token that is unknown, already consumed or expired, one whose account is
+ * disabled, and a reset link whose account has no password left are the one
+ * generic `setup_token_invalid`: nothing here tells a caller which it was,
+ * for the same reason a sign-in failure names no field.
  *
- * A `recovery` token replaces an existing password, so `consumeSetupToken`
- * has already revoked every session that account held by the time this
+ * A `recovery` or `reset` token replaces an existing password, so
+ * `consumeSetupToken` has already revoked every session that account held by the time this
  * creates the new one (ADR-0023 §7) — the same rule a signed-in password
  * change follows, because setting a new password after losing the old one is
  * a password change. A `setup` token has no prior credential and ordinarily

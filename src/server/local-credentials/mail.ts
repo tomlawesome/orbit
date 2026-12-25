@@ -17,7 +17,7 @@
 
 import { firstName, formatInvitationDate, hostOf, householdLine, isMailLink, renderMail } from "@/server/invitations/mail";
 import { formatApprovalMoment } from "@/server/sign-in-approvals/mail";
-import type { CredentialSetupTokenPurpose } from "@/server/local-credentials";
+import type { IssuedSetupTokenPurpose } from "@/server/local-credentials";
 
 export interface SetupMailContext {
   /** The recipient's chosen display name; only its first word is used. */
@@ -27,8 +27,8 @@ export interface SetupMailContext {
   /** One absolute link, built from the instance's public base URL. */
   link: string;
   expiresAt: Date;
-  /** `setup` is a first password; `recovery` is a forgotten one. */
-  purpose: CredentialSetupTokenPurpose;
+  /** `setup` is a first password; `recovery` is a forgotten one. A `reset` has its own mail. */
+  purpose: IssuedSetupTokenPurpose;
 }
 
 export interface SetupMail {
@@ -49,7 +49,7 @@ function pad(value: number): string {
  * recovery link lives five minutes, where a bare date would read as "good
  * until today" and mislead, so that one carries the time as well.
  */
-export function formatSetupExpiry(when: Date, purpose: CredentialSetupTokenPurpose): string {
+export function formatSetupExpiry(when: Date, purpose: IssuedSetupTokenPurpose): string {
   const date = formatInvitationDate(when);
   if (purpose !== "recovery") return date;
   return `${date} at ${pad(when.getUTCHours())}:${pad(when.getUTCMinutes())} UTC`;

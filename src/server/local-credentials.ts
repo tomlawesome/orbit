@@ -530,7 +530,19 @@ function setupTokenDigest(token: string): string {
   return createHash("sha256").update(token, "utf8").digest("hex");
 }
 
-export type CredentialSetupTokenPurpose = "setup" | "recovery";
+/**
+ * What a one-use link is for: a first password (`setup`), a forgotten one an
+ * administrator or the CLI answers (`recovery`), or a forgotten one its owner
+ * asked for (`reset`, ADR-0053).
+ */
+export type CredentialSetupTokenPurpose = "setup" | "recovery" | "reset";
+
+/**
+ * The purposes somebody else issues. The mail and the issuing path that speak
+ * for an administrator take only these, so a `reset` cannot be sent in an
+ * administrator's words or replace a live link.
+ */
+export type IssuedSetupTokenPurpose = Exclude<CredentialSetupTokenPurpose, "reset">;
 
 /**
  * ADR-0022 §5: the owner's ruling — "an administrator doing this should be
@@ -538,6 +550,9 @@ export type CredentialSetupTokenPurpose = "setup" | "recovery";
  * issued (the CLI, or an administrator re-issuing one for someone else).
  */
 export const RECOVERY_TOKEN_TTL_MS = 5 * 60 * 1000;
+
+/** ADR-0053 §4: how long a link its owner asked for lasts, before any lengthening for repeated requests. */
+export const RESET_TOKEN_TTL_MS = 20 * 60 * 1000;
 
 /**
  * A `setup` link's lifetime is the administrator's to choose: whole days, 1
@@ -558,8 +573,8 @@ export interface IssueSetupTokenOptions {
   createdByUserId?: string | null;
   /**
    * Whole days a `setup` link lives for, 1 to 14 (default 7). Ignored for
-   * `recovery`, whose five minutes is ratified and not an administrator's to
-   * lengthen.
+   * `recovery` and `reset`, whose lifetimes are ratified and not an
+   * administrator's to lengthen.
    */
   expiresInDays?: number;
 }
@@ -584,12 +599,20 @@ export function assertSetupTokenLifetime(expiresInDays?: number): void {
 
 /** How long a link of this purpose lasts, with the choice validated here. */
 function setupTokenTtlMs(purpose: CredentialSetupTokenPurpose, expiresInDays?: number): number {
-  if (purpose === "recovery") return RECOVERY_TOKEN_TTL_MS;
-  assertSetupTokenLifetime(expiresInDays);
-  return (expiresInDays ?? SETUP_TOKEN_DEFAULT_DAYS) * DAY_MS;
+  switch (purpose) {
+    case "recovery":
+      return RECOVERY_TOKEN_TTL_MS;
+    case "reset":
+      return RESET_TOKEN_TTL_MS;
+    case "setup":
+      assertSetupTokenLifetime(expiresInDays);
+      return (expiresInDays ?? SETUP_TOKEN_DEFAULT_DAYS) * DAY_MS;
+    default:
+      throw new Error(`No lifetime for a link of purpose ${String(purpose satisfies never)}`);
+  }
 }
 
-/** A freshly minted setup or recovery token, not yet written anywhere (#1151 A1-S1). */
+/** A freshly minted setup, recovery or reset token, not yet written anywhere (#1151 A1-S1). */
 export interface MintedSetupToken {
   token: string;
   tokenHash: string;
@@ -598,8 +621,8 @@ export interface MintedSetupToken {
 }
 
 /**
- * Builds a one-use setup or recovery token and its expiry. Pure: touches no
- * storage, so a caller can hold the result, try to send it, and only ask for
+ * Builds a one-use setup, recovery or reset token and its expiry. Pure:
+ * touches no storage, so a caller can hold the result, try to send it, and only ask for
  * it to be written once the send is known to have gone out — the way
  * `resendSignInApproval` already treats a sign-in approval's own token
  * (#1151 A1-S1).
@@ -730,7 +753,7 @@ export async function persistSetupToken(
  */
 export async function issueSetupToken(
   userId: string,
-  purpose: CredentialSetupTokenPurpose,
+  purpose: IssuedSetupTokenPurpose,
   options: IssueSetupTokenOptions = {},
 ): Promise<{ token: string; expiresAt: Date }> {
   const minted = mintSetupToken(purpose, options.expiresInDays);
@@ -911,27 +934,64 @@ export async function assertNotRefusedPassword(userId: string, password: string)
   }
 }
 
-/** The one answer for a setup or recovery token that is unknown, spent or expired. */
+/** The one answer for a link that cannot be used, whatever the reason. */
 function setupTokenInvalid(): AuthError {
   return new AuthError("setup_token_invalid", "This setup link is no longer valid", 400);
 }
 
 /**
- * Whose account an open setup or recovery token names. One that is unknown,
- * spent or expired is refused here, before the setup route hashes anything,
- * so only somebody holding a live link reaches the gate's proven lane. A pure
+ * What decides whether a link can be used. The account's own state is read as
+ * subqueries, so a row lock on the token does not lock the account's row. The
+ * names are written out: drizzle leaves a column unqualified in a one-table
+ * select, where `user_id` would be the subquery's own.
+ */
+const setupTokenState = {
+  userId: credentialSetupTokens.userId,
+  purpose: credentialSetupTokens.purpose,
+  expiresAt: credentialSetupTokens.expiresAt,
+  consumedAt: credentialSetupTokens.consumedAt,
+  accountDisabled: sql<boolean>`exists (
+    select 1 from users owner
+    where owner.id = credential_setup_tokens.user_id and owner.disabled_at is not null
+  )`,
+  hasPassword: sql<boolean>`exists (
+    select 1 from local_credentials password
+    where password.user_id = credential_setup_tokens.user_id
+  )`,
+};
+
+/**
+ * Refuses a link that is unknown, spent or expired, or whose account is
+ * disabled, and a `reset` whose account has no password left to replace
+ * (ADR-0053 §5): one answer for all of them.
+ */
+function assertSetupTokenUsable<Row extends {
+  purpose: string;
+  expiresAt: Date;
+  consumedAt: Date | null;
+  accountDisabled: boolean;
+  hasPassword: boolean;
+}>(row: Row | undefined): asserts row is Row {
+  if (!row || row.consumedAt || row.expiresAt.getTime() <= Date.now()) throw setupTokenInvalid();
+  if (row.accountDisabled) throw setupTokenInvalid();
+  if (row.purpose === "reset" && !row.hasPassword) throw setupTokenInvalid();
+}
+
+/**
+ * Whose account a usable link names. One that cannot be used is refused here,
+ * before the setup route hashes anything, so only somebody holding a live link reaches the gate's proven lane. A pure
  * read, so the route can also hold a new password to the refused-password rule
  * before it spends anything; `consumeSetupToken` still decides the token under
- * its own row lock.
+ * its own locks.
  */
 export async function setupTokenOwner(token: string): Promise<string> {
   if (token.length === 0) throw setupTokenInvalid();
   const [row] = await getDb()
-    .select({ userId: credentialSetupTokens.userId, expiresAt: credentialSetupTokens.expiresAt, consumedAt: credentialSetupTokens.consumedAt })
+    .select(setupTokenState)
     .from(credentialSetupTokens)
     .where(eq(credentialSetupTokens.tokenHash, setupTokenDigest(token)))
     .limit(1);
-  if (!row || row.consumedAt || row.expiresAt.getTime() <= Date.now()) throw setupTokenInvalid();
+  assertSetupTokenUsable(row);
   return row.userId;
 }
 
@@ -987,36 +1047,35 @@ export interface ConsumedSetupToken extends PasswordChangeOutcome {
 }
 
 /**
- * Spends a setup or recovery token: verified, locked and consumed, and the
- * password set, in one transaction — `SELECT ... FOR UPDATE` on the token row
+ * Spends a setup, recovery or reset token: verified, locked and consumed, and
+ * the password set, in one transaction — `SELECT ... FOR UPDATE` on the token row
  * serialises two concurrent redemptions rather than racing them, so the
  * loser sees the row already consumed instead of setting a password nobody
- * will use. An unknown, already-consumed or expired token is the one
+ * will use. A link that cannot be used (`assertSetupTokenUsable`) is the one
  * generic `setup_token_invalid`, exactly as an unrecognised invitation link
- * answers one generic state. The actor of the resulting `password_set` /
- * `password_changed` record is the token's own owner: whoever redeemed it is
+ * answers one generic state, and a refusal writes nothing.
+ *
+ * The account-lifecycle lock comes first, before the token's row: disabling
+ * an account and removing its password take the same lock, so neither can land
+ * between the check here and the new password's commit.
+ *
+ * The actor of the resulting `password_set` / `password_changed` record is
+ * the token's own owner: whoever redeemed it is
  * choosing their own password, administrator-issued link or not.
  */
 export async function consumeSetupToken(token: string, passwordHash: string): Promise<ConsumedSetupToken> {
   const tokenHash = setupTokenDigest(token);
 
   return getDb().transaction(async (transaction) => {
+    await transaction.execute(sql`select pg_advisory_xact_lock(hashtextextended(${ACCOUNT_LIFECYCLE_LOCK_KEY}, 0))`);
     const [row] = await transaction
-      .select({
-        id: credentialSetupTokens.id,
-        userId: credentialSetupTokens.userId,
-        purpose: credentialSetupTokens.purpose,
-        expiresAt: credentialSetupTokens.expiresAt,
-        consumedAt: credentialSetupTokens.consumedAt,
-      })
+      .select({ id: credentialSetupTokens.id, ...setupTokenState })
       .from(credentialSetupTokens)
       .where(eq(credentialSetupTokens.tokenHash, tokenHash))
       .for("update")
       .limit(1);
 
-    if (!row || row.consumedAt || row.expiresAt.getTime() <= Date.now()) {
-      throw setupTokenInvalid();
-    }
+    assertSetupTokenUsable(row);
 
     await transaction
       .update(credentialSetupTokens)
