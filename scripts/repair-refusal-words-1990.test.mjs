@@ -1,6 +1,7 @@
-import { chmodSync, lstatSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { chmodSync, lstatSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
 import { composeUpCalls, makeFixture, runRepair, stderrLines } from "./repair-test-harness.mjs";
@@ -116,5 +117,84 @@ describe("repair.sh: a backups folder that cannot be listed is called a folder (
     } finally {
       chmodSync(backups, mode);
     }
+  });
+});
+
+// #1990 L2: the "Wait" line is said only when it is true. A lock that is a link, a folder or a file this account
+// cannot read does not clear by waiting; the refusal says which, says waiting does not help and what to check.
+// Meaning is checked with loose patterns: the wording is the builder's.
+const LOCK = ".orbit-engine.lock";
+const WAIT = /Wait for it to finish/u;
+const holders = [];
+afterEach(() => {
+  while (holders.length > 0) holders.pop().kill("SIGKILL");
+});
+const refusalLines = (result) => stderrLines(result).filter((line) => line.includes("refusing restore-transaction"));
+/** Every line that tells the operator to delete the lock must say to check first that no install or update runs. */
+function expectNoBlindDelete(result) {
+  for (const line of stderrLines(result).filter((entry) => /\b(delete|remove|rm)\b/iu.test(entry) && entry.includes(LOCK))) {
+    expect(line, "a delete is advised only after checking nothing runs").toMatch(/(no|neither|nothing)[^.]{0,60}(install|update)[^.]{0,60}(runs?|running|is|are)|(install|update)[^.]{0,40}(is|are) not running|(make sure|check|confirm|verify|ensure)[^.]{0,60}(install|update)/iu);
+  }
+}
+const SAYS_WAITING_DOES_NOT_HELP = /wait\w*[^.\n]{0,50}\b(not|never|won't|doesn't|cannot|can't|no use|no help)\b|\b(not|never)\b[^.\n]{0,60}\b(by|from|with|after) waiting|will not (clear|go away)|does not clear/iu;
+
+describe("repair.sh: restore-transaction and an engine lock that waiting cannot clear (#1990 L2)", () => {
+  const LOCKS = [
+    ["a link", /link|symbolic|symlink/iu, (targetDir) => {
+      writeFileSync(join(targetDir, "lock-target"), "4242:00000000-0000-4000-8000-000000000000\n", { mode: 0o600 });
+      symlinkSync(join(targetDir, "lock-target"), join(targetDir, LOCK));
+    }],
+    ["a folder", /folder|director/iu, (targetDir) => mkdirSync(join(targetDir, LOCK), { mode: 0o700 })],
+    ["a file this account cannot read", /read|permission|readable/iu, (targetDir) => writeFileSync(join(targetDir, LOCK), "4242:00000000-0000-4000-8000-000000000000\n", { mode: 0o000 })],
+  ];
+  it.each(LOCKS)("%s: the refusal names that, says waiting does not help, never says Wait, changes nothing", (label, kind, plant) => {
+    if (label.includes("cannot read") && process.getuid?.() === 0) return;
+    const targetDir = folderWith("an unfinished copy");
+    plant(targetDir);
+    const snapshot = () => {
+      if (label.includes("cannot read")) chmodSync(join(targetDir, LOCK), 0o600);
+      const tree = exactTree(targetDir);
+      if (label.includes("cannot read")) chmodSync(join(targetDir, LOCK), 0o000);
+      return tree;
+    };
+    const before = snapshot();
+    const result = runRepair(targetDir, EXECUTE, RUNNING);
+    expect(result.stdout, result.stderr).toContain(FAILED);
+    const lines = refusalLines(result);
+    expect(lines, result.stderr).toHaveLength(1);
+    expect(lines[0]).toContain("Nothing was changed.");
+    expect(lines[0]).toContain(LOCK);
+    expect(lines[0], "the kind of problem is named").toMatch(kind);
+    expect(result.stderr, "no Wait").not.toMatch(WAIT);
+    expect(lines[0], "waiting is said not to help").toMatch(SAYS_WAITING_DOES_NOT_HELP);
+    expect(lines[0], "what the operator checks").toMatch(/check|make sure|look at|inspect|confirm/iu);
+    expectNoBlindDelete(result);
+    expect(snapshot()).toEqual(before);
+    if (label.includes("cannot read")) chmodSync(join(targetDir, LOCK), 0o600);
+  });
+
+  it("a lock that is a link, with the other copy (no completion sign): the same", () => {
+    const targetDir = folderWith("a copy with no completion sign");
+    writeFileSync(join(targetDir, "lock-target"), "x\n", { mode: 0o600 });
+    symlinkSync(join(targetDir, "lock-target"), join(targetDir, LOCK));
+    const result = runRepair(targetDir, EXECUTE, RUNNING);
+    expect(result.stdout, result.stderr).toContain(FAILED);
+    expect(result.stderr).not.toMatch(WAIT);
+    expect(refusalLines(result).join("\n")).toMatch(/link|symbolic|symlink/iu);
+  });
+
+  it("a lock held by flock, though old: still the Wait line (it is true)", async () => {
+    const targetDir = folderWith("an unfinished copy");
+    const lock = join(targetDir, LOCK);
+    writeFileSync(lock, "4242:00000000-0000-4000-8000-000000000000\n", { mode: 0o600 });
+    const old = new Date(Date.now() - 3600_000);
+    utimesSync(lock, old, old);
+    const holder = spawn("flock", [lock, "sh", "-c", "echo held; exec sleep infinity"], { stdio: ["ignore", "pipe", "ignore"] });
+    holders.push(holder);
+    // The holder says so once it has the lock.
+    await new Promise((resolve) => holder.stdout.once("data", resolve));
+    expect(spawnSync("flock", ["-n", lock, "true"], { stdio: "ignore" }).status, "the lock is held").not.toBe(0);
+    const result = runRepair(targetDir, EXECUTE, RUNNING);
+    expect(stderrLines(result).filter((line) => line === BUSY), result.stderr).toHaveLength(1);
   });
 });

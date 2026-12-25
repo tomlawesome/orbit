@@ -600,6 +600,7 @@ function expectedAfter(before) {
   const moves = [
     [STAGING, `${ASIDE}/${STAGING}`],
     [`${DATED}/files`, `${ASIDE}/files`],
+    [`${DATED}/resume-files`, `${ASIDE}/resume-files`],
     [`${DATED}/update-refused`, `${ASIDE}/update-refused`],
     [`${DATED}/update-record`, `${ASIDE}/update-record`],
   ];
@@ -829,6 +830,58 @@ describe("repair.sh: after the set aside (#2021 C5, D 'afterwards')", () => {
     expect(again.stdout).toContain("dangerous result=empty");
     expect(treeSnapshot(folderInfo.targetDir)).toBe(before);
     expect(lstatSync(join(folderInfo.targetDir, ASIDE)).isDirectory()).toBe(true);
+  });
+});
+
+// --- #1990 L1: resume-files, what a killed resumed update leaves ------------------------------------------------
+
+/** What a resumed update that was killed leaves beside the record: resume-files/, with a nested entry. */
+function plantResumeFiles(folder) {
+  mkdirSync(join(folder, "resume-files", "config"), { recursive: true, mode: 0o700 });
+  writeFileSync(join(folder, "resume-files", "docker-compose.yml"), "services: {}\n", { mode: 0o600 });
+  writeFileSync(join(folder, "resume-files", "config", "tika-config.json"), "{}\n", { mode: 0o600 });
+}
+
+describe("repair.sh: set-update-aside also moves resume-files (#1990 L1)", () => {
+  it("resume-files/ goes into set-aside/ with the rest, contents unchanged, and Repair's closing line is true", () => {
+    const folderInfo = markedFolder({ staging: unfinishedCopy });
+    plantResumeFiles(folderInfo.folder);
+    const before = fullSnapshot(folderInfo.targetDir);
+    const result = dangerous(folderInfo.targetDir, "aside\n");
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain("dangerous result=complete done=1 failed=0 reason=none");
+    expect(existsSync(join(folderInfo.folder, "resume-files")), "resume-files is not left where it was").toBe(false);
+    expectMovedWholly(folderInfo.targetDir, before);
+    expect(readFileSync(join(folderInfo.folder, "set-aside", "resume-files", "config", "tika-config.json"), "utf8")).toBe("{}\n");
+    expect(result.stderr).toMatch(/Its record and what it left are in \S*set-aside/u);
+    expect(readdirSync(folderInfo.folder).sort(), "only set-aside/ stands in the dated folder").toEqual(["set-aside"]);
+  });
+
+  it("afterwards a second Repair run, and the same folder with a committed copy back, no longer read an update without a record", () => {
+    const folderInfo = markedFolder({ files: true });
+    plantResumeFiles(folderInfo.folder);
+    expect(dangerous(folderInfo.targetDir, "aside\n").status).toBe(0);
+    const again = dangerous(folderInfo.targetDir, "aside\n");
+    expect(again.stdout).toContain("dangerous result=empty");
+    expect(runRepair(folderInfo.targetDir, ["--check"], RUNNING).stdout).not.toContain("class=update-unfinished");
+    // The sign the folder used to hold: a committed staging folder holding rollback/original beside a dated folder with no record. With
+    // resume-files left behind that is "an update with no record"; with it set aside it is not.
+    committedStaging({ original: true })(folderInfo.targetDir);
+    const check = runRepair(folderInfo.targetDir, ["--check"], RUNNING);
+    expect(check.stdout, check.stderr).not.toContain(FINDING);
+    expect(runRepair(folderInfo.targetDir, ["--plan"], RUNNING).stderr).not.toContain("did not finish and can be neither carried on nor undone");
+  });
+
+  it("a resume-files already in set-aside/: stopped before anything moves, as for the other names", () => {
+    const folderInfo = markedFolder({ staging: unfinishedCopy });
+    plantResumeFiles(folderInfo.folder);
+    mkdirSync(join(folderInfo.targetDir, ASIDE, "resume-files"), { recursive: true, mode: 0o700 });
+    writeFileSync(join(folderInfo.targetDir, ASIDE, "resume-files", "already-there"), "mine\n");
+    const before = fullSnapshot(folderInfo.targetDir);
+    const result = dangerous(folderInfo.targetDir, "aside\n");
+    expect(result.stdout).toContain("dangerous result=failed");
+    expect(result.stderr + result.stdout).toContain("set-aside/resume-files");
+    expect(fullSnapshot(folderInfo.targetDir), "nothing moved, copied or deleted").toEqual(before);
   });
 });
 

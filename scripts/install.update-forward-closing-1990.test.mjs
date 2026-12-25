@@ -3,7 +3,21 @@ import { dirname, join } from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
-import { F4, F4_MACHINE, REPRESENTATIVE, buildTemplates, callLines, forward, isStackStop, listAll, said } from "./update-forward-2028-fixture.mjs";
+import {
+  ENGINE_STAGING_REFUSAL,
+  F4,
+  F4_MACHINE,
+  FORWARD_COMMAND,
+  NO_RECORD_SHAPES,
+  REPRESENTATIVE,
+  buildTemplates,
+  callLines,
+  forward,
+  isStackStop,
+  listAll,
+  said,
+  unattended,
+} from "./update-forward-2028-fixture.mjs";
 
 // #1990, items 9 and 11 (the forward run): a sign left behind by the set-aside step, and closing words that said Orbit
 // was stopped when the run never got as far as stopping it. Written from the specification alone, before the change.
@@ -49,5 +63,20 @@ describe("install.sh --update, a forward run that fails before it stops Orbit (#
     expect(lines[at + 2]).toMatch(third);
     expect(result.stderr).not.toContain("should stay stopped");
     expect(result.stdout.split("\n").filter((line) => line.startsWith("update forward "))).toEqual([expect.stringMatching(F4_MACHINE("stop"))]);
+  });
+});
+
+describe("install.sh --update, a dated folder Repair's set-update-aside has emptied (#1990 L1)", () => {
+  it("a committed staging folder beside it, with its record, files, marker and resume-files all in set-aside/: not read as an update with no record", () => {
+    const folder = NO_RECORD_SHAPES.find((shape) => shape.id === "empty-dated-folder").build();
+    const aside = join(folder.datedDir, "set-aside");
+    mkdirSync(join(aside, "files"), { recursive: true, mode: 0o700 });
+    mkdirSync(join(aside, "resume-files"), { mode: 0o700 });
+    writeFileSync(join(aside, "resume-files", "docker-compose.yml"), "services: {}\n", { mode: 0o600 });
+    writeFileSync(join(aside, "update-refused"), `record-sha256=${"0".repeat(64)}\nreason=files-copy\nat=2026-11-27T10:20:00Z\n`, { mode: 0o600 });
+    writeFileSync(join(aside, "update-record"), "state=started\n", { mode: 0o600 });
+    const result = unattended(folder.dir);
+    expect(result.stdout + result.stderr, "no forward command: no update without a record").not.toContain(FORWARD_COMMAND);
+    expect(result.stderr).toContain(ENGINE_STAGING_REFUSAL);
   });
 });
