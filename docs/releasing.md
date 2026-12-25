@@ -233,11 +233,14 @@ For a promotion into `main` (`--target main`): `tag-free`, `changelog`,
     `image.tar` for only 4 hours). Make a new promotion if the job is missing,
     skips again, or ran for another release; if `dev` has nothing new, merge
     `preview` back into `dev` first, which gives `dev` a commit to promote.
-  - **A hotfix's push pipeline:** retry the job there. If the branch was deleted
+  - **A hotfix's push pipeline:** retry a failed job there. If the branch was deleted
     at the merge, restore it at the same commit first with
     `git push -o ci.skip`; retry `build_image_release` first if its image has
-    expired (7 days). Or push a new commit to the hotfix branch (an empty one
-    will do), which runs all 18 again, and merge it into `preview` again.
+    expired (7 days). A retry cannot help if the job is missing or ran for
+    another release: bring the hotfix branch up to the `preview` tip, push a new
+    commit on it (an empty one will do), which runs all 18 again, and merge it
+    into `preview` again. If `sign_evidence` is what is not green, wait for it
+    or retry it.
   - **No cell ran on these files** (a hotfix merged onto an unreleased
     promotion, or a conflict resolved in the merge), or their run cannot be
     found: merge `preview` back into `dev`, run

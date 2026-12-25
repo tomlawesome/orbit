@@ -220,7 +220,7 @@ function checkUpgradeProof(proof) {
   const hotfixPush = `${pipelineId}, the push pipeline of ${route.branch} at ${short(route.commit)}`;
   if (problems.length > 0) {
     const advice = hotfix
-      ? `These cells are read from ${hotfixPush}, which merge request !${route.mergeRequest} merged into preview with the same files. Retry the job there (if the branch was deleted, push it back at that commit with git push -o ci.skip first; retry build_image_release first if its image has expired). Or push a new commit to ${route.branch}, which runs all ${UPGRADE_CELLS.length} again, and merge it into preview again.`
+      ? `These cells are read from ${hotfixPush}, which merge request !${route.mergeRequest} merged into preview with the same files. Retry a failed job there (if the branch was deleted, push it back at that commit with git push -o ci.skip first; retry build_image_release first if its image has expired). A retry cannot help if the job is missing or ran for another release: bring ${route.branch} up to the preview tip, push a new commit on it, which runs all ${UPGRADE_CELLS.length} again, and merge it into preview again.`
       : `Retry the job in ${pipelineId} (retry build_image first if its image has expired). Make a new promotion if the job is missing, skips again, or ran for another release (if dev has nothing new, merge preview back into dev first: that gives dev a commit to promote).`;
     return { ok: false, message: `${problems.join("; ")}. ${advice} Then run this check again` };
   }
@@ -1062,8 +1062,12 @@ async function upgradeProofEvidence({ repoDir, remote, sourceSha, remoteTags, me
       if (pushed === undefined) return cannotFollow(`there is no push pipeline of ${branch} at ${short(from.sha)}`);
       const latestOf = await cellJobsOf(pushed);
       // Only the protected signing runner runs this job, so its success shows that the branch was protected.
-      if (latestOf("sign_evidence")?.status !== "success") {
-        return cannotFollow(`pipeline ${pushed}, the push pipeline of ${branch} at ${short(from.sha)}, has no successful sign_evidence job, so it did not run on a protected branch`);
+      const signed = latestOf("sign_evidence")?.status;
+      if (signed !== undefined && signed !== "success") {
+        return { refused: `the sign_evidence job of pipeline ${pushed}, the push pipeline of ${branch} at ${short(from.sha)}, is ${signed}, not success: wait for it, or retry it (or the failed job it waited for), then run this check again` };
+      }
+      if (signed === undefined) {
+        return cannotFollow(`pipeline ${pushed}, the push pipeline of ${branch} at ${short(from.sha)}, has no sign_evidence job, so it did not run on a protected branch`);
       }
       return { pipeline: pushed, latestOf, ownOnly: true, route: { kind: "hotfix", mergeRequest: iid, branch, commit: from.sha, beneath } };
     }

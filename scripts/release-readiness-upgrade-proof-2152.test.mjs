@@ -1040,13 +1040,14 @@ describe("upgrade-proof: a hotfix merged into preview", () => {
   });
 
   it.each([
-    ["missing", (state) => state.jobs.delete(SIGN_JOB)],
-    ["failed", (state) => Object.assign(state.jobs.get(SIGN_JOB), { status: "failed" })],
-    ["skipped", (state) => Object.assign(state.jobs.get(SIGN_JOB), { status: "skipped" })],
-  ])("is refused when sign_evidence is %s: the branch was not protected (case 11)", async (_name, change) => {
-    const result = await failsAfter(change, hotfixOptions());
-    expect(result.message).toContain("sign_evidence");
-    expect(result.message).toContain("protected");
+    ["missing", (state) => state.jobs.delete(SIGN_JOB), ["protected", "promote dev into preview"], ["retry"]],
+    ["failed", (state) => Object.assign(state.jobs.get(SIGN_JOB), { status: "failed" }), ["is failed, not success", "retry it"], ["protected", "promote dev"]],
+    ["skipped", (state) => Object.assign(state.jobs.get(SIGN_JOB), { status: "skipped" }), ["is skipped, not success", "retry it"], ["protected", "promote dev"]],
+    ["running", (state) => Object.assign(state.jobs.get(SIGN_JOB), { status: "running" }), ["is running, not success", "wait for it"], ["protected", "promote dev"]],
+  ])("is refused when sign_evidence is %s, with the step that fits (case 11)", async (_name, change, says, never) => {
+    const { message } = await failsAfter(change, hotfixOptions());
+    for (const words of ["sign_evidence", ...says]) expect(message).toContain(words);
+    for (const words of never) expect(message).not.toContain(words);
   });
 
   it("is refused when the merge changed files, however green the hotfix pipeline: merge preview into dev and promote (case 12)", async () => {
@@ -1092,6 +1093,9 @@ describe("upgrade-proof: a hotfix merged into preview", () => {
     expect(message).toContain(`merge request !${HOTFIX_MR}`);
     expect(message).toMatch(/\bretry\b/iu);
     expect(message).toMatch(/\bnew commit\b/iu);
+    // GitLab merges only a branch that holds preview's tip, and a retry cannot make a missing job or a newer release.
+    expect(message).toContain(`bring ${HOTFIX_BRANCH} up to the preview tip`);
+    expect(message).toContain("A retry cannot help if the job is missing or ran for another release");
     expect(message).toContain("build_image_release");
     expect(message).not.toMatch(/rerun|label/iu);
   });
