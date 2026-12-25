@@ -276,7 +276,7 @@ are for people working on Orbit, not for running it.
 | `POST` | `/api/auth/sessions/revoke` | Ends every session the caller holds, including the calling device, and clears its cookie (see [Signing out, plainly](authentication.md#signing-out-plainly)). |
 | `GET` | `/api/auth/methods` | The caller's own sign-in methods: password set/changed, and linked providers. |
 | `POST` | `/api/auth/local/password` | Sets or changes the caller's password, behind recent authentication. |
-| `POST` | `/api/auth/local/reset` | Signed out: takes an address whose owner forgot their password and always answers 202, whether or not it has an account. Any mail goes out afterwards. |
+| `POST` | `/api/auth/local/reset` | Signed out: takes an address whose owner forgot their password and answers 202 for every address, whether or not it has an account. The request then waits in memory: addresses are looked up one at a time, with a limited number of places for each network address, and mail goes out to two accounts at once. Mails on their way have their link stored before Orbit stops. |
 | `POST` | `/api/auth/local/setup` | Consumes a setup, recovery or reset token, sets a password, and signs the user in. |
 | `POST` | `/api/auth/link/oidc/start` | Starts linking an OIDC identity to the signed-in account, behind recent authentication. |
 | `POST` | `/api/auth/step-up/start` | Starts a step-up re-challenge with the provider for an OIDC-only user. |

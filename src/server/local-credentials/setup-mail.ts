@@ -275,6 +275,7 @@ export async function readRecipient(userId: string): Promise<{
   recipient: Recipient;
   addressState: MetadataFieldState | undefined;
   hasCredential: boolean;
+  disabledAt: Date | null;
 }> {
   const db = getDb();
   const [row] = await db
@@ -284,6 +285,7 @@ export async function readRecipient(userId: string): Promise<{
       emailEnc: users.emailEnc,
       emailIndex: users.emailIndex,
       displayName: users.displayName,
+      disabledAt: users.disabledAt,
       credential: localCredentials.userId,
     })
     .from(users)
@@ -300,5 +302,6 @@ export async function readRecipient(userId: string): Promise<{
     recipient: { id: row.id, displayName: row.displayName, email: address.value, emailIndex: row.emailIndex },
     addressState: address.state,
     hasCredential: Boolean(row.credential),
+    disabledAt: row.disabledAt,
   };
 }

@@ -39,7 +39,9 @@ export async function start(): Promise<void> {
  * exit. adapter-node does the first two on SIGTERM and then emits
  * `sveltekit:shutdown` on `process`; it never exits itself. The Postgres
  * pool's open sockets then kept the event loop alive until Docker's 10 s grace
- * period ended in SIGKILL (exit 137). Closing the pool is the last step. It is
+ * period ended in SIGKILL (exit 137). The forgotten-password pipeline stops
+ * first, because it writes the rows of the mails still on their way (#2172).
+ * Closing the pool is the last step. It is
  * the terminal close, `shutDownDatabase`, not `closeDatabase`: a worker cycle
  * still running when the pool closes would otherwise reopen it on its next
  * query, and the new pool's sockets would hold the process open until Docker
@@ -55,6 +57,10 @@ export async function stop(): Promise<void> {
     action: "none",
     impact: "none",
   });
+  /* `stop` never rejects. A module that cannot be loaded has nothing waiting. */
+  await import("@/server/local-credentials/reset-pipeline")
+    .then(({ passwordResetPipeline }) => passwordResetPipeline.stop())
+    .catch(() => {});
   try {
     const { shutDownDatabase } = await import("@/db");
     await shutDownDatabase();
