@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
 import { runOwner } from "./repair-owner-fixtures.mjs";
 import { privShims } from "./repair-priv-shims.mjs";
-import { FIXTURE_IMAGE, makeFixture, repoDir, runRepair, stderrLines } from "./repair-test-harness.mjs";
+import { FIXTURE_IMAGE, makeFixture, repoDir, runRepair, scratchDir, stderrLines } from "./repair-test-harness.mjs";
 
 // #2010 (Repair side): a staging folder whose copy of the previous files has no
 // completion sign (rollback/original.whole) was left by an older release and is
@@ -69,8 +69,10 @@ const PLAN_NOTICE = line(
 const P_LINE = line(
   `Orbit repair: removed ${F}; no install is running and every file in its copy matches the one in this folder, so there was nothing to restore\\. An older release left it without marking the copy whole, so no file missing from the copy was touched\\.`,
 );
+// #1990 (D/A-F1): a run of this release killed just before the mark is written leaves the same copy, so the refusal
+// gives both causes. How the folder's name joins the sentence is the builder's.
 const U_FIRST = line(
-  `Orbit repair: refusing restore-transaction; ${F} was left by an older release, which did not mark its copy of the previous files as whole, so the copy may be incomplete\\. Nothing was restored and nothing was changed\\.`,
+  `Orbit repair: refusing restore-transaction; (?!.*was left by an older release)${F}.*Its copy of the previous files is not marked as whole \\(an older release never marked one, and a run stopped just before the mark leaves one unmarked\\), so the copy may be incomplete\\. Nothing was restored and nothing was changed\\.`,
 );
 const U_SECOND = line(
   `Orbit repair: if Orbit is working, or you only want to update, move ${F} out of this folder and run the update again\\. To get a file back as it was, copy it by hand from ${F}/rollback/original\\. Keep the folder until Orbit is working\\.`,
@@ -383,8 +385,7 @@ describe("a held file whose mode cannot be read is not a match (#2010)", () => {
   const FUNCTIONS = ["restore_transaction_originals_match_live", "restore_transaction_copy_matches_live"];
   const unreadableMode = (name) => {
     const targetDir = makeFixture();
-    const stubDir = join(targetDir, "..", `stat-stub-${name}-${process.pid}`);
-    mkdirSync(stubDir, { recursive: true });
+    const stubDir = scratchDir(`stat-stub-${name}-`); // removed with the other scratch folders
     writeFileSync(join(stubDir, "stat"), '#!/bin/bash\nfor arg in "$@"; do [[ "$arg" == "%a" ]] && exit 1; done\nexec /usr/bin/stat "$@"\n', { mode: 0o755 });
     mkdirSync(join(targetDir, STAGING, "rollback", "original"), { recursive: true });
     // One held file, byte for byte and mode for mode the same as the live one.

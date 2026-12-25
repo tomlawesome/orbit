@@ -2789,6 +2789,7 @@ chunks:
         - "scripts/repair-docker-shim.mjs"
         - "scripts/repair-forward-2028.test.mjs"
         - "scripts/repair-held-1915.test.mjs"
+        - "scripts/repair-held-findings-1990.test.mjs"
         - "scripts/repair-journeys-diagnostic-stdin.test.mjs"
         - "scripts/repair-journeys-prior-version.test.mjs"
         - "scripts/repair-journeys-push-key-manifest-2118.test.mjs"
@@ -2817,6 +2818,7 @@ chunks:
         - "scripts/repair-preconditions-1804.test.mjs"
         - "scripts/repair-priv-shims.mjs"
         - "scripts/repair-recreate-image-proof-2102.test.mjs"
+        - "scripts/repair-refusal-words-1990.test.mjs"
         - "scripts/repair-restore-guard.test.mjs"
         - "scripts/repair-restore-lock-1902.test.mjs"
         - "scripts/repair-retire-cleanup-1848.test.mjs"
@@ -3490,7 +3492,7 @@ chunks:
     tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils]
     release: true
     always: false
-  # 34 files, ~8.4 min wall as measured at 33 files
+  # 35 files, ~8.4 min wall as measured at 33 files
   "test:node:repair-steps":
     tests:
       paths:
@@ -3513,6 +3515,7 @@ chunks:
         - "scripts/repair-placeholder-execute-2015.test.mjs"
         - "scripts/repair-preconditions-1804.test.mjs"
         - "scripts/repair-recreate-image-proof-2102.test.mjs"
+        - "scripts/repair-refusal-words-1990.test.mjs"
         - "scripts/repair-restore-guard.test.mjs"
         - "scripts/repair-restore-lock-1902.test.mjs"
         - "scripts/repair-review-1804.test.mjs"
@@ -3598,6 +3601,7 @@ chunks:
         - "scripts/repair-preconditions-1804.test.mjs"
         - "scripts/repair-priv-shims.mjs"
         - "scripts/repair-recreate-image-proof-2102.test.mjs"
+        - "scripts/repair-refusal-words-1990.test.mjs"
         - "scripts/repair-restore-guard.test.mjs"
         - "scripts/repair-restore-lock-1902.test.mjs"
         - "scripts/repair-review-1804.test.mjs"
@@ -3828,13 +3832,14 @@ chunks:
     tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils]
     release: true
     always: false
-  # 11 files, wall not measured in CI yet
+  # 12 files, wall not measured in CI yet
   "test:node:repair-update":
     tests:
       paths:
         - "scripts/repair-backup-gone-2028.test.mjs"
         - "scripts/repair-case6-2028.test.mjs"
         - "scripts/repair-forward-2028.test.mjs"
+        - "scripts/repair-held-findings-1990.test.mjs"
         - "scripts/repair-lows-1990b.test.mjs"
         - "scripts/repair-lows-1990c.test.mjs"
         - "scripts/repair-rolled-back-leftovers-1990.test.mjs"
@@ -3887,6 +3892,7 @@ chunks:
         - "scripts/repair-case6-2028.test.mjs"
         - "scripts/repair-docker-shim.mjs"
         - "scripts/repair-forward-2028.test.mjs"
+        - "scripts/repair-held-findings-1990.test.mjs"
         - "scripts/repair-lows-1990b.test.mjs"
         - "scripts/repair-lows-1990c.test.mjs"
         - "scripts/repair-owner-fixtures.mjs"

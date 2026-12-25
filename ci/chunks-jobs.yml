@@ -902,6 +902,7 @@ chunks:kit:
       scripts/repair-placeholder-execute-2015.test.mjs
       scripts/repair-preconditions-1804.test.mjs
       scripts/repair-recreate-image-proof-2102.test.mjs
+      scripts/repair-refusal-words-1990.test.mjs
       scripts/repair-restore-guard.test.mjs
       scripts/repair-restore-lock-1902.test.mjs
       scripts/repair-review-1804.test.mjs
@@ -939,6 +940,7 @@ chunks:kit:
       scripts/repair-backup-gone-2028.test.mjs
       scripts/repair-case6-2028.test.mjs
       scripts/repair-forward-2028.test.mjs
+      scripts/repair-held-findings-1990.test.mjs
       scripts/repair-lows-1990b.test.mjs
       scripts/repair-lows-1990c.test.mjs
       scripts/repair-rolled-back-leftovers-1990.test.mjs
