@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db";
 import { auditLog, credentialSetupTokens, externalIdentities, localCredentials, users } from "@/db/schema";
@@ -600,5 +600,110 @@ describe("a send that fails", () => {
     expect(mail.sent).toHaveLength(1);
     expect(await resetRows(who.id)).toHaveLength(1);
     expect(await linkWorks(mail.lastToken())).toBe(true);
+  }, 30_000);
+});
+
+describe("what a request leaves behind, and what a failed write does", () => {
+  it("answers sent for a send that may have been delivered, starts no pause, and mails again at once after the link is spent", async () => {
+    const who = await member();
+    const mail = captureMailer();
+    let failing = true;
+    const now = CLOCK_START;
+    const worker = createPasswordResetWorker({
+      mailer: {
+        async sendEmail(notification) {
+          await mail.mailer.sendEmail(notification);
+          if (failing) throw maybeDelivered();
+        },
+      },
+      now: () => now,
+    });
+
+    const first = await ask(worker, who.email);
+
+    expect(first.outcome).toBe("sent");
+    expect(first.lines).toHaveLength(1);
+    expect(first.lines[0]).toMatch(word("sent"));
+    expect(await linkWorks(mail.lastToken())).toBe(true);
+    failing = false;
+
+    const second = await ask(worker, who.email);
+
+    expect(second.outcome).toBe("sent");
+    expect(mail.sent).toHaveLength(2);
+  }, 30_000);
+
+  it("keeps the address, its local part, the account id and the link out of the log for sent and link_live", async () => {
+    const who = await member();
+    const mail = captureMailer();
+    const worker = createPasswordResetWorker({ mailer: mail.mailer });
+
+    const sentAnswer = await ask(worker, who.email);
+    const liveAnswer = await ask(worker, who.email);
+
+    expect(sentAnswer.outcome).toBe("sent");
+    expect(liveAnswer.outcome).toBe("link_live");
+    const everything = logged.join("\n").toLowerCase();
+    for (const secret of [who.email, who.email.split("@")[0], who.id, mail.lastToken()]) {
+      expect(everything).not.toContain(secret.toLowerCase());
+    }
+  }, 30_000);
+
+  it("writes one auth.reset line in all for 20 calls that alternate sent, link_live and not_eligible", async () => {
+    const who = await member();
+    const mail = captureMailer();
+    const worker = createPasswordResetWorker({ mailer: mail.mailer });
+    const outcomes: PasswordResetOutcome[] = [];
+    resetLoggerForTests();
+    const before = logged.length;
+
+    for (let call = 0; call < 20; call += 1) {
+      if (call % 3 === 0) await ageLinks(who.id, 5 * HOUR_MS);
+      const typed = call % 3 === 2 ? `nobody-${randomUUID().slice(0, 8)}@example.org` : who.email;
+      outcomes.push(await worker.handle(typed));
+    }
+
+    expect(new Set(outcomes)).toEqual(new Set(["sent", "link_live", "not_eligible"]));
+    expect(logged.slice(before).filter((line) => line.includes("auth.reset"))).toHaveLength(1);
+  }, 30_000);
+
+  it("answers send_failed and starts the pause when the mail went out but its row cannot be written", async () => {
+    const who = await member();
+    const mail = captureMailer();
+    let now = CLOCK_START;
+    const worker = createPasswordResetWorker({ mailer: mail.mailer, now: () => now });
+    // A trigger that refuses a new link row for this one account, and for no other.
+    const refuse = `reset_refuse_${who.id.replaceAll("-", "")}`;
+    await getDb().execute(sql.raw(`
+      CREATE FUNCTION ${refuse}() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN RAISE EXCEPTION 'the link row cannot be written (test)'; END $$`));
+    await getDb().execute(sql.raw(`
+      CREATE TRIGGER ${refuse} BEFORE INSERT ON credential_setup_tokens
+      FOR EACH ROW WHEN (NEW.user_id = '${who.id}') EXECUTE FUNCTION ${refuse}()`));
+    const undo = async () => {
+      await getDb().execute(sql.raw(`DROP TRIGGER IF EXISTS ${refuse} ON credential_setup_tokens`));
+      await getDb().execute(sql.raw(`DROP FUNCTION IF EXISTS ${refuse}()`));
+    };
+    try {
+      const failed = await ask(worker, who.email);
+      expect(failed.outcome).toBe("send_failed");
+      expect(failed.lines).toHaveLength(1);
+      expect(failed.lines[0]).toMatch(word("send_failed"));
+      expect(mail.sent).toHaveLength(1);
+      expect(await allRows(who.id)).toEqual([]);
+
+      const paused = await ask(worker, who.email);
+      expect(paused.outcome).toBe("send_paused");
+      expect(mail.sent).toHaveLength(1);
+    } finally {
+      await undo();
+    }
+
+    now += 61_000;
+    const later = await ask(worker, who.email);
+
+    expect(later.outcome).toBe("sent");
+    expect(mail.sent).toHaveLength(2);
+    expect(await resetRows(who.id)).toHaveLength(1);
   }, 30_000);
 });
