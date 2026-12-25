@@ -140,7 +140,7 @@ function stepUpRejected(): void {
 }
 
 export function stepUpProofCookieName(config: AuthConfig): string {
-  return config.secureCookies ? "__Secure-orbit-step-up" : "orbit-step-up";
+  return config.secureCookies ? "__Host-orbit-step-up" : "orbit-step-up";
 }
 
 /**

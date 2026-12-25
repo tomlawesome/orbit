@@ -6,7 +6,7 @@ export function sessionCookieName(config: AuthConfig): string {
 }
 
 export function transactionCookieName(config: AuthConfig): string {
-  return config.secureCookies ? "__Secure-orbit-oidc" : "orbit-oidc";
+  return config.secureCookies ? "__Host-orbit-oidc" : "orbit-oidc";
 }
 
 /**
@@ -46,7 +46,7 @@ export function setTransactionCookie(cookies: CookieSink, transaction: string, c
     httpOnly: true,
     secure: config.secureCookies,
     sameSite: "lax",
-    path: config.secureCookies ? "/api/auth/callback" : "/",
+    path: "/",
     maxAge: 600,
   });
 }
@@ -56,7 +56,7 @@ export function clearTransactionCookie(cookies: CookieSink, config: AuthConfig):
     httpOnly: true,
     secure: config.secureCookies,
     sameSite: "lax",
-    path: config.secureCookies ? "/api/auth/callback" : "/",
+    path: "/",
     maxAge: 0,
   });
 }

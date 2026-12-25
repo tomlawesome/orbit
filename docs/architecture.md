@@ -325,7 +325,7 @@ The first paragraph of the security model stays in
 - The browser receives a random opaque session credential. Only its SHA-256 hash is stored in PostgreSQL. Setup and recovery tokens are stored the same way: only their SHA-256 hash, never the token itself.
 - Logout deletes the session credential server-side and expires the cookie.
 - State-changing session actions require an exact same-origin request and a session-bound HMAC synchronizer token.
-- Production cookies use `Secure`, `HttpOnly`, `SameSite=Lax`, and the `__Host-`/`__Secure-` prefixes where their path constraints permit.
+- Production cookies use `Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/`, no `Domain` and the `__Host-` prefix: the session, pending sign-in, password-change, provider sign-in, step-up and claim cookies.
 - Every password sign-in is completed by a link emailed to the account
   (ADR-0027). The link and the waiting tab's claim are separate 32-byte
   secrets, stored only as SHA-256 hashes, and each is spent once: the link
