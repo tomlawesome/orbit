@@ -1178,6 +1178,7 @@ chunks:kit:
       src/server/documents/validation.test.ts
       src/server/documents/value-trim.test.ts
       src/server/household-ownership.test.ts
+      src/server/http/client-address.test.ts
       src/server/imap-characterization.test.ts
       src/server/instance-contact.test.ts
       src/server/invitations.test.ts
