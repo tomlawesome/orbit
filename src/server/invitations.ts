@@ -407,6 +407,13 @@ export async function sendHouseholdInvitation(
   }, options.mailer, now);
 
   const recorded = await getDb().transaction(async (transaction) => {
+    /* The note below needs a share of the household's row, so that is taken
+       before the invitation's: a withdrawal takes them in that order, and the
+       other way round each could hold what the other waits for. */
+    if (!outcome.maybeDelivered) {
+      await transaction.select({ id: households.id }).from(households)
+        .where(eq(households.id, householdId)).for("key share");
+    }
     const [updated] = await transaction.update(householdInvitations)
       .set({ sentAt: outcome.sentAt, sendError: outcome.sendError })
       .where(eq(householdInvitations.id, prepared.row.id))
