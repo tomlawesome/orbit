@@ -1,8 +1,8 @@
-import { inArray } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { getDb } from "@/db";
 import { auditLog, instanceMaintenance, maintenanceUpdates, maintenanceWindows } from "@/db/schema";
-import { openMaintenanceWindow, readMaintenanceState } from "@/server/maintenance";
+import { openMaintenanceWindow, readMaintenanceState, scheduleMaintenanceWindow } from "@/server/maintenance";
 import { setReadinessDependenciesForTests } from "@/server/readiness";
 import { readReminderSettings } from "@/server/reminder-settings";
 import {
@@ -249,6 +249,28 @@ describe("the two public reads for the page gates (#1326)", () => {
       expectedEndAt: expectedEndAt.toISOString(),
       entries: [{ id: update.id, kind: update.kind, body: "Planned upgrade underway.", publishedAt: update.publishedAt.toISOString() }],
     });
+
+    await fixture.cleanup();
+  });
+
+  it("give the same expected end for a window that is due but not yet opened (#2151 API-R10)", async () => {
+    const fixture = await createIntegrationFixture("guard-public-reads-due");
+    const expectedEndAt = new Date(Date.now() + 3_600_000);
+    const state = await readMaintenanceState();
+    const scheduled = await scheduleMaintenanceWindow(fixture.users.admin.id, state.version, {
+      body: "Planned upgrade, due now.",
+      scheduledStartAt: new Date(Date.now() + 3_600_000),
+      expectedEndAt,
+    });
+    await getDb().update(maintenanceWindows)
+      .set({ scheduledStartAt: new Date(Date.now() - 60_000) })
+      .where(eq(maintenanceWindows.id, scheduled.scheduledWindows[scheduled.scheduledWindows.length - 1].id));
+
+    const gate = await ask("instance/state");
+    const screen = await ask("maintenance");
+
+    expect(gate).toMatchObject({ maintenance: { active: true, expectedEndAt: expectedEndAt.toISOString() } });
+    expect(screen).toMatchObject({ kind: "window", expectedEndAt: expectedEndAt.toISOString() });
 
     await fixture.cleanup();
   });
