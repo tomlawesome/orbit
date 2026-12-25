@@ -550,6 +550,7 @@ chunks:kit:
       scripts/ci/batch-intake-spec.test.mjs
       scripts/ci/branch-class.test.mjs
       scripts/ci/build-launcher.test.mjs
+      scripts/ci/carry-previous-release-more.test.mjs
       scripts/ci/carry-previous-release-setup.test.mjs
       scripts/ci/carry-previous-release.test.mjs
       scripts/ci/channel-name.test.mjs
@@ -800,6 +801,7 @@ chunks:kit:
   script:
     - |
       cat > .chunk-vitest <<'EOF'
+      scripts/install.update-resume-consent-2034-terminal.test.mjs
       scripts/install.update-resume-consent-2034.test.mjs
       EOF
     - *chunk_node_run

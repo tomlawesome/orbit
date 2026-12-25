@@ -730,7 +730,7 @@ chunks:
     tools: [bash, docker, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils]
     release: true
     always: false
-  # 69 files; ~7.8 min wall as measured at 67 files
+  # 71 files; about 10 min wall predicted (carry-previous-release cut in two, #2177); ~7.8 min as measured at 67 files
   "test:node:ci":
     tests:
       paths:
@@ -740,6 +740,7 @@ chunks:
         - "scripts/ci/batch-intake-spec.test.mjs"
         - "scripts/ci/branch-class.test.mjs"
         - "scripts/ci/build-launcher.test.mjs"
+        - "scripts/ci/carry-previous-release-more.test.mjs"
         - "scripts/ci/carry-previous-release-setup.test.mjs"
         - "scripts/ci/carry-previous-release.test.mjs"
         - "scripts/ci/channel-name.test.mjs"
@@ -1965,11 +1966,12 @@ chunks:
     tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils]
     release: true
     always: false
-  # 1 files, ~14.8 min wall
+  # 2 files, ~7.4 min wall predicted (one file, 13.2 min, before #2177)
   "test:node:install-update-resume-consent":
     tests:
       paths:
         - "scripts/install.update-resume-consent-2034.test.mjs"
+        - "scripts/install.update-resume-consent-2034-terminal.test.mjs"
     inputs:
       paths:
         - ".env-orbit.example"
@@ -1999,7 +2001,9 @@ chunks:
         - "scripts/install-test-support.mjs"
         - "scripts/install-update-1987-fixture.mjs"
         - "scripts/install-update-1988-fixture.mjs"
+        - "scripts/install-update-2034-fixture.mjs"
         - "scripts/install.sh"
+        - "scripts/install.update-resume-consent-2034-terminal.test.mjs"
         - "scripts/install.update-resume-consent-2034.test.mjs"
         - "scripts/installer-simulation.sh"
         - "scripts/installer-ui.sh"
@@ -2210,7 +2214,9 @@ chunks:
         - "scripts/ci/build-launcher.sh"
         - "scripts/ci/build-launcher.test.mjs"
         - "scripts/ci/carry-accepted-gap"
+        - "scripts/ci/carry-previous-release-more.test.mjs"
         - "scripts/ci/carry-previous-release-setup.test.mjs"
+        - "scripts/ci/carry-previous-release-support.mjs"
         - "scripts/ci/carry-previous-release.sh"
         - "scripts/ci/carry-previous-release.test.mjs"
         - "scripts/ci/changed-test-tier.sh"
@@ -2685,6 +2691,7 @@ chunks:
         - "scripts/install-undo-copy-1848.test.mjs"
         - "scripts/install-update-1987-fixture.mjs"
         - "scripts/install-update-1988-fixture.mjs"
+        - "scripts/install-update-2034-fixture.mjs"
         - "scripts/install.backups.test.mjs"
         - "scripts/install.bootstrap.test.mjs"
         - "scripts/install.configure-1998.test.mjs"
@@ -2716,6 +2723,7 @@ chunks:
         - "scripts/install.update-readiness-timeout.test.mjs"
         - "scripts/install.update-readiness.test.mjs"
         - "scripts/install.update-resume-1988.test.mjs"
+        - "scripts/install.update-resume-consent-2034-terminal.test.mjs"
         - "scripts/install.update-resume-consent-2034.test.mjs"
         - "scripts/install.update-resume-consent-break-2034.test.mjs"
         - "scripts/install.update-resume-volume-1988.test.mjs"
