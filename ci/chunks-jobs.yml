@@ -1884,6 +1884,7 @@ chunks:kit:
       tests/unit/pocket-home-drawers.test.mjs
       tests/unit/pocket-home.test.mjs
       tests/unit/pocket-household.test.mjs
+      tests/unit/pocket-inbox-relay-line-1990.test.mjs
       tests/unit/pocket-inbox.test.mjs
       tests/unit/pocket-input-no-zoom.test.mjs
       tests/unit/pocket-kit.test.mjs

@@ -14,6 +14,7 @@
   import PageSky from "$lib/PageSky.svelte";
   import Chrome from "$lib/Chrome.svelte";
   import { addressUsable, copyRelayAddress, relayAddressLabel } from "$lib/relay-address.js";
+  import { relayLine } from "../settings/relay-shape.js";
   import { createArm } from "$lib/arm.js";
   import { resolve } from "$app/paths";
   import { SvelteMap } from "svelte/reactivity";
@@ -125,6 +126,8 @@
     relayBack = !relayOpen;
   }
 
+  const relayState = $derived.by(() => (view ? relayLine(view.relay) : null));
+
   onMount(async () => {
     view = await readInboxScreen();
     relayOpen = emptyQueue === true;
@@ -163,20 +166,20 @@
                 <b>{view.relay.address}</b>
                 <small aria-hidden="true">{addressUsable(view.relay.address) ? "copy" : ""}</small>
               </button>
-              <span class="state"><i aria-hidden="true"></i><span class="live">{view.relay.status.replace(/^connected · /u, "")}</span>{view.lastCaught ? ` · last caught ${ago(view.lastCaught, view.now)}` : ""}</span>
+              <span class="state" data-tone={relayState?.tone}><i aria-hidden="true"></i><span class={relayState?.tone === "on" ? "live" : "said"}>{relayState?.words.replace(/^connected · /u, "")}</span>{view.lastCaught ? ` · last caught ${ago(view.lastCaught, view.now)}` : ""}</span>
             </div>
           {/if}
         </div>
         <div class="relaydrawer" class:open={relayOpen} id="relay-drawer"><div class="drawerin" inert={!relayOpen}>
           <div class="relaybar">
-            <div class="dish" aria-hidden="true"><span></span><span></span><span></span><i></i></div>
+            <div class="dish {relayState?.dish}" aria-hidden="true"><span></span><span></span><span></span><i></i></div>
             <div class="alias">
               <button class="copy" disabled={!addressUsable(view.relay.address)} onclick={() => view && copyRelayAddress(view.relay.address)}
                       aria-label={relayAddressLabel(view.relay.address)}>
                 <b>{view.relay.address}</b>
                 <small aria-hidden="true">{addressUsable(view.relay.address) ? "click to copy" : ""}</small>
               </button>
-              <span><span class="live">{view.relay.status}</span>{view.lastCaught ? ` · last caught ${ago(view.lastCaught, view.now)}` : ""}</span>
+              <span data-tone={relayState?.tone}><span class={relayState?.tone === "on" ? "live" : "said"}>{relayState?.words}</span>{view.lastCaught ? ` · last caught ${ago(view.lastCaught, view.now)}` : ""}</span>
             </div>
             <a href={`${resolve("/settings")}#mail`}>your relay →</a>
           </div>

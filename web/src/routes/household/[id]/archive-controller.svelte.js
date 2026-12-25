@@ -27,12 +27,6 @@ import { tabArrows } from "$lib/tabs.js";
  *                         desk passes none).
  */
 
-/* #1151 W2-R1: set just before the step-up redirect, cleared on the way
-   back in. sessionStorage, not a query param — the identity provider owns
-   `returnTo` and this reader's own tab is the only place this needs to be
-   read. */
-const STEPUP_RETURN_FLAG = "orbit-archive-stepup-return";
-
 const quiet = () => {};
 
 /* #1774: how often the card reads a live export job. */
@@ -117,11 +111,13 @@ export function createArchiveController({ householdId, limits, tabIdPrefix, wake
    * @param {(words: string) => void} fail
    * @param {"archive_export" | "archive_import"} intent
    * @param {() => void} hold steps the act back to the screen the challenge sits on
+   * @param {() => boolean} [stale] true once the card has moved on from this act: its refusal is dropped
    */
-  async function guarded(act, fail, intent, hold) {
+  async function guarded(act, fail, intent, hold, stale = () => false) {
     try {
       await act("");
     } catch (error) {
+      if (stale()) return;
       if (!needsProof(error)) { fail(refusalWords(error)); return; }
       /* How this reader proves it is them is asked BEFORE the challenge
          opens, and the act steps back to its screen in the same turn, so
@@ -130,6 +126,7 @@ export function createArchiveController({ householdId, limits, tabIdPrefix, wake
          already typing in it, and what they typed was lost (pipeline 2382). */
       if (hasPassword === null) {
         hasPassword = await readSignInMethods().then((methods) => methods.local.set, () => true);
+        if (stale()) return;
       }
       retry = act;
       retryIntent = intent;
@@ -163,6 +160,9 @@ export function createArchiveController({ householdId, limits, tabIdPrefix, wake
       await retry(currentPassword);
       challengeOpen = false;
       retry = null;
+      /* #1990 (W-F7): a proven act that found another export live read the
+         state under the challenge, where a read does not move the card. */
+      if (outPhase === "queued" && !exportLive({ export: job })) await readExport();
     } catch (error) {
       challengeProblem = needsProof(error) ? "that password did not match · try again" : wordsOf(error);
     } finally {
@@ -175,14 +175,11 @@ export function createArchiveController({ householdId, limits, tabIdPrefix, wake
     try {
       /* The redirect below leaves this page entirely — the chosen file, its
          passphrase and the preview cannot survive that, browser-held state
-         has nowhere to live across it. A flag saying only "an archive act
-         sent this reader to the provider" can, and sessionStorage is the
-         right shelf for it: gone the moment the tab closes, never the
-         passphrase itself. */
-      try { sessionStorage.setItem(STEPUP_RETURN_FLAG, "1"); } catch { /* storage refused: the redirect still happens, just without the notice on return */ }
-      await startStepUp({ intent: retryIntent, returnTo: location.pathname });
+         has nowhere to live across it. The address they come back to says
+         only which act sent them (#1990 W-S2), so a step-up that is left
+         unfinished leaves nothing behind. */
+      await startStepUp({ intent: retryIntent, returnTo: `${location.pathname}?stepup=${retryIntent}` });
     } catch (error) {
-      try { sessionStorage.removeItem(STEPUP_RETURN_FLAG); } catch { /* nothing to clear */ }
       challengeProblem = wordsOf(error);
     }
   }
@@ -190,16 +187,18 @@ export function createArchiveController({ householdId, limits, tabIdPrefix, wake
   /** @type {string | null} */
   let stepUpNotice = $state(null);
 
-  /* Read, not consumed: the desk card and the phone card are both on the page (CSS
-     picks which shows), so whichever mounted first and took the flag would
-     leave the visible one with no notice. Both read it in their onMount and
-     the flag is cleared a tick later, once both have. */
+  /* The desk card and the phone card are both on the page (CSS picks which
+     shows), so whichever mounted first and took the parameter would leave the
+     visible one with no notice. Both read it in their onMount and it is taken
+     off the address a tick later, once both have. */
   onMount(() => {
-    let returning = null;
-    try { returning = sessionStorage.getItem(STEPUP_RETURN_FLAG); } catch { /* unreadable: treat as not returning */ }
-    if (!returning) return;
+    const returning = new URLSearchParams(globalThis.location?.search ?? "").get("stepup");
+    if (returning !== "archive_export" && returning !== "archive_import") return;
     setTimeout(() => {
-      try { sessionStorage.removeItem(STEPUP_RETURN_FLAG); } catch { /* already gone, or unreadable */ }
+      const rest = new URLSearchParams(location.search);
+      if (!rest.has("stepup")) return;
+      rest.delete("stepup");
+      history.replaceState(history.state, "", `${location.pathname}${rest.size ? `?${rest}` : ""}${location.hash}`);
     }, 0);
     stepUpNotice = "back from signing in again · choose the file once more to carry on";
   });
@@ -219,11 +218,11 @@ export function createArchiveController({ householdId, limits, tabIdPrefix, wake
   let pollTimer = null;
   let mounted = false;
 
-  /** The next read, while the job is live and the card is on the page. */
+  /** The next read, while the job is live (or the card waits for one it has not read yet) and the card is on the page. */
   function schedule() {
     if (pollTimer !== null) clearTimeout(pollTimer);
     pollTimer = null;
-    if (mounted && exportLive({ export: job })) pollTimer = setTimeout(readExport, EXPORT_POLL_MS);
+    if (mounted && (outPhase === "queued" || exportLive({ export: job }))) pollTimer = setTimeout(readExport, EXPORT_POLL_MS);
   }
 
   /* Latest request wins: a read's answer counts only if no read, start or
@@ -232,6 +231,7 @@ export function createArchiveController({ householdId, limits, tabIdPrefix, wake
   let readSeq = 0;
 
   async function readExport() {
+    if (pollTimer !== null) clearTimeout(pollTimer);
     pollTimer = null;
     const seq = ++readSeq;
     try {
@@ -394,6 +394,10 @@ export function createArchiveController({ householdId, limits, tabIdPrefix, wake
     }, "archive_export", () => { sending = false; outPhase = "form"; });
   }
 
+  /* As `readSeq` (#1990 W-R3): a preview's answer counts only if no file was
+     chosen and no look begun since, so a late one cannot land on another file. */
+  let lookSeq = 0;
+
   /** @param {Event} event */
   async function chose(event) {
     const input = /** @type {HTMLInputElement} */ (event.currentTarget);
@@ -401,6 +405,7 @@ export function createArchiveController({ householdId, limits, tabIdPrefix, wake
     input.value = "";
     if (inPhase === "bringing") return;
     if (!next) return;
+    lookSeq += 1;
     inProblem = archiveFileProblem(next, limits());
     preview = null;
     file = next;
@@ -408,7 +413,8 @@ export function createArchiveController({ householdId, limits, tabIdPrefix, wake
   }
 
   async function lookInside() {
-    if (!file || passphraseLength(passIn) < passphraseMin) return;
+    if (inPhase === "looking" || !file || passphraseLength(passIn) < passphraseMin) return;
+    const seq = ++lookSeq;
     inProblem = null;
     inPhase = "looking";
     /* The file is never parsed here (#1566): the server says whether it is
@@ -416,12 +422,14 @@ export function createArchiveController({ householdId, limits, tabIdPrefix, wake
        first 64 bytes are read, to send a v2 archive's head alone (#1390). */
     const chosen = file;
     await guarded(async (proof) => {
-      preview = await previewPortableArchive(householdId(), { file: await previewSlice(chosen), passphrase: passIn, currentPassword: proof || undefined });
+      const found = await previewPortableArchive(householdId(), { file: await previewSlice(chosen), passphrase: passIn, currentPassword: proof || undefined });
+      if (seq !== lookSeq) return;
+      preview = found;
       inPhase = "preview";
     }, (words) => {
       inProblem = words;
       inPhase = "chosen";
-    }, "archive_import", () => { inPhase = "chosen"; });
+    }, "archive_import", () => { inPhase = "chosen"; }, () => seq !== lookSeq);
   }
 
   const bringCount = $derived(preview ? preview.items - preview.conflicts.length : 0);
@@ -447,6 +455,7 @@ export function createArchiveController({ householdId, limits, tabIdPrefix, wake
   }
 
   function startOver() {
+    lookSeq += 1;
     file = null;
     preview = null;
     passIn = "";

@@ -86,7 +86,7 @@ export async function inviteLocalUser(draft, password, { card, actorHasPassword,
       ...(actorHasPassword ? { currentPassword: password } : {}),
     });
   } catch (error) {
-    card.problem = setupWords(error);
+    card.problem = setupWords(error, actorHasPassword);
     card.busy = false;
     return;
   }
@@ -156,7 +156,7 @@ export async function setAddress(person, email, password, { card, actorHasPasswo
       ...(actorHasPassword ? { currentPassword: password } : {}),
     });
   } catch (error) {
-    card.problem = addressWords(error);
+    card.problem = addressWords(error, actorHasPassword);
     card.busy = false;
     return;
   }
@@ -191,7 +191,7 @@ export async function makeSystem(name, owner, password, { card, actorHasPassword
       ...(actorHasPassword ? { currentPassword: password } : {}),
     });
   } catch (error) {
-    card.problem = setupWords(error);
+    card.problem = setupWords(error, actorHasPassword);
     card.busy = false;
     return;
   }
@@ -223,9 +223,9 @@ export const readProviderLinks = () => readAdminJson("/api/admin/provider-links"
  * line rather than a sentence; it changes nothing, so `refused` says so.
  * The setup link keeps the server's default life (7 days).
  * @param {Provider} provider @param {string} password
- * @param {{ card: Card, landed: (answer: ProviderRemoval) => void, refused: () => void, cleared: () => void }} on
+ * @param {{ card: Card, actorHasPassword?: boolean, landed: (answer: ProviderRemoval) => void, refused: () => void, cleared: () => void }} on
  */
-export async function removeProviderLinks(provider, password, { card, landed, refused, cleared }) {
+export async function removeProviderLinks(provider, password, { card, actorHasPassword, landed, refused, cleared }) {
   if (card.busy) return;
   card.busy = true;
   card.problem = null;
@@ -241,7 +241,7 @@ export async function removeProviderLinks(provider, password, { card, landed, re
     const code = /** @type {{ code?: string }} */ (error)?.code;
     if (code === "mail_not_ready") refused();
     else {
-      card.problem = removalWords(error);
+      card.problem = removalWords(error, actorHasPassword);
       cleared();
     }
   } finally {
@@ -315,7 +315,7 @@ export async function setAdministrator(person, on, password, { card, actorHasPas
   try {
     await setUserAdministrator(person.id, on, actorHasPassword ? password : undefined);
   } catch (error) {
-    card.problem = adminAccessWords(error);
+    card.problem = adminAccessWords(error, actorHasPassword);
     wake(card.problem, { failure: true });
     card.busy = false;
     refused();

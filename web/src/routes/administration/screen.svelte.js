@@ -523,7 +523,7 @@ export class AdminScreen {
       } catch (error) {
         /* The handover never left, so nothing will come back for the draft. */
         this.#dropStash();
-        on.problem = setupWords(error);
+        on.problem = setupWords(error, this.actorHasPassword);
         if (form && this.form === form && this.cards[form]) {
           this.cards[form].problem = on.problem;
           on.problem = null;
