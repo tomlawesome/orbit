@@ -36,7 +36,7 @@ const configFor = (secureCookies: boolean): AuthConfig => ({
   oidc: null,
 });
 
-const SESSION = { id: "s1", user: { id: "u1" } };
+const SESSION = { id: "s1", user: { id: "u1", email: "member@example.invalid" } };
 const INTENT = "unlink_method";
 
 /** A request carrying exactly these cookies, and the writes made to its jar. */

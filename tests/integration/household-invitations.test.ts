@@ -555,6 +555,25 @@ describe("invitation mail to one address is spaced out (#2151 API-R6)", () => {
     }
   }, 60_000);
 
+  it("holds the spacing across households: another household inviting the same address within a minute is refused", async () => {
+    const first = await createIntegrationFixture("invitation-spacing-house-a");
+    const second = await createIntegrationFixture("invitation-spacing-house-b");
+    try {
+      const ownerA = await first.session("owner");
+      const ownerB = await second.session("owner");
+      const capture = captureMailer();
+      const address = first.users.outsider.email;
+
+      await sendHouseholdInvitation(ownerA.userId, first.household.id, address, { mailer: capture.mailer });
+      await expect(sendHouseholdInvitation(ownerB.userId, second.household.id, address, { mailer: capture.mailer }))
+        .rejects.toMatchObject({ code: "invitation_mail_limited", status: 429, message: A_MOMENT_AGO });
+      expect(capture.sent).toHaveLength(1);
+    } finally {
+      await second.cleanup();
+      await first.cleanup();
+    }
+  }, 60_000);
+
   it("answers the route 429 with the code and the plain message", async () => {
     const fixture = await createIntegrationFixture("invitation-spacing-route");
     try {
