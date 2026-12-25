@@ -952,7 +952,9 @@ function storageFullError(error: unknown, fileBytes: number): unknown {
 type StoredArchive = typeof portableArchives.$inferSelect;
 
 /**
- * The live archive this person may download, or `archive_not_found`: one
+ * The live archive this person may download: a household owner or an
+ * administrator is given it, a member gets `owner_required` as on the export
+ * routes, and anyone else `archive_not_found`. One
  * lookup and one access rule for both ways of reading it, so they cannot
  * drift apart.
  */
@@ -961,7 +963,7 @@ async function findDownloadableArchive(userId: string, archiveId: string): Promi
     .where(and(eq(portableArchives.id, archiveId), gt(portableArchives.expiresAt, new Date()), isNull(portableArchives.purgedAt))).limit(1);
   if (!archive) throw new AppError("archive_not_found", "That export is not available", 404);
   try {
-    await requireHouseholdAccess(userId, archive.householdId);
+    await requireHouseholdAccess(userId, archive.householdId, true);
   } catch (error) {
     if (error instanceof AppError && error.code === "household_not_found") {
       throw new AppError("archive_not_found", "That export is not available", 404);

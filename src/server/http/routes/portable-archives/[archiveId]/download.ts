@@ -2,8 +2,8 @@ import { openPortableArchiveDownload } from "@/server/portable-archive-repositor
 import { read } from "@/server/http/wrap";
 
 /**
- * Streams a portable archive's encrypted bytes to the caller who created it
- * (#735 port).
+ * Streams a portable archive's encrypted bytes to an owner of its household or
+ * an administrator, whoever made it (#735 port).
  *
  * Returns a bare `Response`, not `json()` — the body is the archive file.
  * Nothing is buffered (#1428): the repository has already checked the file's
