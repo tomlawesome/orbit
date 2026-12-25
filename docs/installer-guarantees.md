@@ -682,78 +682,78 @@ lists the commands.
 
 ## backup.sh (a thin shell around `orbit backup` since #1211)
 
-`scripts/backup.sh` is now a thin shell: it stops orbit-app, runs `orbit backup` as a `docker compose run --rm --no-deps` one-off on orbit-app, and starts it again (`--verify` leaves the app running). The engine (`src/lib/backup-restore-cli.ts`, `src/lib/recovery-bundle.ts`, `src/lib/in-container-adapter.ts`) implements these guarantees. The `backup.sh:line` citations below point at the bash as of commit `6455f7e`. The tests that assert each guarantee now are in the table after entry 41.
+`scripts/backup.sh` is now a thin shell: it stops orbit-app, runs `orbit backup` as a `docker compose run --rm --no-deps` one-off on orbit-app, and starts it again (`--verify` leaves the app running). The engine (`src/lib/backup-restore-cli.ts`, `src/lib/recovery-bundle.ts`, `src/lib/in-container-adapter.ts`) implements these guarantees. The `backup.sh:line` citations below point at the bash as of commit `83d422e2c`. The tests that assert each guarantee now are in the table after entry 35.
 
 1. Refuses to run without Docker, Docker Compose v2, or the env file present (OpenSSL, sha256sum and tar are no longer needed on the host; the engine does that work).
-   `backup.sh:40-47` — category: input-validation / refusal — criticality: MEDIUM
+   `backup.sh:34-41` — category: input-validation / refusal — criticality: MEDIUM
 2. Document KEK must be a regular file and must NOT be a symlink, or the run fails.
-   `backup.sh:50-51` — category: secret-handling / refusal — criticality: HIGH
+   `backup.sh:44-45` — category: secret-handling / refusal — criticality: HIGH
 3. Document KEK content must be exactly 32 bytes of hex (64 hex chars) or the run fails.
-   `backup.sh:52-53` — category: input-validation / secret-handling — criticality: HIGH
+   `backup.sh:46-47` — category: input-validation / secret-handling — criticality: HIGH
 4. The document KEK is never passed as a CLI argument, env var, stdout, or host temp file — only as a mounted file path read inside the app container.
-   `backup.sh:58-62` (comment + `write_hmac`) — category: secret-handling — criticality: HIGH
+   `backup.sh:52-56` (comment + `write_hmac`) — category: secret-handling — criticality: HIGH
 5. HMAC output is format-checked (base64, 43 chars + `=`) before being trusted/used.
-   `backup.sh:63-64` — category: input-validation — criticality: MEDIUM
+   `backup.sh:57-58` — category: input-validation — criticality: MEDIUM
 6. Document KEK fingerprint output is format-checked as 64 lowercase hex chars before use.
-   `backup.sh:71` — category: input-validation — criticality: MEDIUM
+   `backup.sh:65` — category: input-validation — criticality: MEDIUM
 7. Bundle manifest authentication (HMAC) is verified byte-for-byte (`cmp --silent`) against a freshly recomputed HMAC before a bundle is accepted as valid.
-   `backup.sh:75-80` — category: provenance/immutability — criticality: HIGH
+   `backup.sh:69-74` — category: provenance/immutability — criticality: HIGH
 8. Document archive entries are allow-listed by exact path shape (`objects/xx/yy/<hash>.bin`, kept page previews at `previews/xx/yy/<key>.bin` (#1838), `staging/<hash>.bin`, and the directory scaffolding only); any other path fails validation — blocks path traversal / arbitrary file injection via the document tar.
-   `backup.sh:83-102` — category: input-validation — criticality: HIGH
+   `backup.sh:77-96` — category: input-validation — criticality: HIGH
 9. Object files inside the document archive must live under the 4-hex-char prefix directory matching the first 4 hex chars of their own content-hash filename, or validation fails.
-   `backup.sh:96-99` — category: provenance/immutability — criticality: MEDIUM
+   `backup.sh:90-93` — category: provenance/immutability — criticality: MEDIUM
 10. Document archive is rejected if it contains any non-regular/non-directory entry (symlink, hardlink, device, etc.).
-    `backup.sh:103-105` — category: input-validation / refusal — criticality: HIGH
+    `backup.sh:97-99` — category: input-validation / refusal — criticality: HIGH
 11. A bundle to be verified must be a regular, non-symlink file.
-    `backup.sh:110` — category: input-validation — criticality: HIGH
+    `backup.sh:104` — category: input-validation — criticality: HIGH
 12. Bundle-level tar is rejected if it contains any non-regular-file entry (link/special file) before extraction.
-    `backup.sh:117-118` — category: input-validation / refusal — criticality: HIGH
+    `backup.sh:111-112` — category: input-validation / refusal — criticality: HIGH
 13. Bundle must contain exactly the five expected members (`checksums.sha256`, `database.dump`, `documents.tar.enc`, `manifest`, `manifest.hmac`) — no more, no fewer — or it is rejected.
-    `backup.sh:119-121` — category: input-validation — criticality: MEDIUM
+    `backup.sh:113-115` — category: input-validation — criticality: MEDIUM
 14. Bundle `format_version` must match the script's supported version (`1`) or the bundle is rejected as unsupported.
-    `backup.sh:124-125` — category: provenance/immutability — criticality: MEDIUM
+    `backup.sh:118-119` — category: provenance/immutability — criticality: MEDIUM
 15. Bundle is rejected if its recorded `document_kek_sha256` fingerprint doesn't match the fingerprint of the operator's current document KEK ("wrong key" refusal).
-    `backup.sh:126-127` — category: secret-handling / refusal — criticality: HIGH
+    `backup.sh:120-121` — category: secret-handling / refusal — criticality: HIGH
 16. Manifest + checksums are HMAC-authenticated as a unit before trusting checksum contents.
-    `backup.sh:128-129` — category: provenance/immutability — criticality: HIGH
+    `backup.sh:122-123` — category: provenance/immutability — criticality: HIGH
 17. Every listed file's SHA-256 checksum is verified (`sha256sum --check --status`) before the bundle is accepted.
-    `backup.sh:130-131` — category: provenance/immutability — criticality: HIGH
+    `backup.sh:124-125` — category: provenance/immutability — criticality: HIGH
 18. The embedded PostgreSQL dump is validated as a well-formed `pg_restore`-listable dump before the bundle is accepted.
-    `backup.sh:132-133` — category: input-validation — criticality: MEDIUM
+    `backup.sh:126-127` — category: input-validation — criticality: MEDIUM
 19. Encrypted document archive must successfully decrypt with the current document KEK (AES-256-CBC, PBKDF2-SHA256, 600000 iterations) as part of validation.
-    `backup.sh:134-136` — category: secret-handling / recovery — criticality: HIGH
+    `backup.sh:128-130` — category: secret-handling / recovery — criticality: HIGH
 20. Decrypted document archive is re-validated against the same path allow-list/type checks before the whole bundle is declared valid.
-    `backup.sh:137` — category: input-validation — criticality: HIGH
+    `backup.sh:131` — category: input-validation — criticality: HIGH
 21. Backup directory is created (if needed) with mode 700 and all bundle work happens under `umask 077` — backups (which contain encrypted document data + DB dump) are not world/group readable.
-    `backup.sh:142-144` — category: permissions/ownership — criticality: HIGH
+    `backup.sh:136-138` — category: permissions/ownership — criticality: HIGH
 22. `orbit-app` is stopped before the DB dump and document archive are taken, guaranteeing a cross-resource point-in-time consistent backup (no writer activity mid-backup).
-    `backup.sh:151-154` — category: transactional/rollback — criticality: HIGH
+    `backup.sh:145-148` — category: transactional/rollback — criticality: HIGH
 23. An `EXIT` trap always attempts to restart `orbit-app` (`compose start orbit-app || true`) if the script stopped it, regardless of success/failure path, so the app is not left down.
-    `backup.sh:22-28,187` — category: transactional/rollback — criticality: HIGH
+    `backup.sh:22-28,181` — category: transactional/rollback — criticality: HIGH
 24. An empty `pg_dump` output causes an explicit failure instead of silently producing a hollow backup.
-    `backup.sh:158` — category: input-validation / refusal — criticality: HIGH
+    `backup.sh:152` — category: input-validation / refusal — criticality: HIGH
 25. Freshly produced DB dump is immediately validated via `pg_restore --list` before proceeding.
-    `backup.sh:159` — category: provenance/immutability — criticality: MEDIUM
+    `backup.sh:153` — category: provenance/immutability — criticality: MEDIUM
 26. Freshly produced document archive is validated against the path/type allow-list before it is encrypted.
-    `backup.sh:160-161` — category: input-validation — criticality: MEDIUM
+    `backup.sh:154-155` — category: input-validation — criticality: MEDIUM
 27. Documents are always encrypted at rest with AES-256-CBC + PBKDF2-SHA256 (600000 iterations) before being written into the bundle.
-    `backup.sh:162-163` — category: secret-handling — criticality: HIGH
+    `backup.sh:156-157` — category: secret-handling — criticality: HIGH
 28. Plaintext document archive is deleted from disk immediately after encryption (`rm -f`), preventing an unencrypted copy of documents from lingering.
-    `backup.sh:164` — category: secret-handling — criticality: HIGH
+    `backup.sh:158` — category: secret-handling — criticality: HIGH
 29. Manifest records only the document KEK's SHA-256 fingerprint, never the key itself.
-    `backup.sh:172` — category: secret-handling — criticality: MEDIUM
+    `backup.sh:166` — category: secret-handling — criticality: MEDIUM
 30. Manifest + checksums are HMAC-signed with the document KEK before being packaged, giving the bundle tamper-evidence.
-    `backup.sh:175-176` — category: provenance/immutability — criticality: HIGH
+    `backup.sh:169-170` — category: provenance/immutability — criticality: HIGH
 31. Completed bundle tar is validated (`tar -tf`) before being treated as the deliverable.
-    `backup.sh:178` — category: input-validation — criticality: MEDIUM
+    `backup.sh:172` — category: input-validation — criticality: MEDIUM
 32. Final bundle is written via a `.installing` temp name and published atomically with a hard link (`ln`, which fails on an existing name), refusing loudly to overwrite an existing same-named backup; `mv --no-clobber` was a separate check-then-rename that on a same-second collision silently exited 0 and reported the old bundle.
-    `backup.sh:28-54,223,263` — category: transactional/rollback / idempotency — criticality: HIGH
+    `backup.sh:28-48,217,257` — category: transactional/rollback / idempotency — criticality: HIGH
 33. `temporary_path` is cleared only after a successful publish, so the `EXIT` cleanup trap never deletes a successfully published backup, but does clean up any half-built one.
-    `backup.sh:181,22-24` — category: transactional/rollback — criticality: MEDIUM
+    `backup.sh:175,22-24` — category: transactional/rollback — criticality: MEDIUM
 34. `orbit-app` is explicitly restarted at the end of a successful backup (independent of the trap).
-    `backup.sh:182-183` — category: transactional/rollback — criticality: HIGH
+    `backup.sh:176-177` — category: transactional/rollback — criticality: HIGH
 35. `--verify` mode requires exactly one bundle-path argument; any other argument shape fails with usage text (fail-closed CLI parsing).
-    `backup.sh:191-198` — category: input-validation — criticality: LOW
+    `backup.sh:185-192` — category: input-validation — criticality: LOW
 
 
 ### backup.sh guarantees: now asserted by
@@ -1008,13 +1008,13 @@ and a separate `--recover` manual-recovery mode for crash safety.
 2. Document KEK must be a regular, non-symlink file containing exactly 64 hex chars, checked before restore proceeds.
    `restore.sh:53-58` — category: secret-handling — criticality: HIGH
 3. Bundle manifest is HMAC-authenticated (recomputed and `cmp`'d) before any of its contents are trusted — same mechanism as `backup.sh`.
-   `restore.sh:60-87` — category: provenance/immutability — criticality: HIGH — *(duplicate of backup.sh:75-80/128-129)*
+   `restore.sh:60-87` — category: provenance/immutability — criticality: HIGH — *(duplicate of backup.sh:69-74/122-123)*
 4. Document archive entries are allow-listed by exact path shape and rejected if any entry is a link/special file — identical protection to `backup.sh`'s archive validator.
-   `restore.sh:89-114` — category: input-validation — criticality: HIGH — *(duplicate of backup.sh:83-105)*
+   `restore.sh:89-114` — category: input-validation — criticality: HIGH — *(duplicate of backup.sh:77-99)*
 5. Recovery bundle must contain exactly the five expected members and no link/special-file entries, checked before extraction.
-   `restore.sh:116-128` — category: input-validation — criticality: HIGH — *(duplicate of backup.sh:117-121)*
+   `restore.sh:116-128` — category: input-validation — criticality: HIGH — *(duplicate of backup.sh:111-115)*
 6. Bundle path must be a regular, non-symlink file; format version, document-KEK fingerprint match, checksum verification, `pg_restore --list` validity, and successful decryption with the live KEK are all required before the bundle is accepted — the full validation chain from `backup.sh --verify` is re-run inline.
-   `restore.sh:130-158` — category: provenance/immutability / secret-handling — criticality: HIGH — *(duplicate of backup.sh:110-137)*
+   `restore.sh:130-158` — category: provenance/immutability / secret-handling — criticality: HIGH — *(duplicate of backup.sh:104-131)*
 
 **Private staging (preflight correspondence check)**
 
