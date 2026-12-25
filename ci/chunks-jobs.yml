@@ -1201,7 +1201,7 @@ chunks:kit:
       src/server/local-credentials/address.test.ts
       src/server/local-credentials/mail.test.ts
       src/server/local-credentials/reset-mail.test.ts
-      src/server/local-credentials/reset-queue.test.ts
+      src/server/local-credentials/reset-pipeline.test.ts
       src/server/local-credentials/setup-mail.address-index.test.ts
       src/server/local-credentials/setup-mail.test.ts
       src/server/mail-in/approval-notice.push-blocked.test.ts

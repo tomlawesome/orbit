@@ -5,8 +5,8 @@ import { getDb } from "@/db";
 import { credentialSetupTokens, localCredentials, users } from "@/db/schema";
 import { hashPassword } from "@/lib/auth/password";
 import { consumeSetupToken, createLocalUser } from "@/server/local-credentials";
-import { passwordResetQueue, createPasswordResetQueue } from "@/server/local-credentials/reset-queue";
-import { createPasswordResetWorker, type PasswordResetOutcome } from "@/server/local-credentials/reset-request";
+import { passwordResetPipeline } from "@/server/local-credentials/reset-pipeline";
+import type { ResetClock } from "@/server/local-credentials/reset-request";
 import type { SmtpNotification } from "@/server/notification-worker";
 import { nextTurn, until } from "../../scripts/test-wait.mjs";
 import { ORIGIN } from "./support/auth";
@@ -15,18 +15,21 @@ import { cleanupIntegrationEnvironment, createIntegrationFixture } from "./suppo
 import { callRoute, loadRoute } from "./support/request-event";
 
 /**
- * THE FORGOTTEN-PASSWORD ROUTE AND ITS QUEUE (#2172, ADR-0053 §2, §10, build
- * step 4).
+ * THE FORGOTTEN-PASSWORD ROUTE AND ITS PIPELINE (#2172, ADR-0053 section 2,
+ * section 10, build step 4, as revised 2026-12-25).
  *
- * `POST /api/auth/local/reset` puts what was typed on the queue and answers
- * `202 {"accepted":true}`, the same for every input, before anything that
- * depends on the address happens. These tests read the answers side by side,
- * and they hold the worker (or the mail) still to show the answer does not
- * wait for it.
+ * `POST /api/auth/local/reset` offers what was typed to the pipeline and
+ * answers `202 {"accepted":true}`, the same for every input, before anything
+ * that depends on the address happens. A body over 1 MiB gets 413, the same
+ * for a known and an unknown address. These tests read the answers side by
+ * side, and they hold the lookup or the mail still to show the answer does
+ * not wait for them.
  *
- * The route's own worker is the real one, with its mailer swapped for the
- * test's, and a test may also stand a stub in for its `handle`; a worker the
- * test builds itself, with options, is left exactly as built.
+ * The route's pipeline is the real one, built here with the test's mailer, a
+ * clock the test moves by hand, and a lookup and send stage the test may
+ * stand stubs in for. The test harness gives the route no client address, so
+ * what a source's share of eight does is tried on the pipeline itself, in
+ * `reset-pipeline.test.ts` and `password-reset-pipeline-2172.test.ts`.
  *
  * Whether an administrator may use this form is open with the owner, so every
  * account below is an ordinary member.
@@ -34,14 +37,41 @@ import { callRoute, loadRoute } from "./support/request-event";
 
 useCheapPasswordHashing();
 
-const harness = vi.hoisted(() => ({
-  /** When set, stands in for the route's worker. */
-  override: null as null | ((typed: string) => Promise<PasswordResetOutcome>),
-  /** What the route's own worker sends through. */
-  mailer: null as null | { sendEmail(notification: SmtpNotification): Promise<void> },
-  /** While true, the database is a stub whose every call waits for ever. */
-  databaseHangs: false,
-}));
+const harness = vi.hoisted(() => {
+  const timers = new Set<{ at: number; run: () => void }>();
+  let time = 1_000_000;
+  return {
+    /** When set, stands in for the pipeline's lookup. */
+    lookUp: null as null | ((typed: string) => Promise<{ userId: string } | null>),
+    /** When set, stands in for the pipeline's send stage. */
+    sender: null as null | ((accountId: string) => Promise<unknown>),
+    /** What the pipeline's own send stage sends through. */
+    mailer: null as null | { sendEmail(notification: SmtpNotification): Promise<void> },
+    /** While true, the database is a stub whose every call waits for ever. */
+    databaseHangs: false,
+    /** Every text the route offered, with its source. */
+    offered: [] as Array<{ typed: string; source: string | null }>,
+    clock: {
+      now: () => time,
+      after(milliseconds: number, run: () => void) {
+        const timer = { at: time + milliseconds, run };
+        timers.add(timer);
+        return () => { timers.delete(timer); };
+      },
+      advance(milliseconds: number) {
+        const target = time + milliseconds;
+        for (;;) {
+          const due = [...timers].filter((timer) => timer.at <= target).sort((a, b) => a.at - b.at)[0];
+          if (!due) break;
+          timers.delete(due);
+          time = Math.max(time, due.at);
+          due.run();
+        }
+        time = target;
+      },
+    },
+  };
+});
 
 vi.mock("@/db", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/db")>();
@@ -53,16 +83,32 @@ vi.mock("@/db", async (importOriginal) => {
   return { ...actual, getDb: (...args: Parameters<typeof actual.getDb>) => (harness.databaseHangs ? hang : actual.getDb(...args)) };
 });
 
-vi.mock("@/server/local-credentials/reset-request", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/server/local-credentials/reset-request")>();
+vi.mock("@/server/local-credentials/reset-pipeline", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/server/local-credentials/reset-pipeline")>();
+  const { createPasswordResetSender: makeSender } = await import("@/server/local-credentials/reset-request");
+  const { findAccountByEmail: find } = await import("@/server/local-credentials");
+  const clock: ResetClock = harness.clock;
+  const real = makeSender({ mailer: { sendEmail: (notification) => harness.mailer!.sendEmail(notification) }, clock });
+  const pipeline = actual.createPasswordResetPipeline({
+    mailer: { sendEmail: (notification) => harness.mailer!.sendEmail(notification) },
+    clock,
+    lookUp: async (typed) => {
+      if (harness.lookUp) return harness.lookUp(typed);
+      const account = await find(typed);
+      return account ? { userId: account.userId } : null;
+    },
+    sender: { handle: (accountId) => (harness.sender ? harness.sender(accountId) : real.handle(accountId)) },
+  });
   return {
     ...actual,
-    createPasswordResetWorker(options?: Parameters<typeof actual.createPasswordResetWorker>[0]) {
-      if (options !== undefined) return actual.createPasswordResetWorker(options);
-      const real = actual.createPasswordResetWorker({
-        mailer: { sendEmail: (notification) => harness.mailer!.sendEmail(notification) },
-      });
-      return { handle: (typed: string) => (harness.override ? harness.override(typed) : real.handle(typed)) };
+    passwordResetPipeline: {
+      offer(typed: string, source: string | null) {
+        harness.offered.push({ typed, source });
+        pipeline.offer(typed, source);
+      },
+      get intake() { return pipeline.intake; },
+      get sends() { return pipeline.sends; },
+      stop: () => pipeline.stop(),
     },
   };
 });
@@ -72,7 +118,7 @@ const { POST: reset } = await loadRoute("auth/local/reset");
 const OLD_PASSWORD = "a-password-set-earlier";
 const NEW_PASSWORD = "a-freshly-chosen-password";
 const WAITING_LIMIT = 64;
-const CLOCK_START = 1_800_000_000_000;
+const BODY_LIMIT = 1024 * 1024;
 
 let adminId: string;
 let cleanupFixture: () => Promise<void>;
@@ -90,40 +136,46 @@ afterAll(async () => {
 
 /* ---------------------------------------------------------------- stubs */
 
-let handled: string[] = [];
+let looked: string[] = [];
 let holds: Array<() => void> = [];
 let sent: SmtpNotification[] = [];
 
-/** Answers every typed address at once and notes it. */
+/** Answers every lookup at once: nobody is found, and the text is noted. */
 function answerAtOnce(): void {
-  harness.override = async (typed) => { handled.push(typed); return "not_eligible"; };
+  harness.lookUp = async (typed) => { looked.push(typed); return null; };
+  harness.sender = null;
 }
 
-/** Takes every typed address and does not answer until `releaseAll`. */
+/** Takes every text for a lookup and does not answer until `releaseAll`. */
 function holdEverything(): void {
-  harness.override = (typed) => {
-    handled.push(typed);
-    return new Promise<PasswordResetOutcome>((resolve) => { holds.push(() => resolve("not_eligible")); });
+  harness.lookUp = (typed) => {
+    looked.push(typed);
+    return new Promise<null>((resolve) => { holds.push(() => resolve(null)); });
   };
 }
 
 async function releaseAll(): Promise<void> {
+  harness.databaseHangs = false;
   answerAtOnce();
   holds.splice(0).forEach((release) => release());
-  await until("the queue is empty", () => passwordResetQueue.size === 0);
+  /* Whatever never settled is let go by the clock: the lookup's and the send's limits. */
+  harness.clock.advance(60_000);
+  await until("the pipeline is empty", () => passwordResetPipeline.intake === 0 && passwordResetPipeline.sends === 0);
 }
 
 beforeEach(() => {
-  handled = [];
+  looked = [];
   holds = [];
   sent = [];
+  harness.offered = [];
   harness.mailer = { async sendEmail(notification) { sent.push(notification); } };
   answerAtOnce();
 });
 
 afterEach(async () => {
   await releaseAll();
-  harness.override = null;
+  harness.lookUp = null;
+  harness.sender = null;
 });
 
 /* ------------------------------------------------------------- the route */
@@ -198,7 +250,7 @@ describe("the forgotten-password route", () => {
     expect(answer.status).toBe(202);
   }, 30_000);
 
-  it("answers 202 while the worker has not finished with anything, so nothing waits on the address", async () => {
+  it("answers 202 while no lookup has finished, so nothing waits on the address", async () => {
     holdEverything();
 
     const unknown = await post(asJson({ email: "nobody@example.org" }));
@@ -207,10 +259,11 @@ describe("the forgotten-password route", () => {
     expect(unknown.status).toBe(202);
     expect(JSON.parse(unknown.text)).toEqual({ accepted: true });
     expect(another.status).toBe(202);
-    await until("the worker was handed the first address", () => handled.length === 1);
+    await until("the lookup was handed the first text", () => looked.length === 1);
   }, 30_000);
 
   it("answers 202 for a known and an unknown address while the database never answers", async () => {
+    harness.lookUp = null;
     const known = await member();
     harness.databaseHangs = true;
     try {
@@ -227,9 +280,9 @@ describe("the forgotten-password route", () => {
     }
   }, 30_000);
 
-  it("answers 202 for a known address while the database work and the mail are stuck", async () => {
-    // The route's own worker, with a mailer that never answers: the real lookups run, then the send hangs.
-    harness.override = null;
+  it("answers 202 for a known address while the mail is stuck, and holds that account's one send place", async () => {
+    // The pipeline's own lookup and send stage, with a mailer that never answers.
+    harness.lookUp = null;
     let freeMail: () => void = () => {};
     harness.mailer = {
       async sendEmail(notification) {
@@ -244,12 +297,13 @@ describe("the forgotten-password route", () => {
     expect(answer.status).toBe(202);
     expect(JSON.parse(answer.text)).toEqual({ accepted: true });
     await until("the send has started and is stuck", () => sent.length === 1);
-    expect(passwordResetQueue.size).toBe(1);
+    expect(passwordResetPipeline.sends).toBe(1);
+    await until("the lookup has finished with the text", () => passwordResetPipeline.intake === 0);
     freeMail();
-    await until("the queue is empty", () => passwordResetQueue.size === 0);
+    await until("the send stage is empty", () => passwordResetPipeline.sends === 0);
   }, 30_000);
 
-  it("refuses a cross-origin request with 403 and queues nothing", async () => {
+  it("refuses a cross-origin request with 403 and offers nothing to the pipeline", async () => {
     const answer = await post(asJson({ email: "someone@example.org" }), {
       "content-type": "application/json",
       origin: "https://elsewhere.example.org",
@@ -258,27 +312,55 @@ describe("the forgotten-password route", () => {
 
     expect(answer.status).toBe(403);
     await nextTurn();
-    expect(passwordResetQueue.size).toBe(0);
-    expect(handled).toEqual([]);
+    expect(harness.offered).toEqual([]);
+    expect(passwordResetPipeline.intake).toBe(0);
+    expect(looked).toEqual([]);
   }, 30_000);
 
-  it("answers the same 202 when 64 are waiting, and puts nothing more on the queue", async () => {
+  it("answers 413 to a body over 1 MiB, the same for a known and an unknown address, and offers nothing", async () => {
+    const known = await member();
+    const padding = "x".repeat(BODY_LIMIT + 1);
+    const bodies = [
+      asJson({ email: known.email, padding }),
+      asJson({ email: `nobody-${randomUUID().slice(0, 8)}@example.org`, padding }),
+    ];
+
+    const answers = [];
+    for (const body of bodies) answers.push(await post(body));
+
+    for (const answer of answers) expect(answer.status).toBe(413);
+    expect(answers[1].text).toBe(answers[0].text);
+    expect(stableHeaders(answers[1].response)).toEqual(stableHeaders(answers[0].response));
+    await nextTurn();
+    expect(harness.offered).toEqual([]);
+    expect(passwordResetPipeline.intake).toBe(0);
+  }, 30_000);
+
+  it("answers 202 for a body of exactly 1 MiB or less", async () => {
+    const head = asJson({ email: "someone@example.org", padding: "" });
+    const body = asJson({ email: "someone@example.org", padding: "x".repeat(BODY_LIMIT - head.length) });
+    expect(Buffer.byteLength(body)).toBe(BODY_LIMIT);
+
+    expect((await post(body)).status).toBe(202);
+  }, 30_000);
+
+  it("answers the same 202 when 64 are waiting, and takes nothing more into the intake", async () => {
     holdEverything();
     const first = await post(asJson({ email: "first@example.org" }));
-    await until("the first is being worked on", () => handled.length === 1);
+    await until("the first is being looked up", () => looked.length === 1);
     for (let index = 0; index < WAITING_LIMIT; index += 1) {
       expect((await post(asJson({ email: `waiting-${index}@example.org` }))).status).toBe(202);
     }
-    expect(passwordResetQueue.size).toBe(WAITING_LIMIT + 1);
+    expect(passwordResetPipeline.intake).toBe(WAITING_LIMIT + 1);
 
     const dropped = await post(asJson({ email: "one-too-many@example.org" }));
 
     expect(dropped.status).toBe(202);
     expect(dropped.text).toBe(first.text);
     expect(stableHeaders(dropped.response)).toEqual(stableHeaders(first.response));
-    expect(passwordResetQueue.size).toBe(WAITING_LIMIT + 1);
+    expect(passwordResetPipeline.intake).toBe(WAITING_LIMIT + 1);
     await releaseAll();
-    expect(handled).not.toContain("one-too-many@example.org");
+    expect(looked).not.toContain("one-too-many@example.org");
   }, 30_000);
 
   it("shares one place between A@Example.org and a@example.org typed at the route", async () => {
@@ -287,18 +369,18 @@ describe("the forgotten-password route", () => {
     await post(asJson({ email: "A@Example.org " }));
     await post(asJson({ email: "a@example.org" }));
 
-    expect(passwordResetQueue.size).toBe(1);
+    expect(passwordResetPipeline.intake).toBe(1);
   }, 30_000);
 
   it("sends a member one mail after the 202, and its link works", async () => {
-    harness.override = null;
+    harness.lookUp = null;
     const who = await member();
 
     const answer = await post(asJson({ email: who.email.toUpperCase() }));
 
     expect(answer.status).toBe(202);
     await until("one mail arrived", () => sent.length === 1);
-    await until("the queue is empty", () => passwordResetQueue.size === 0);
+    await until("the pipeline is empty", () => passwordResetPipeline.intake === 0 && passwordResetPipeline.sends === 0);
     expect(sent).toHaveLength(1);
     expect(sent[0].to).toBe(who.email);
     const rows = await getDb().select({ purpose: credentialSetupTokens.purpose })
@@ -306,38 +388,5 @@ describe("the forgotten-password route", () => {
     expect(rows).toEqual([{ purpose: "reset" }]);
     await expect(consumeSetupToken(tokenIn(sent[0]), await hashPassword(NEW_PASSWORD)))
       .resolves.toMatchObject({ userId: who.id });
-  }, 30_000);
-});
-
-describe("one address asked for again and again, with the mail down", () => {
-  it("reaches the mailer for that address at most 4 times in 3 minutes, and still mails the next member", async () => {
-    // The pause after a failed send is the real worker's, so this runs the real one on an injected clock.
-    const a = await member();
-    const b = await member();
-    let clock = CLOCK_START;
-    const reached: string[] = [];
-    const mailer = {
-      async sendEmail(notification: SmtpNotification) {
-        reached.push(notification.to);
-        if (notification.to === a.email) {
-          throw Object.assign(new Error("mailbox unavailable"), { responseCode: 550, code: "EENVELOPE" });
-        }
-      },
-    };
-    const queue = createPasswordResetQueue(createPasswordResetWorker({ mailer, now: () => clock }));
-
-    for (let step = 0; step <= 36; step += 1) {
-      clock = CLOCK_START + step * 5_000;
-      queue.add(a.email);
-      if (step === 18) queue.add(b.email);
-      await until(`step ${step} is worked through`, () => queue.size === 0);
-    }
-
-    expect(reached.filter((to) => to === a.email).length).toBeLessThanOrEqual(4);
-    expect(reached.filter((to) => to === a.email).length).toBeGreaterThan(0);
-    expect(reached.filter((to) => to === b.email)).toHaveLength(1);
-    const rows = await getDb().select({ id: credentialSetupTokens.id })
-      .from(credentialSetupTokens).where(eq(credentialSetupTokens.userId, b.id));
-    expect(rows).toHaveLength(1);
   }, 30_000);
 });

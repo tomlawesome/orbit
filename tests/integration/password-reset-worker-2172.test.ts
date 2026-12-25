@@ -3,6 +3,7 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db";
 import { auditLog, credentialSetupTokens, externalIdentities, localCredentials, users } from "@/db/schema";
+import { userAddressLockKey } from "@/lib/auth/authority-locks";
 import { hashPassword } from "@/lib/auth/password";
 import { resetLoggerForTests } from "@/lib/logger";
 import {
@@ -11,24 +12,27 @@ import {
   mintSetupToken,
   persistSetupToken,
 } from "@/server/local-credentials";
-import { createPasswordResetWorker, type PasswordResetOutcome } from "@/server/local-credentials/reset-request";
+import { createPasswordResetSender, type PasswordResetOutcome, type ResetClock } from "@/server/local-credentials/reset-request";
 import type { SmtpNotification } from "@/server/notification-worker";
+import { until } from "../../scripts/test-wait.mjs";
 import { useCheapPasswordHashing } from "./support/cheap-password-hashing";
 import { cleanupIntegrationEnvironment, createIntegrationFixture } from "./support/fixtures";
 
 /**
- * THE WORKER BEHIND THE FORGOTTEN-PASSWORD FORM (#2172, ADR-0053 §2, §3, §4,
- * §7 and §9, build step 3).
+ * THE SEND STAGE OF THE FORGOTTEN-PASSWORD FORM (#2172, ADR-0053 §2 stage 2,
+ * §3, §4, §7 and §9, build step 3, as revised 2026-12-25).
  *
- * `handle(typedAddress)` is what the route's queue calls with one typed
- * address. It looks the account up, decides whether to mail, sends first and
- * writes the `reset` row second, and says what it did in one bounded word,
- * which it also logs as `auth.reset` with nothing else.
+ * `handle(accountId)` is one account's turn in the send stage. It decides
+ * whether to mail, sends first and writes the `reset` row second, and says
+ * what it did in one bounded word, which it also logs as `auth.reset` with
+ * nothing else. Looking an address up is the intake's work, tried in
+ * `reset-pipeline.test.ts` and `password-reset-pipeline-2172.test.ts`.
  *
  * Every link used here is read out of the mail, because that is the only
  * place a link exists. A row's age is moved in the database; nothing here
- * waits and no clock is faked, apart from the `now` the worker is handed for
- * its 60-second pause after a failed send.
+ * waits. The only clock is the one handed to the sender, which the test moves
+ * by hand: it runs the 60-second pause after a failed send, the 60-second
+ * limit on a send and the 5-second limit on a database step.
  *
  * Whether an administrator may use this form is open with the owner, so every
  * account below is an ordinary member.
@@ -38,9 +42,10 @@ useCheapPasswordHashing();
 
 const MINUTE_MS = 60 * 1000;
 const HOUR_MS = 60 * MINUTE_MS;
+const SEND_LIMIT_MS = 60_000;
+const DATABASE_STEP_LIMIT_MS = 5_000;
 const OLD_PASSWORD = "a-password-set-earlier";
 const NEW_PASSWORD = "a-freshly-chosen-password";
-const CLOCK_START = 1_800_000_000_000;
 /** When this file began: seeded rows are placed back from here, never from a clock read per row. */
 const FILE_START = Date.now();
 
@@ -48,7 +53,7 @@ let adminId: string;
 let cleanupFixture: () => Promise<void>;
 
 beforeAll(async () => {
-  const fixture = await createIntegrationFixture("reset-worker");
+  const fixture = await createIntegrationFixture("reset-sender");
   adminId = (await fixture.session("admin")).userId;
   cleanupFixture = () => fixture.cleanup();
 });
@@ -86,13 +91,46 @@ function word(outcome: string): RegExp {
  * line a call writes is its own and not a quiet repeat of the call before.
  */
 async function ask(
-  worker: { handle(typed: string): Promise<PasswordResetOutcome> },
-  typed: string,
+  sender: { handle(accountId: string): Promise<PasswordResetOutcome> },
+  accountId: string,
 ): Promise<{ outcome: PasswordResetOutcome; lines: string[] }> {
   resetLoggerForTests();
   const before = logged.length;
-  const outcome = await worker.handle(typed);
+  const outcome = await sender.handle(accountId);
   return { outcome, lines: logged.slice(before).filter((line) => line.includes("auth.reset")) };
+}
+
+/** A clock that only moves when the test moves it. */
+class ManualClock implements ResetClock {
+  private time = 1_000_000;
+  private readonly timers = new Set<{ at: number; run: () => void }>();
+
+  now(): number {
+    return this.time;
+  }
+
+  after(milliseconds: number, run: () => void): () => void {
+    const timer = { at: this.time + milliseconds, run };
+    this.timers.add(timer);
+    return () => { this.timers.delete(timer); };
+  }
+
+  /** How many limits are running now. */
+  get running(): number {
+    return this.timers.size;
+  }
+
+  advance(milliseconds: number): void {
+    const target = this.time + milliseconds;
+    for (;;) {
+      const due = [...this.timers].filter((timer) => timer.at <= target).sort((a, b) => a.at - b.at)[0];
+      if (!due) break;
+      this.timers.delete(due);
+      this.time = Math.max(this.time, due.at);
+      due.run();
+    }
+    this.time = target;
+  }
 }
 
 /* ----------------------------------------------------------------- mail */
@@ -204,9 +242,9 @@ describe("an eligible account asking to reset a forgotten password", () => {
   it("is mailed exactly one link, and one 20-minute reset row with no creator is written", async () => {
     const who = await member();
     const mail = captureMailer();
-    const worker = createPasswordResetWorker({ mailer: mail.mailer });
+    const sender = createPasswordResetSender({ mailer: mail.mailer });
 
-    const { outcome, lines } = await ask(worker, who.email);
+    const { outcome, lines } = await ask(sender, who.id);
 
     expect(outcome).toBe("sent");
     expect(lines).toHaveLength(1);
@@ -223,25 +261,12 @@ describe("an eligible account asking to reset a forgotten password", () => {
     expect(await linkWorks(mail.lastToken())).toBe(true);
   }, 30_000);
 
-  it("is found by an address typed with capitals and spaces round it", async () => {
-    const who = await member();
-    const mail = captureMailer();
-    const worker = createPasswordResetWorker({ mailer: mail.mailer });
-
-    const { outcome } = await ask(worker, `   ${who.email.toUpperCase()}  `);
-
-    expect(outcome).toBe("sent");
-    expect(mail.sent).toHaveLength(1);
-    expect(mail.sent[0].to).toBe(who.email);
-    expect(await resetRows(who.id)).toHaveLength(1);
-  }, 30_000);
-
   it("records the link as issued for the reset purpose, with no actor, and nothing else in the audit log", async () => {
     const who = await member();
     const mail = captureMailer();
-    const worker = createPasswordResetWorker({ mailer: mail.mailer });
+    const sender = createPasswordResetSender({ mailer: mail.mailer });
 
-    await ask(worker, who.email);
+    await ask(sender, who.id);
 
     const issued = (await linkAudit(who.id)).filter((row) => row.action === "setup_link_issued");
     expect(issued).toHaveLength(1);
@@ -253,11 +278,11 @@ describe("an eligible account asking to reset a forgotten password", () => {
   it("is sent nothing more while the first link is live, and the first link still works", async () => {
     const who = await member();
     const mail = captureMailer();
-    const worker = createPasswordResetWorker({ mailer: mail.mailer });
-    await ask(worker, who.email);
+    const sender = createPasswordResetSender({ mailer: mail.mailer });
+    await ask(sender, who.id);
     const first = mail.lastToken();
 
-    const again = await ask(worker, who.email);
+    const again = await ask(sender, who.id);
 
     expect(again.outcome).toBe("link_live");
     expect(again.lines).toHaveLength(1);
@@ -271,12 +296,12 @@ describe("an eligible account asking to reset a forgotten password", () => {
   it("is sent a new link once the first has expired", async () => {
     const who = await member();
     const mail = captureMailer();
-    const worker = createPasswordResetWorker({ mailer: mail.mailer });
-    await ask(worker, who.email);
+    const sender = createPasswordResetSender({ mailer: mail.mailer });
+    await ask(sender, who.id);
     const first = mail.lastToken();
     await ageLinks(who.id, 21 * MINUTE_MS);
 
-    const again = await ask(worker, who.email);
+    const again = await ask(sender, who.id);
 
     expect(again.outcome).toBe("sent");
     expect(mail.sent).toHaveLength(2);
@@ -287,14 +312,14 @@ describe("an eligible account asking to reset a forgotten password", () => {
   it("gets 20 minutes for each of the first 3 links in a day, then 4 hours from the 4th, in the row and in the mail", async () => {
     const who = await member();
     const mail = captureMailer();
-    const worker = createPasswordResetWorker({ mailer: mail.mailer });
+    const sender = createPasswordResetSender({ mailer: mail.mailer });
     for (let round = 1; round <= 3; round += 1) {
-      expect((await ask(worker, who.email)).outcome).toBe("sent");
+      expect((await ask(sender, who.id)).outcome).toBe("sent");
       await ageLinks(who.id, 21 * MINUTE_MS);
     }
     expect(mail.sent.every((sent) => /20 minutes/u.test(sent.text))).toBe(true);
 
-    expect((await ask(worker, who.email)).outcome).toBe("sent");
+    expect((await ask(sender, who.id)).outcome).toBe("sent");
 
     expect(mail.sent).toHaveLength(4);
     expect(mail.sent[3].text).toMatch(/4 hours/u);
@@ -311,11 +336,11 @@ describe("an eligible account asking to reset a forgotten password", () => {
     for (let index = 0; index < 3; index += 1) await seedRow(who.id, "reset", (3 + index) * HOUR_MS, 20 * MINUTE_MS);
     for (let index = 0; index < 5; index += 1) await seedRow(who.id, "reset", (8 + index * 2) * HOUR_MS, 4 * HOUR_MS);
     const mail = captureMailer();
-    const worker = createPasswordResetWorker({ mailer: mail.mailer });
+    const sender = createPasswordResetSender({ mailer: mail.mailer });
 
-    expect((await ask(worker, who.email)).outcome).toBe("sent");
+    expect((await ask(sender, who.id)).outcome).toBe("sent");
     expect(mail.sent[0].text).toMatch(/4 hours/u);
-    const tenth = await ask(worker, who.email);
+    const tenth = await ask(sender, who.id);
 
     expect(tenth.outcome).toBe("link_live");
     expect(mail.sent).toHaveLength(1);
@@ -333,9 +358,9 @@ describe("an eligible account asking to reset a forgotten password", () => {
       await seedRow(who.id, "reset", (25 + index) * HOUR_MS, 20 * MINUTE_MS);
     }
     const mail = captureMailer();
-    const worker = createPasswordResetWorker({ mailer: mail.mailer });
+    const sender = createPasswordResetSender({ mailer: mail.mailer });
 
-    expect((await ask(worker, who.email)).outcome).toBe("sent");
+    expect((await ask(sender, who.id)).outcome).toBe("sent");
 
     expect(mail.sent[0].text).toMatch(/20 minutes/u);
     const rows = (await resetRows(who.id)).filter((row) => row.createdAt.getTime() > Date.now() - HOUR_MS);
@@ -347,23 +372,22 @@ describe("an eligible account asking to reset a forgotten password", () => {
     const who = await member();
     for (let index = 0; index < 3; index += 1) await seedRow(who.id, "reset", (2 + index * 5) * HOUR_MS, 20 * MINUTE_MS);
     const mail = captureMailer();
-    const worker = createPasswordResetWorker({ mailer: mail.mailer });
+    const sender = createPasswordResetSender({ mailer: mail.mailer });
 
-    expect((await ask(worker, who.email)).outcome).toBe("sent");
+    expect((await ask(sender, who.id)).outcome).toBe("sent");
 
     expect(mail.sent[0].text).toMatch(/4 hours/u);
   }, 30_000);
 });
 
-describe("an address that is not to be mailed", () => {
-  type Setup = () => Promise<{ typed: string; userId: string | null }>;
+describe("an account that is not to be mailed", () => {
+  type Setup = () => Promise<Member>;
 
   const cases: Array<[string, Setup]> = [
-    ["an address no account has", async () => ({ typed: `nobody-${randomUUID().slice(0, 8)}@example.org`, userId: null })],
     ["a disabled account", async () => {
       const who = await member();
       await getDb().update(users).set({ disabledAt: new Date() }).where(eq(users.id, who.id));
-      return { typed: who.email, userId: who.id };
+      return who;
     }],
     ["a provider-only account", async () => {
       const who = await member({ password: false });
@@ -372,70 +396,34 @@ describe("an address that is not to be mailed", () => {
         issuer: "https://idp.example.org",
         subject: randomUUID(),
       });
-      return { typed: who.email, userId: who.id };
+      return who;
     }],
-    ["an account that has never had a password", async () => {
-      const who = await member({ password: false });
-      return { typed: who.email, userId: who.id };
-    }],
+    ["an account that has never had a password", async () => member({ password: false })],
     ["an account whose password was removed", async () => {
       const who = await member();
       await getDb().delete(localCredentials).where(eq(localCredentials.userId, who.id));
-      return { typed: who.email, userId: who.id };
+      return who;
     }],
   ];
 
   it.each(cases)("%s: no mail, no row, no audit row, and one shared log word without the address or an id", async (_label, setup) => {
-    const { typed, userId } = await setup();
+    const who = await setup();
     const mail = captureMailer();
-    const worker = createPasswordResetWorker({ mailer: mail.mailer });
-    const rowsBefore = userId ? (await allRows(userId)).length : 0;
-    const auditBefore = userId ? (await linkAudit(userId)).length : 0;
+    const sender = createPasswordResetSender({ mailer: mail.mailer });
+    const rowsBefore = (await allRows(who.id)).length;
+    const auditBefore = (await linkAudit(who.id)).length;
 
-    const { outcome, lines } = await ask(worker, typed);
+    const { outcome, lines } = await ask(sender, who.id);
 
     expect(outcome).toBe("not_eligible");
     expect(mail.sent).toEqual([]);
     expect(lines).toHaveLength(1);
     expect(lines[0]).toMatch(word("not_eligible"));
-    if (userId) {
-      expect((await allRows(userId)).length).toBe(rowsBefore);
-      expect((await linkAudit(userId)).length).toBe(auditBefore);
-      expect(logged.join("\n")).not.toContain(userId);
-    }
-    expect(logged.join("\n").toLowerCase()).not.toContain(typed.toLowerCase());
-    expect(logged.join("\n").toLowerCase()).not.toContain(typed.split("@")[0].toLowerCase());
-  }, 30_000);
-
-  it.each(["", "   ", "not an address", "a@", "@example.org", `${"x".repeat(400)}@example.org`])(
-    "is stopped without rejecting for the malformed text %j, with no mail and one log line",
-    async (typed) => {
-      const mail = captureMailer();
-      const worker = createPasswordResetWorker({ mailer: mail.mailer });
-
-      const { outcome, lines } = await ask(worker, typed);
-
-      expect(outcome).not.toBe("sent");
-      expect(mail.sent).toEqual([]);
-      expect(lines).toHaveLength(1);
-      if (typed.trim()) expect(logged.join("\n")).not.toContain(typed.trim());
-    },
-    30_000,
-  );
-
-  it("is stopped when this Orbit has no mail, with its own word, no row and no audit row", async () => {
-    const who = await member();
-    const worker = createPasswordResetWorker({ mailer: null });
-
-    const { outcome, lines } = await ask(worker, who.email);
-
-    expect(outcome).toBe("mail_not_configured");
-    expect(lines).toHaveLength(1);
-    expect(lines[0]).toMatch(word("mail_not_configured"));
-    expect(await allRows(who.id)).toEqual([]);
-    expect(await linkAudit(who.id)).toEqual([]);
+    expect((await allRows(who.id)).length).toBe(rowsBefore);
+    expect((await linkAudit(who.id)).length).toBe(auditBefore);
     expect(logged.join("\n")).not.toContain(who.id);
-    expect(logged.join("\n").toLowerCase()).not.toContain(who.email);
+    expect(logged.join("\n").toLowerCase()).not.toContain(who.email.toLowerCase());
+    expect(logged.join("\n").toLowerCase()).not.toContain(who.email.split("@")[0].toLowerCase());
   }, 30_000);
 });
 
@@ -445,10 +433,10 @@ describe("a link an administrator already issued", () => {
     const recovery = mintSetupToken("recovery");
     await persistSetupToken(who.id, recovery, adminId);
     const mail = captureMailer();
-    const worker = createPasswordResetWorker({ mailer: mail.mailer });
+    const sender = createPasswordResetSender({ mailer: mail.mailer });
     const auditBefore = (await linkAudit(who.id)).length;
 
-    const { outcome, lines } = await ask(worker, who.email);
+    const { outcome, lines } = await ask(sender, who.id);
 
     expect(outcome).toBe("link_live");
     expect(lines).toHaveLength(1);
@@ -463,7 +451,7 @@ describe("a link an administrator already issued", () => {
     const who = await member();
     const adminLink = mintSetupToken("recovery");
     const sent: SmtpNotification[] = [];
-    const worker = createPasswordResetWorker({
+    const sender = createPasswordResetSender({
       mailer: {
         async sendEmail(notification) {
           sent.push(notification);
@@ -472,7 +460,7 @@ describe("a link an administrator already issued", () => {
       },
     });
 
-    await ask(worker, who.email);
+    await ask(sender, who.id);
 
     const link = /https?:\/\/\S*\/setup\/([^\s<>"]+)/u.exec(sent[0].text);
     expect(link).not.toBeNull();
@@ -485,7 +473,7 @@ describe("an address changed while the reset mail is being sent", () => {
   it("makes the link in that mail useless, and handle() does not reject", async () => {
     const who = await member();
     const sent: SmtpNotification[] = [];
-    const worker = createPasswordResetWorker({
+    const sender = createPasswordResetSender({
       mailer: {
         async sendEmail(notification) {
           sent.push(notification);
@@ -494,7 +482,7 @@ describe("an address changed while the reset mail is being sent", () => {
       },
     });
 
-    await expect(worker.handle(who.email)).resolves.toBeTypeOf("string");
+    await expect(sender.handle(who.id)).resolves.toBeTypeOf("string");
 
     const link = /https?:\/\/\S*\/setup\/([^\s<>"]+)/u.exec(sent[0].text);
     expect(link).not.toBeNull();
@@ -507,10 +495,10 @@ describe("a send that fails", () => {
     const who = await member();
     let calls = 0;
     const mailer = { async sendEmail() { calls += 1; throw provablyFailed(); } };
-    let now = CLOCK_START;
-    const worker = createPasswordResetWorker({ mailer, now: () => now });
+    const clock = new ManualClock();
+    const sender = createPasswordResetSender({ mailer, clock });
 
-    const failed = await ask(worker, who.email);
+    const failed = await ask(sender, who.id);
 
     expect(failed.outcome).toBe("send_failed");
     expect(failed.lines).toHaveLength(1);
@@ -519,8 +507,8 @@ describe("a send that fails", () => {
     expect(await allRows(who.id)).toEqual([]);
     expect(await linkAudit(who.id)).toEqual([]);
 
-    now += 10_000;
-    const paused = await ask(worker, who.email);
+    clock.advance(10_000);
+    const paused = await ask(sender, who.id);
     expect(paused.outcome).toBe("send_paused");
     expect(paused.lines).toHaveLength(1);
     expect(paused.lines[0]).toMatch(word("send_paused"));
@@ -528,8 +516,8 @@ describe("a send that fails", () => {
     expect(await allRows(who.id)).toEqual([]);
     expect(await linkAudit(who.id)).toEqual([]);
 
-    now += 51_000;
-    const retried = await ask(worker, who.email);
+    clock.advance(51_000);
+    const retried = await ask(sender, who.id);
     expect(retried.outcome).toBe("send_failed");
     expect(calls).toBe(2);
     expect(logged.join("\n")).not.toContain(who.id);
@@ -539,17 +527,17 @@ describe("a send that fails", () => {
   it("sends again after the pause when the mailer works by then, and writes the row", async () => {
     const who = await member();
     let failing = true;
-    let now = CLOCK_START;
+    const clock = new ManualClock();
     const mail = captureMailer();
-    const worker = createPasswordResetWorker({
+    const sender = createPasswordResetSender({
       mailer: { async sendEmail(notification) { if (failing) throw provablyFailed(); await mail.mailer.sendEmail(notification); } },
-      now: () => now,
+      clock,
     });
-    expect((await ask(worker, who.email)).outcome).toBe("send_failed");
+    expect((await ask(sender, who.id)).outcome).toBe("send_failed");
     failing = false;
-    now += 61_000;
+    clock.advance(61_000);
 
-    expect((await ask(worker, who.email)).outcome).toBe("sent");
+    expect((await ask(sender, who.id)).outcome).toBe("sent");
 
     expect(mail.sent).toHaveLength(1);
     expect(await resetRows(who.id)).toHaveLength(1);
@@ -565,28 +553,28 @@ describe("a send that fails", () => {
         if (notification.to === a.email) throw provablyFailed();
       },
     };
-    let now = CLOCK_START;
-    const worker = createPasswordResetWorker({ mailer, now: () => now });
+    const clock = new ManualClock();
+    const sender = createPasswordResetSender({ mailer, clock });
 
-    expect((await ask(worker, a.email)).outcome).toBe("send_failed");
-    expect((await ask(worker, b.email)).outcome).toBe("sent");
+    expect((await ask(sender, a.id)).outcome).toBe("send_failed");
+    expect((await ask(sender, b.id)).outcome).toBe("sent");
     expect(reached).toEqual([a.email, b.email]);
 
-    now += 61_000;
-    expect((await ask(worker, a.email)).outcome).toBe("send_failed");
+    clock.advance(61_000);
+    expect((await ask(sender, a.id)).outcome).toBe("send_failed");
     expect(reached.filter((to) => to === a.email)).toHaveLength(2);
-    now += 10_000;
-    expect((await ask(worker, a.email)).outcome).toBe("send_paused");
+    clock.advance(10_000);
+    expect((await ask(sender, a.id)).outcome).toBe("send_paused");
     expect(reached.filter((to) => to === a.email)).toHaveLength(2);
-    now += 51_000;
-    expect((await ask(worker, a.email)).outcome).toBe("send_failed");
+    clock.advance(51_000);
+    expect((await ask(sender, a.id)).outcome).toBe("send_failed");
     expect(reached.filter((to) => to === a.email)).toHaveLength(3);
   }, 30_000);
 
   it("writes the row when the send may have been delivered, so the link in that mail works", async () => {
     const who = await member();
     const mail = captureMailer();
-    const worker = createPasswordResetWorker({
+    const sender = createPasswordResetSender({
       mailer: {
         async sendEmail(notification) {
           await mail.mailer.sendEmail(notification);
@@ -595,7 +583,7 @@ describe("a send that fails", () => {
       },
     });
 
-    await expect(worker.handle(who.email)).resolves.toBeTypeOf("string");
+    await expect(sender.handle(who.id)).resolves.toBeTypeOf("string");
 
     expect(mail.sent).toHaveLength(1);
     expect(await resetRows(who.id)).toHaveLength(1);
@@ -608,18 +596,18 @@ describe("what a request leaves behind, and what a failed write does", () => {
     const who = await member();
     const mail = captureMailer();
     let failing = true;
-    const now = CLOCK_START;
-    const worker = createPasswordResetWorker({
+    const clock = new ManualClock();
+    const sender = createPasswordResetSender({
       mailer: {
         async sendEmail(notification) {
           await mail.mailer.sendEmail(notification);
           if (failing) throw maybeDelivered();
         },
       },
-      now: () => now,
+      clock,
     });
 
-    const first = await ask(worker, who.email);
+    const first = await ask(sender, who.id);
 
     expect(first.outcome).toBe("sent");
     expect(first.lines).toHaveLength(1);
@@ -627,7 +615,7 @@ describe("what a request leaves behind, and what a failed write does", () => {
     expect(await linkWorks(mail.lastToken())).toBe(true);
     failing = false;
 
-    const second = await ask(worker, who.email);
+    const second = await ask(sender, who.id);
 
     expect(second.outcome).toBe("sent");
     expect(mail.sent).toHaveLength(2);
@@ -636,10 +624,10 @@ describe("what a request leaves behind, and what a failed write does", () => {
   it("keeps the address, its local part, the account id and the link out of the log for sent and link_live", async () => {
     const who = await member();
     const mail = captureMailer();
-    const worker = createPasswordResetWorker({ mailer: mail.mailer });
+    const sender = createPasswordResetSender({ mailer: mail.mailer });
 
-    const sentAnswer = await ask(worker, who.email);
-    const liveAnswer = await ask(worker, who.email);
+    const sentAnswer = await ask(sender, who.id);
+    const liveAnswer = await ask(sender, who.id);
 
     expect(sentAnswer.outcome).toBe("sent");
     expect(liveAnswer.outcome).toBe("link_live");
@@ -651,16 +639,17 @@ describe("what a request leaves behind, and what a failed write does", () => {
 
   it("writes one auth.reset line in all for 20 calls that alternate sent, link_live and not_eligible", async () => {
     const who = await member();
+    const gone = await member();
+    await getDb().update(users).set({ disabledAt: new Date() }).where(eq(users.id, gone.id));
     const mail = captureMailer();
-    const worker = createPasswordResetWorker({ mailer: mail.mailer });
+    const sender = createPasswordResetSender({ mailer: mail.mailer });
     const outcomes: PasswordResetOutcome[] = [];
     resetLoggerForTests();
     const before = logged.length;
 
     for (let call = 0; call < 20; call += 1) {
       if (call % 3 === 0) await ageLinks(who.id, 5 * HOUR_MS);
-      const typed = call % 3 === 2 ? `nobody-${randomUUID().slice(0, 8)}@example.org` : who.email;
-      outcomes.push(await worker.handle(typed));
+      outcomes.push(await sender.handle(call % 3 === 2 ? gone.id : who.id));
     }
 
     expect(new Set(outcomes)).toEqual(new Set(["sent", "link_live", "not_eligible"]));
@@ -670,8 +659,8 @@ describe("what a request leaves behind, and what a failed write does", () => {
   it("answers send_failed and starts the pause when the mail went out but its row cannot be written", async () => {
     const who = await member();
     const mail = captureMailer();
-    let now = CLOCK_START;
-    const worker = createPasswordResetWorker({ mailer: mail.mailer, now: () => now });
+    const clock = new ManualClock();
+    const sender = createPasswordResetSender({ mailer: mail.mailer, clock });
     // A trigger that refuses a new link row for this one account, and for no other.
     const refuse = `reset_refuse_${who.id.replaceAll("-", "")}`;
     await getDb().execute(sql.raw(`
@@ -685,25 +674,127 @@ describe("what a request leaves behind, and what a failed write does", () => {
       await getDb().execute(sql.raw(`DROP FUNCTION IF EXISTS ${refuse}()`));
     };
     try {
-      const failed = await ask(worker, who.email);
+      const failed = await ask(sender, who.id);
       expect(failed.outcome).toBe("send_failed");
       expect(failed.lines).toHaveLength(1);
       expect(failed.lines[0]).toMatch(word("send_failed"));
       expect(mail.sent).toHaveLength(1);
       expect(await allRows(who.id)).toEqual([]);
 
-      const paused = await ask(worker, who.email);
+      const paused = await ask(sender, who.id);
       expect(paused.outcome).toBe("send_paused");
       expect(mail.sent).toHaveLength(1);
     } finally {
       await undo();
     }
 
-    now += 61_000;
-    const later = await ask(worker, who.email);
+    clock.advance(61_000);
+    const later = await ask(sender, who.id);
 
     expect(later.outcome).toBe("sent");
     expect(mail.sent).toHaveLength(2);
     expect(await resetRows(who.id)).toHaveLength(1);
+  }, 30_000);
+});
+
+describe("the limits on one turn, run on the sender's own clock", () => {
+  it("cuts a send off at 60 seconds, counts it as maybe delivered, writes the row and starts no pause", async () => {
+    const who = await member();
+    const mail = captureMailer();
+    const clock = new ManualClock();
+    const sender = createPasswordResetSender({
+      mailer: {
+        async sendEmail(notification) {
+          await mail.mailer.sendEmail(notification);
+          if (mail.sent.length === 1) await new Promise<never>(() => {});
+        },
+      },
+      clock,
+    });
+
+    const turn = ask(sender, who.id);
+    await until("the mail has gone and the send is silent", () => mail.sent.length === 1);
+    clock.advance(SEND_LIMIT_MS - 1);
+    expect(mail.sent).toHaveLength(1);
+    expect(await resetRows(who.id)).toHaveLength(0);
+    clock.advance(1);
+    const answer = await turn;
+
+    expect(answer.outcome).toBe("sent");
+    expect(answer.lines).toHaveLength(1);
+    expect(answer.lines[0]).toMatch(word("sent"));
+    expect(await resetRows(who.id)).toHaveLength(1);
+    expect(await linkWorks(mail.lastToken())).toBe(true);
+    await ageLinks(who.id, 5 * HOUR_MS);
+    expect((await ask(sender, who.id)).outcome).toBe("sent");
+  }, 30_000);
+
+  it("ends the turn with database_slow when the write after the mail waits 5 seconds, and starts the 60-second pause", async () => {
+    const who = await member();
+    const mail = captureMailer();
+    const clock = new ManualClock();
+    const sender = createPasswordResetSender({ mailer: mail.mailer, clock });
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    let locked!: () => void;
+    const lockTaken = new Promise<void>((resolve) => { locked = resolve; });
+    // Another connection holds the lock the write waits for; the finally frees it.
+    const holder = getDb().transaction(async (transaction) => {
+      await transaction.execute(sql`select pg_advisory_xact_lock(hashtextextended(${userAddressLockKey(who.id)}, 0))`);
+      locked();
+      await held;
+    });
+    try {
+      await lockTaken;
+      const turn = ask(sender, who.id);
+      await until("the mail has gone", () => mail.sent.length === 1);
+      await until("the database limit is running", () => clock.running > 0);
+      clock.advance(DATABASE_STEP_LIMIT_MS);
+      const answer = await turn;
+
+      expect(answer.outcome).toBe("database_slow");
+      expect(answer.lines).toHaveLength(1);
+      expect(answer.lines[0]).toMatch(word("database_slow"));
+      expect(mail.sent).toHaveLength(1);
+
+      const paused = await ask(sender, who.id);
+      expect(paused.outcome).toBe("send_paused");
+      expect(mail.sent).toHaveLength(1);
+    } finally {
+      release();
+      await holder;
+    }
+  }, 30_000);
+
+  it("logs no address, no user id and no network address for a slow database", async () => {
+    const who = await member();
+    const mail = captureMailer();
+    const clock = new ManualClock();
+    const sender = createPasswordResetSender({ mailer: mail.mailer, clock });
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    let locked!: () => void;
+    const lockTaken = new Promise<void>((resolve) => { locked = resolve; });
+    const holder = getDb().transaction(async (transaction) => {
+      await transaction.execute(sql`select pg_advisory_xact_lock(hashtextextended(${userAddressLockKey(who.id)}, 0))`);
+      locked();
+      await held;
+    });
+    try {
+      await lockTaken;
+      const turn = ask(sender, who.id);
+      await until("the mail has gone", () => mail.sent.length === 1);
+      await until("the database limit is running", () => clock.running > 0);
+      clock.advance(DATABASE_STEP_LIMIT_MS);
+      await turn;
+    } finally {
+      release();
+      await holder;
+    }
+    const everything = logged.join("\n").toLowerCase();
+    for (const secret of [who.email, who.email.split("@")[0], who.id]) {
+      expect(everything).not.toContain(secret.toLowerCase());
+    }
+    expect(everything).not.toMatch(/\b\d{1,3}(\.\d{1,3}){3}\b/u);
   }, 30_000);
 });
