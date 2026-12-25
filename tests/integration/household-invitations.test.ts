@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
 import { getDb } from "@/db";
 import { auditLog, householdInvitations, instanceMaintenance, maintenanceUpdates, maintenanceWindows, memberships, sessions } from "@/db/schema";
@@ -404,6 +404,173 @@ describe("the audit trail", () => {
       await fixture.cleanup();
     }
   }, 30_000);
+});
+
+/*
+ * API-R6 (#2151): invitation mail to one address is spaced out. No invitation
+ * mail within 60 seconds of the last one sent to the address, and at most 5 in
+ * any rolling hour, counted across the instance from the audit rows every send
+ * already writes. A send that provably failed may be retried at once. The
+ * numbers are sign-in approval mail's (ADR-0027 section 8).
+ *
+ * Time is moved the way the audit rows record it: after a send the test makes
+ * its audit rows older, so the real clock never has to be waited on.
+ */
+describe("invitation mail to one address is spaced out (#2151 API-R6)", () => {
+  const SEND_ACTIONS = ["invitation_sent", "invitation_resent"];
+  const A_MOMENT_AGO = "An invitation was sent to this address a moment ago. Try again in a minute.";
+  const IN_THE_LAST_HOUR = "Several invitations have been sent to this address in the last hour. Try again later.";
+
+  /** Makes every send recorded for the household `seconds` older. */
+  async function ageSends(householdId: string, seconds: number) {
+    await getDb().update(auditLog)
+      .set({ createdAt: sql`${auditLog.createdAt} - make_interval(secs => ${seconds})` })
+      .where(and(eq(auditLog.householdId, householdId), inArray(auditLog.action, SEND_ACTIONS)));
+  }
+
+  async function sendRows(householdId: string) {
+    return getDb().select({ id: auditLog.id, createdAt: auditLog.createdAt }).from(auditLog)
+      .where(and(eq(auditLog.householdId, householdId), inArray(auditLog.action, SEND_ACTIONS)));
+  }
+
+  const failingMailer = { async sendEmail(): Promise<void> { throw new Error("the mail server refused the message"); } };
+
+  it("holds back a second invitation to the same address within a minute, with a plain message, sending nothing and changing nothing", async () => {
+    const fixture = await createIntegrationFixture("invitation-spacing-minute");
+    try {
+      const owner = await fixture.session("owner");
+      const capture = captureMailer();
+      const address = fixture.users.outsider.email;
+
+      await sendHouseholdInvitation(owner.userId, fixture.household.id, address, { mailer: capture.mailer });
+      const first = capture.lastToken();
+      await ageSends(fixture.household.id, 10);
+
+      await expect(sendHouseholdInvitation(owner.userId, fixture.household.id, address, { mailer: capture.mailer }))
+        .rejects.toMatchObject({ code: "invitation_mail_limited", status: 429, message: A_MOMENT_AGO });
+
+      expect(capture.sent).toHaveLength(1);
+      expect((await inspectInvitation(first)).state).toBe("open");
+      expect(await sendRows(fixture.household.id)).toHaveLength(1);
+    } finally {
+      await fixture.cleanup();
+    }
+  }, 60_000);
+
+  it("sends an ordinary resend once a minute has passed", async () => {
+    const fixture = await createIntegrationFixture("invitation-spacing-resend");
+    try {
+      const owner = await fixture.session("owner");
+      const capture = captureMailer();
+      const address = fixture.users.outsider.email;
+
+      await sendHouseholdInvitation(owner.userId, fixture.household.id, address, { mailer: capture.mailer });
+      await ageSends(fixture.household.id, 61);
+      await sendHouseholdInvitation(owner.userId, fixture.household.id, address, { mailer: capture.mailer });
+
+      expect(capture.sent).toHaveLength(2);
+      expect(await sendRows(fixture.household.id)).toHaveLength(2);
+    } finally {
+      await fixture.cleanup();
+    }
+  }, 60_000);
+
+  it("allows five invitations to one address in an hour, holds back the sixth, and sends again once the first is an hour old", async () => {
+    const fixture = await createIntegrationFixture("invitation-spacing-hour");
+    try {
+      const owner = await fixture.session("owner");
+      const capture = captureMailer();
+      const address = fixture.users.outsider.email;
+
+      for (let sentSoFar = 0; sentSoFar < 5; sentSoFar += 1) {
+        await sendHouseholdInvitation(owner.userId, fixture.household.id, address, { mailer: capture.mailer });
+        await ageSends(fixture.household.id, 120);
+      }
+      expect(capture.sent).toHaveLength(5);
+
+      await expect(sendHouseholdInvitation(owner.userId, fixture.household.id, address, { mailer: capture.mailer }))
+        .rejects.toMatchObject({ code: "invitation_mail_limited", status: 429, message: IN_THE_LAST_HOUR });
+      expect(capture.sent).toHaveLength(5);
+      expect(await sendRows(fixture.household.id)).toHaveLength(5);
+
+      /* The first of the five is now 61 minutes old: four are left in the hour. */
+      const oldest = (await sendRows(fixture.household.id)).sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())[0];
+      await getDb().update(auditLog).set({ createdAt: sql`now() - interval '61 minutes'` }).where(eq(auditLog.id, oldest.id));
+      await sendHouseholdInvitation(owner.userId, fixture.household.id, address, { mailer: capture.mailer });
+      expect(capture.sent).toHaveLength(6);
+    } finally {
+      await fixture.cleanup();
+    }
+  }, 60_000);
+
+  it("lets a send that provably failed be retried at once", async () => {
+    const fixture = await createIntegrationFixture("invitation-spacing-failed");
+    try {
+      const owner = await fixture.session("owner");
+      const capture = captureMailer();
+      const address = fixture.users.outsider.email;
+
+      const failed = await sendHouseholdInvitation(owner.userId, fixture.household.id, address, { mailer: failingMailer });
+      expect(failed.invitation.sentAt).toBeNull();
+      expect(failed.invitation.sendError).not.toBeNull();
+
+      await sendHouseholdInvitation(owner.userId, fixture.household.id, address, { mailer: capture.mailer });
+      expect(capture.sent).toHaveLength(1);
+    } finally {
+      await fixture.cleanup();
+    }
+  }, 60_000);
+
+  it("holds back an invitation sent again after a withdrawal within a minute", async () => {
+    const fixture = await createIntegrationFixture("invitation-spacing-withdrawn");
+    try {
+      const owner = await fixture.session("owner");
+      const capture = captureMailer();
+      const address = fixture.users.outsider.email;
+
+      await sendHouseholdInvitation(owner.userId, fixture.household.id, address, { mailer: capture.mailer });
+      const [open] = await listHouseholdInvitations(owner.userId, fixture.household.id);
+      await withdrawHouseholdInvitation(owner.userId, fixture.household.id, open.id);
+
+      await expect(sendHouseholdInvitation(owner.userId, fixture.household.id, address, { mailer: capture.mailer }))
+        .rejects.toMatchObject({ code: "invitation_mail_limited", status: 429 });
+      expect(capture.sent).toHaveLength(1);
+    } finally {
+      await fixture.cleanup();
+    }
+  }, 60_000);
+
+  it("sends to a different address at the same moment", async () => {
+    const fixture = await createIntegrationFixture("invitation-spacing-other");
+    try {
+      const owner = await fixture.session("owner");
+      const capture = captureMailer();
+
+      await sendHouseholdInvitation(owner.userId, fixture.household.id, fixture.users.outsider.email, { mailer: capture.mailer });
+      await sendHouseholdInvitation(owner.userId, fixture.household.id, invitedAddress(fixture), { mailer: capture.mailer });
+
+      expect(capture.sent).toHaveLength(2);
+    } finally {
+      await fixture.cleanup();
+    }
+  }, 60_000);
+
+  it("answers the route 429 with the code and the plain message", async () => {
+    const fixture = await createIntegrationFixture("invitation-spacing-route");
+    try {
+      const owner = await fixture.session("owner");
+      const capture = captureMailer();
+      const address = fixture.users.outsider.email;
+
+      await sendHouseholdInvitation(owner.userId, fixture.household.id, address, { mailer: capture.mailer });
+      const refused = await call(sendInvitation, owner, fixture.household.id, { method: "POST", body: { email: address } });
+
+      expect(refused.status).toBe(429);
+      expect(refused.body).toEqual({ error: { code: "invitation_mail_limited", message: A_MOMENT_AGO } });
+    } finally {
+      await fixture.cleanup();
+    }
+  }, 60_000);
 });
 
 /*
