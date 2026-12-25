@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "@/db";
 import { auditLog, householdInvitations, households, memberships, sessions, users } from "@/db/schema";
@@ -49,6 +49,14 @@ export type { InvitationSendError } from "@/server/invitations/send";
 
 /** Past this many open invitations a household is asked to tidy up first. */
 export const MAX_OPEN_INVITATIONS = 20;
+
+/**
+ * How often one address may be sent invitation mail, by every household
+ * together (#2151): the numbers sign-in approval mail keeps (ADR-0027 §8).
+ */
+const INVITATION_RESEND_INTERVAL_MS = 60 * 1000;
+const INVITATION_SEND_WINDOW_MS = 60 * 60 * 1000;
+const INVITATION_SENDS_PER_HOUR = 5;
 
 /**
  * Longer than `sendBoundedMail`'s own bounded connect/greeting/socket
@@ -225,6 +233,52 @@ async function assertOwnerUnderLock(
   }
 }
 
+/**
+ * Refuses a send that comes too soon after the last one to the same address.
+ * Every send writes an audit row carrying the address's digest, so those rows
+ * are the count: it survives a restart, and withdrawing changes nothing. The
+ * per-address lock is held until the caller's own audit row commits, so of two
+ * sends at one moment the second counts the first. It is always taken after a
+ * household's lock, never before one. A send whose open invitation shows it
+ * failed may be tried again at once, but still counts towards the hour.
+ */
+async function assertInvitationMailSpaced(
+  transaction: Parameters<Parameters<ReturnType<typeof getDb>["transaction"]>[0]>[0],
+  digest: string,
+  now: Date,
+): Promise<void> {
+  await transaction.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`orbit:invitation-mail:${digest}`}, 0))`);
+  const recent = await transaction.select({
+    createdAt: auditLog.createdAt,
+    openSentAt: householdInvitations.sentAt,
+    openSendError: householdInvitations.sendError,
+  }).from(auditLog)
+    .leftJoin(householdInvitations, and(eq(householdInvitations.id, auditLog.entityId), stillOpen))
+    .where(and(
+      eq(auditLog.entityType, "household_invitation"),
+      inArray(auditLog.action, ["invitation_sent", "invitation_resent"]),
+      sql`${auditLog.changes}->>'emailSha256' = ${digest}`,
+      gt(auditLog.createdAt, new Date(now.getTime() - INVITATION_SEND_WINDOW_MS)),
+    ))
+    .orderBy(desc(auditLog.createdAt))
+    .limit(INVITATION_SENDS_PER_HOUR);
+  if (recent.length >= INVITATION_SENDS_PER_HOUR) {
+    throw new AppError(
+      "invitation_mail_limited",
+      "Several invitations have been sent to this address in the last hour. Try again later.",
+      429,
+    );
+  }
+  const [last] = recent;
+  if (!last || now.getTime() - last.createdAt.getTime() >= INVITATION_RESEND_INTERVAL_MS) return;
+  if (last.openSendError !== null && last.openSentAt === null) return;
+  throw new AppError(
+    "invitation_mail_limited",
+    "An invitation was sent to this address a moment ago. Try again in a minute.",
+    429,
+  );
+}
+
 export interface SendInvitationResult {
   invitation: HouseholdInvitation;
   invitations: HouseholdInvitation[];
@@ -284,6 +338,8 @@ export async function sendHouseholdInvitation(
         409,
       );
     }
+    const emailDigest = invitationEmailDigest(email);
+    await assertInvitationMailSpaced(transaction, emailDigest, now);
 
     const values = {
       emailEnc: metadata.encryptText("household_invitations.email", existing?.id ?? invitationRowId, email),
@@ -316,7 +372,9 @@ export async function sendHouseholdInvitation(
       entityType: "household_invitation",
       entityId: row.id,
       action: existing ? "invitation_resent" : "invitation_sent",
-      changes: { emailSha256: invitationEmailDigest(email) },
+      changes: { emailSha256: emailDigest },
+      // The clock the spacing above is measured on.
+      createdAt: now,
     });
 
     const [household] = await transaction.select({ name: households.name })
