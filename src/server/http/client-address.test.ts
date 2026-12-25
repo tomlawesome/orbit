@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseTrustedProxies } from "@/lib/trusted-proxies";
-import { resolveClientAddress } from "./client-address";
+import { addressLimitKey, resolveClientAddress } from "./client-address";
 
 /*
  * ADR-0054 section 2 (#2173): which address is the visitor's. The forwarded
@@ -97,5 +97,70 @@ describe("the visitor's address is the peer unless a named proxy vouches for ano
     it("an IPv4-mapped IPv6 entry in the header matches a named IPv4 proxy and is skipped", () => {
       expect(resolveClientAddress(PROXY, `${VISITOR}, ::ffff:${OTHER_PROXY}`, proxies(`${PROXY},${OTHER_PROXY}`))).toBe(VISITOR);
     });
+  });
+});
+
+/*
+ * ADR-0054 section 3 (#2173): only a public address tells visitors apart. The
+ * key is the whole IPv4 address, or the /64 of an IPv6 address. `null` is "not
+ * usable": the request is neither counted nor refused by address.
+ *
+ * The non-public ranges are written from their parts: these are range edges,
+ * not anybody's addresses.
+ */
+const v4 = (...octets: number[]) => octets.join(".");
+const v6 = (...groups: string[]) => groups.join(":");
+
+describe("which addresses can tell visitors apart, and what they are counted under (#2173)", () => {
+  it.each([
+    ["loopback", v4(127, 0, 0, 1)],
+    ["the top of loopback", v4(127, 255, 255, 255)],
+    ["RFC 1918 10/8", v4(10, 1, 2, 3)],
+    ["RFC 1918 172.16/12, its first address", v4(172, 16, 0, 1)],
+    ["RFC 1918 172.16/12, its last address", v4(172, 31, 255, 255)],
+    ["RFC 1918 192.168/16", v4(192, 168, 1, 1)],
+    ["CGNAT 100.64/10, its first address", v4(100, 64, 0, 1)],
+    ["CGNAT 100.64/10, its last address", v4(100, 127, 255, 255)],
+    ["IPv4 link-local", v4(169, 254, 1, 1)],
+    ["IPv4 unspecified", v4(0, 0, 0, 0)],
+    ["IPv4 multicast", v4(224, 0, 0, 1)],
+    ["IPv6 loopback", "::1"],
+    ["IPv6 unspecified", "::"],
+    ["IPv6 link-local", v6("fe80", "", "1")],
+    ["IPv6 unique-local fd00::/8", v6("fd00", "", "1")],
+    ["IPv6 unique-local fc00::/8", v6("fc00", "", "1")],
+    ["IPv6 multicast", v6("ff02", "", "1")],
+    ["no address at all", null],
+  ])("%s is not usable", (_name, address) => {
+    expect(addressLimitKey(address)).toBeNull();
+  });
+
+  it.each([
+    ["a documentation address", "203.0.113.9"],
+    ["just below RFC 1918 172.16/12", v4(172, 15, 255, 255)],
+    ["just above RFC 1918 172.16/12", v4(172, 32, 0, 1)],
+    ["just below CGNAT", v4(100, 63, 255, 255)],
+    ["just above CGNAT", v4(100, 128, 0, 1)],
+    ["an IPv6 documentation address", "2001:db8:1:2::1"],
+  ])("%s is usable", (_name, address) => {
+    expect(addressLimitKey(address)).not.toBeNull();
+  });
+
+  it("an IPv4 address is counted whole: two addresses next to each other are two keys, one address is one key", () => {
+    expect(addressLimitKey("203.0.113.9")).toBe(addressLimitKey("203.0.113.9"));
+    expect(addressLimitKey("203.0.113.9")).not.toBe(addressLimitKey("203.0.113.10"));
+  });
+
+  it("an IPv6 address is counted by its /64: the same /64 is one key, another /64 is another", () => {
+    expect(addressLimitKey("2001:db8:1:2:aaaa::1")).toBe(addressLimitKey("2001:db8:1:2:bbbb::2"));
+    expect(addressLimitKey("2001:db8:1:2:aaaa::1")).not.toBe(addressLimitKey("2001:db8:1:3::1"));
+  });
+
+  it("the same /64 written out in full is the same key", () => {
+    expect(addressLimitKey("2001:db8:1:2:aaaa::1")).toBe(addressLimitKey("2001:0db8:0001:0002:0:0:0:5"));
+  });
+
+  it("an IPv4 key and an IPv6 key are never the same", () => {
+    expect(addressLimitKey("203.0.113.9")).not.toBe(addressLimitKey("2001:db8:1:2::1"));
   });
 });
