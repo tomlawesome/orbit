@@ -273,7 +273,8 @@ export function tapFloorBody({ pipelineUrl, sha, jobUrl, jobUrls = [jobUrl], scr
     "",
     "Screens that missed a floor:",
   ];
-  for (const screen of screens) lines.push(`- ${screen}`);
+  // Titles come from a log third-party code can write to: as code, they make no link and name no one.
+  for (const screen of screens) lines.push(`- \`${screen.replaceAll("`", "'")}\``);
   lines.push("", "Re-run one screen with `POCKET_SCREEN=<route> pnpm --filter orbit-web exec playwright test --project=pocket-measure` (docs/testing.md, \"The 44px tap floor\").");
   return lines.join("\n");
 }
@@ -521,8 +522,9 @@ export async function main(argv, env = process.env, { fetchImpl = fetch, out = c
         result ||= TAP_FLOOR_NOT_A_MISS;
       }
       if (screens.length === 0) return result;
-      // The chunks run third-party code, so a marker is used only when it is one plain address.
-      jobUrls = marked.map((chunk) => chunk.marker).filter((marker) => /^https:\/\/[\w.:/%~-]+$/u.test(marker));
+      // The chunks run third-party code, so a marker is used only when it is the address of a job in this project, like this job's own.
+      const jobs = /^(https:\/\/\S+\/-\/jobs\/)\d+$/u.exec(env.CI_JOB_URL ?? "")?.[1];
+      jobUrls = marked.map((chunk) => chunk.marker).filter((marker) => jobs !== undefined && marker.startsWith(jobs) && /^\d+$/u.test(marker.slice(jobs.length)));
     }
     if (screens.length === 0) {
       err("nightly-browsers: the measurement log names no failing screen: not a tap-floor miss, so this is the night's ordinary failure.");

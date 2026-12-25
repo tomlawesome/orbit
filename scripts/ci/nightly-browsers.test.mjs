@@ -680,8 +680,8 @@ describe("tap-floor (#1616)", () => {
     expect(issue.title).not.toContain(ISSUE_TITLE);
     expect(issue.labels.split(",")).toEqual(expect.arrayContaining(["ci", "priority: low"]));
     expect(issue.milestone_id).toBe(2);
-    expect(issue.description).toContain("- pocket measurement at iPhone SE › /inbox · empty meets the pocket floors\n");
-    expect(issue.description).toContain("- pocket measurement at Pixel 7: extra-large text › /home · extra-large meets the pocket floors");
+    expect(issue.description).toContain("- `pocket measurement at iPhone SE › /inbox · empty meets the pocket floors`\n");
+    expect(issue.description).toContain("- `pocket measurement at Pixel 7: extra-large text › /home · extra-large meets the pocket floors");
     expect(issue.description).toContain("https://gitlab.example.test/job/21");
     expect(issue.description.match(/\/inbox · empty/gu)).toHaveLength(1);
     expect(issue.description).not.toContain("\u001b");
@@ -1040,8 +1040,8 @@ describe("pocket_measure_filing over two chunks' files (#2168 points 8 to 11)", 
     const [issue] = created();
     expect(issue.title).toBe(TAP_FLOOR_TITLE);
     expect(issue.labels.split(",")).toEqual(expect.arrayContaining(["ci", "priority: low"]));
-    expect(issue.description).toContain(`- ${B}\n`);
-    expect(issue.description).toContain(`- ${C}`);
+    expect(issue.description).toContain(`- \`${B}\`\n`);
+    expect(issue.description).toContain(`- \`${C}\``);
     expect(issue.description).toContain(URL2);
     expect(issue.description, "chunk 1 had no miss").not.toContain(URL1);
     expect(issue.description).not.toContain("\u001b");
@@ -1060,8 +1060,8 @@ describe("pocket_measure_filing over two chunks' files (#2168 points 8 to 11)", 
     expect(created(), "one issue for the night, not one a chunk").toHaveLength(1);
     const [issue] = created();
     expect(issue.description.match(/\/inbox · empty/gu), "the screen both chunks missed").toHaveLength(1);
-    expect(issue.description).toContain(`- ${B}\n`);
-    expect(issue.description).toContain(`- ${C}`);
+    expect(issue.description).toContain(`- \`${B}\`\n`);
+    expect(issue.description).toContain(`- \`${C}\``);
     expect(issue.description).toContain(URL1);
     expect(issue.description).toContain(URL2);
     expect(seen.notedAll).toEqual([]);
@@ -1130,8 +1130,8 @@ describe("pocket_measure_filing over two chunks' files (#2168 points 8 to 11)", 
       expect(result.code).toBe(1);
       expect(result.stderr).toMatch(NOT_COMPLETE);
       expect(created(), "the screens are not lost").toHaveLength(1);
-      expect(created()[0].description).toContain(`- ${A}\n`);
-      expect(created()[0].description).toContain(`- ${B}`);
+      expect(created()[0].description).toContain(`- \`${A}\`\n`);
+      expect(created()[0].description).toContain(`- \`${B}\``);
       expect(created()[0].description).toContain(URL1);
     });
 
@@ -1193,9 +1193,18 @@ describe("pocket_measure_filing over two chunks' files (#2168 points 8 to 11)", 
       expect(created()[0].description).toContain(`Job: ${URL1}`);
     });
 
+    it("files a screen's title as code, so a link or a name in it does nothing", async () => {
+      const result = await file({ [log(1, 2)]: chunkLog(["at 390 › `[look](https://elsewhere.example.test) @someone"]), [log(2, 2)]: chunkLog([]), [marker(1, 2)]: `${URL1}\n` });
+      expect(result.code, result.stderr).toBe(0);
+      expect(created()[0].description).toContain("\n- `at 390 › '[look](https://elsewhere.example.test) @someone`\n");
+    });
+
     it.each([
       ["an http address", "http://plain.example.test/job/1"],
       ["a script address", "javascript:alert(1)"],
+      ["another host's address", "https://elsewhere.example.test/ai/orbit/-/jobs/901"],
+      ["another project's job", "https://gitlab.example.test/ai/other/-/jobs/901"],
+      ["an address that only starts like a job's", `${URL1}/../../../../other`],
       ["words", "zzjunkwords <b>zzinjected</b>"],
       ["two addresses on one line", "https://one.example.test/1 https://two.example.test/2"],
       ["two addresses on two lines", "https://one.example.test/1\nhttps://two.example.test/2"],
