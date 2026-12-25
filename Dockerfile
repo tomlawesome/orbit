@@ -14,7 +14,7 @@
 # Default is GHCR so anyone can build from source with no credentials; CI passes
 # this GitLab's own registry (same digest, #1101). The digest pins the content.
 ARG BASE_IMAGE_REGISTRY=ghcr.io/tomlawesome
-FROM ${BASE_IMAGE_REGISTRY}/orbit-base-image:latest@sha256:60f22510e144afb5fd45bafa087ef2867478c4fc6686d5d659b4933a4881e627 AS base
+FROM ${BASE_IMAGE_REGISTRY}/orbit-base-image:latest@sha256:04f7e2d8aae95923d83105bae0cf1b01ac952632b5416d442f927e519c24cf68 AS base
 
 ENV PNPM_HOME="/pnpm"
 ENV PATH="$PNPM_HOME:$PATH"
@@ -84,7 +84,7 @@ RUN pnpm run build:cli
 
 # The runtime stage starts from the base image again rather than from `base`,
 # so it pins the same digest for the same reasons (see the base stage).
-FROM ${BASE_IMAGE_REGISTRY}/orbit-base-image:latest@sha256:60f22510e144afb5fd45bafa087ef2867478c4fc6686d5d659b4933a4881e627 AS runner
+FROM ${BASE_IMAGE_REGISTRY}/orbit-base-image:latest@sha256:04f7e2d8aae95923d83105bae0cf1b01ac952632b5416d442f927e519c24cf68 AS runner
 
 # The three release-metadata patterns, copied in early because this layer's
 # content never varies between builds; the values themselves are declared,
@@ -104,7 +104,7 @@ ENV HOST=0.0.0.0
 # adapter-node's server-wide request body limit (#1285). Its 512K default
 # refused every document over 512 KB. Infinity turns it off, adapter-node's
 # documented way to leave the check to the app: the request pipeline holds
-# each route to its own limit (web/src/lib/server/body-limit.js), and the
+# each route to its own limit (src/server/http/body-limit.ts), and the
 # archive routes' limit follows the household quota in the configuration
 # (#1390), which a fixed value here cannot.
 ENV BODY_SIZE_LIMIT=Infinity

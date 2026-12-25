@@ -250,7 +250,7 @@ describe("per-user relay generations (ADR-0017 slice 3)", () => {
        and it runs anywhere. A user identifier appearing in this file would be
        the one change that could break the sibling invariant without breaking
        any existing test, so it is asserted directly against the source. */
-    const source = await readFile(new URL("../../web/src/routes/api/settings/mail-relay/+server.js", import.meta.url), "utf8");
+    const source = await readFile(new URL("../../src/server/http/routes/settings/mail-relay.ts", import.meta.url), "utf8");
     const handlerBody = source.slice(source.indexOf("export const PUT"));
     expect(handlerBody).toContain("session.user");
     for (const field of ["userId", "user_id", "body.user", "body.id", "params.user"]) {

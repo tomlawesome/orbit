@@ -27,7 +27,7 @@ function testFiles(dir) {
   return found;
 }
 
-const DRIVES_SPOOLING = /spoolPortableArchiveUpload|portable-archives\/(import|preview)\/\+server|server\/archive-upload\.js/;
+const DRIVES_SPOOLING = /spoolPortableArchiveUpload|routes\/portable-archives\/(import|preview)\.ts|http\/archive-upload/;
 const SHARED_SETUP = /support\/archive-low-disk-safe/;
 // A file about a full disk keeps its own disk stubs (#1868 issue text).
 const OWN_STUB = /statfs/;

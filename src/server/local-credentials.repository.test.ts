@@ -260,7 +260,7 @@ describe("verifying a sign-in", () => {
   it("verifies, clears the failure counter and records the time, answering with the user", async () => {
     const { ops } = use([[account]]);
     expect(await repository.verifyCredential(" ada@example.test ", "pw")).toEqual({ outcome: "verified", userId: USER });
-    expect(verifyPassword).toHaveBeenCalledWith("$argon2id$stored", "pw");
+    expect(verifyPassword).toHaveBeenCalledWith("$argon2id$stored", "pw", "open");
     expect(sets(ops, localCredentials)[0]).toMatchObject({ failedAttemptCount: 0, lockedUntil: null, lastVerifiedAt: NOW });
     expect(sets(ops, localCredentials)[0]).not.toHaveProperty("passwordHash");
   });
@@ -296,7 +296,7 @@ describe("verifying a sign-in", () => {
   ])("answers %s exactly as a wrong password, spending the decoy derivation and counting nothing", async (_name, steps) => {
     const { ops } = use(steps as Step[]);
     expect(await repository.verifyCredentialForUser(USER, "pw")).toEqual({ outcome: "rejected" });
-    expect(verifyAgainstDecoy).toHaveBeenCalledWith("pw");
+    expect(verifyAgainstDecoy).toHaveBeenCalledWith("pw", "proven");
     expect(verifyPassword).not.toHaveBeenCalled();
     expect(rows(ops, "update", localCredentials)).toHaveLength(0);
   });
@@ -312,10 +312,33 @@ describe("verifying a sign-in", () => {
     expect(ops).toHaveLength(0);
   });
 
-  it("is throttled, without checking the password, while the persisted lock runs", async () => {
+  it("confirms a signed-in user as throttled, with no derivation, while the persisted lock runs", async () => {
     use([[{ ...account, lockedUntil: new Date(NOW.getTime() + 5_000) }]]);
-    expect(await repository.verifyCredential("a@example.test", "pw")).toEqual({ outcome: "throttled" });
+    expect(await repository.verifyCredentialForUser(USER, "pw")).toEqual({ outcome: "throttled" });
     expect(verifyPassword).not.toHaveBeenCalled();
+    expect(verifyAgainstDecoy).not.toHaveBeenCalled();
+  });
+
+  it("answers a locked address as rejected, with one derivation and no write, even for the right password", async () => {
+    const { ops } = use([[{ ...account, lockedUntil: new Date(NOW.getTime() + 5_000) }]]);
+    expect(await repository.verifyCredential("a@example.test", "pw")).toEqual({ outcome: "rejected" });
+    expect(vi.mocked(verifyPassword).mock.calls.length + vi.mocked(verifyAgainstDecoy).mock.calls.length).toBe(1);
+    expect(ops.filter((op) => op.kind !== "select")).toHaveLength(0);
+  });
+
+  it("answers throttled for a locked, an unknown and a disabled address only when the gate refuses", async () => {
+    const refusal = new VerificationGateRefusedError("queue_full");
+    vi.mocked(verifyPassword).mockRejectedValue(refusal);
+    vi.mocked(verifyAgainstDecoy).mockRejectedValue(refusal);
+    const cases: Step[][] = [
+      [[{ ...account, lockedUntil: new Date(NOW.getTime() + 5_000) }]],
+      [[]],
+      [[{ ...account, disabledAt: NOW }]],
+    ];
+    for (const steps of cases) {
+      use(steps);
+      expect(await repository.verifyCredential("a@example.test", "pw")).toEqual({ outcome: "throttled" });
+    }
   });
 
   it("checks the password again once the lock has run out", async () => {
@@ -503,7 +526,7 @@ describe("removing a sign-in method", () => {
   });
 
   it("unlinkLocal removes the password only while a provider identity remains and is usable", async () => {
-    const { ops } = use([[{ userId: USER }], [{ id: IDENTITY }]]);
+    const { ops } = use([[{ userId: USER }], [{ issuer: "https://idp.example.test" }]]);
     expect(await repository.unlinkLocal(USER, receipt)).toEqual({ removed: true });
     expect(rows(ops, "delete", localCredentials)).toHaveLength(1);
     expect(audits(ops)[0]).toMatchObject({ action: "password_removed", actorUserId: USER });
@@ -514,7 +537,7 @@ describe("removing a sign-in method", () => {
     await expect(repository.unlinkLocal(USER, receipt)).rejects.toMatchObject({ code: "link_last_method", status: 409 });
     expect(rows(none.ops, "delete", localCredentials)).toHaveLength(0);
     state.oidc = null;
-    use([[{ userId: USER }], [{ id: IDENTITY }]]);
+    use([[{ userId: USER }], [{ issuer: "https://idp.example.test" }]]);
     await expect(repository.unlinkLocal(USER, receipt)).rejects.toMatchObject({ code: "link_last_method" });
   });
 
@@ -539,7 +562,7 @@ describe("removing a sign-in method", () => {
   });
 
   it("unlinkIdentity removes it when another identity remains and the provider is on", async () => {
-    use([[{ id: IDENTITY }], [], [{ id: "other-identity" }]]);
+    use([[{ id: IDENTITY }], [], [{ issuer: "https://idp.example.test" }]]);
     expect(await repository.unlinkIdentity(USER, IDENTITY, receipt)).toEqual({ removed: true });
   });
 
@@ -548,7 +571,7 @@ describe("removing a sign-in method", () => {
     await expect(repository.unlinkIdentity(USER, IDENTITY, receipt)).rejects.toMatchObject({ code: "link_last_method" });
     expect(rows(last.ops, "delete", externalIdentities)).toHaveLength(0);
     state.oidc = null;
-    use([[{ id: IDENTITY }], [], [{ id: "other-identity" }]]);
+    use([[{ id: IDENTITY }], [], [{ issuer: "https://idp.example.test" }]]);
     await expect(repository.unlinkIdentity(USER, IDENTITY, receipt)).rejects.toMatchObject({ code: "link_last_method" });
   });
 });

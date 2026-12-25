@@ -60,8 +60,11 @@ function post(body) {
  * every refusal below would arrive as a 500.
  */
 async function route() {
+  // First, alone: Vitest registers the vi.mock calls during the first import, and
+  // another started at the same moment can load the real modules instead.
+  await import("orbit/lib/errors");
   const [server, errors, authErrors] = await Promise.all([
-    import("../../web/src/routes/api/admin/systems/+server.js"),
+    import("../../src/server/http/routes/admin/systems.ts"),
     import("orbit/lib/errors"),
     import("orbit/lib/auth/errors"),
   ]);

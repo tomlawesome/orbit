@@ -42,8 +42,11 @@ function event(headers = { "x-orbit-filename": "my%20policy.pdf", "x-orbit-decla
    admin-systems-route.test.mjs for why a copy imported at the top would turn
    every refusal into a 500. */
 async function route() {
+  // First, alone: Vitest registers the vi.mock calls during the first import, and
+  // another started at the same moment can load the real modules instead.
+  await import("orbit/lib/app-error");
   const [module, errors] = await Promise.all([
-    import("../../web/src/routes/api/households/[householdId]/item-document-preview/+server.js"),
+    import("../../src/server/http/routes/households/[householdId]/item-document-preview.ts"),
     import("orbit/lib/app-error"),
   ]);
   return { POST: module.POST, AppError: errors.AppError };
@@ -188,7 +191,8 @@ describe("item-document-preview route: stages as NDJSON (ADR-0033 step 5)", () =
   it("answers the fixture harness in the same shape: not scanned, then the placeholder page", async () => {
     vi.stubEnv("ORBIT_FIXTURES", "1");
     const { POST } = await route();
-    const response = await POST(event());
+    const { harness } = await import("../../web/src/lib/server/fixture-routes.js");
+    const response = await POST(event(), (seen) => harness({ id: "/api/households/[householdId]/item-document-preview", method: "POST" }, seen));
     const answer = await lines(response);
 
     expect(response.status).toBe(200);

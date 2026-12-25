@@ -81,13 +81,16 @@ export function decideProvisioning(facts: ProvisioningFacts): ProvisioningDecisi
  * moves a linked user onto an address another user already holds would
  * otherwise fail the sign-in; keeping the stored address instead is the
  * lesser fault, and the user can still be reached at what Orbit knows.
+ *
+ * The verified flag travels with its address: what the provider says about the
+ * address it offered says nothing about the one Orbit kept.
  */
-export function resolveRefreshedEmail(
-  storedEmail: string | null,
-  incomingEmail: string,
-  incomingTakenByAnother: boolean,
-): string | null {
-  return incomingTakenByAnother ? storedEmail : incomingEmail;
+export function resolveRefreshedEmail(facts: {
+  stored: { email: string | null; emailVerified: boolean };
+  incoming: { email: string; emailVerified: boolean };
+  heldByAnother: boolean;
+}): { email: string | null; emailVerified: boolean } {
+  return facts.heldByAnother ? facts.stored : facts.incoming;
 }
 
 /**
@@ -194,23 +197,23 @@ export async function provisionIdentity(
       }
       const incomingTakenByAnother = (await ownerOfEmail(transaction, cipher, identity.email, existing.id)) !== undefined;
 
-      const refreshed = resolveRefreshedEmail(
-        readEmail(cipher, existing),
-        identity.email,
-        incomingTakenByAnother,
-      );
-      const addressColumns = refreshed === null
+      const refreshed = resolveRefreshedEmail({
+        stored: { email: readEmail(cipher, existing), emailVerified: existing.emailVerified },
+        incoming: { email: identity.email, emailVerified: identity.emailVerified },
+        heldByAnother: incomingTakenByAnother,
+      });
+      const addressColumns = refreshed.email === null
         ? {}
         : {
-          emailEnc: cipher.encryptText("users.email", existing.id, refreshed),
-          emailIndex: cipher.emailIndex(refreshed),
+          emailEnc: cipher.encryptText("users.email", existing.id, refreshed.email),
+          emailIndex: cipher.emailIndex(refreshed.email),
         };
 
       const [updated] = await transaction
         .update(users)
         .set({
           ...addressColumns,
-          emailVerified: identity.emailVerified,
+          emailVerified: refreshed.emailVerified,
           displayName: identity.displayName,
           avatarUrl: identity.avatarUrl,
           updatedAt: new Date(),

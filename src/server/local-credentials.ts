@@ -8,9 +8,9 @@
  *
  * Two properties are load-bearing and easy to lose in a later edit:
  *
- *  - **Every failure looks the same.** Unknown address, wrong password,
- *    disabled account and an account with no credential all return the same
- *    verdict, and all spend the same Argon2id derivation — the decoy hash of
+ *  - **Every failed sign-in looks the same.** Unknown address, wrong password,
+ *    disabled or locked account and an account with no credential all return the
+ *    same verdict, and all spend the same Argon2id derivation — the decoy hash of
  *    ADR-0021 §5 stands in where there is no stored hash. Nothing here returns
  *    a reason a caller could turn into "that address exists".
  *  - **The counter is a row, not a variable.** `local_credentials` carries
@@ -53,7 +53,7 @@ import { AuthError } from "@/lib/auth/errors";
 import type { VerifiedIdentity } from "@/lib/auth/oidc";
 import { hashPassword, verifyAgainstDecoy, verifyPassword } from "@/lib/auth/password";
 import type { RecentAuthentication } from "@/lib/auth/recent-auth";
-import { VerificationGateRefusedError } from "@/lib/auth/verification-gate";
+import { VerificationGateRefusedError, type VerificationLane } from "@/lib/auth/verification-gate";
 import { getAuthConfig } from "@/lib/env";
 import { AppError } from "@/lib/errors";
 import { log } from "@/lib/logger";
@@ -271,10 +271,10 @@ export async function createLocalUser(
 }
 
 /**
- * What a sign-in attempt was worth. `rejected` is deliberately one word for
- * four different situations; `throttled` covers both the persisted lock and a
- * verification gate that is already saturated (ADR-0021 §4), because a caller
- * is owed the same answer either way.
+ * What an attempt was worth. `rejected` is deliberately one word for every way
+ * a sign-in fails, a locked account included. `throttled` is a verification
+ * gate that is already saturated (ADR-0021 §4) or, for a signed-in user's
+ * confirmation only, the persisted lock.
  */
 export type CredentialVerdict =
   | { outcome: "verified"; userId: string }
@@ -293,8 +293,8 @@ export async function verifyCredential(email: string, password: string): Promise
   /* No stored address is this long (emailSchema), so there is nothing to look
      up: skip the blind-index hash and the query, and take the same no-account
      path as an unknown address (#1604 PR-6/P-26). */
-  if (email.trim().length > MAX_EMAIL_LENGTH) return verifyWithLookup(async () => undefined, password);
-  return verifyWithLookup(() => findAccountByEmail(email), password);
+  if (email.trim().length > MAX_EMAIL_LENGTH) return verifyWithLookup(async () => undefined, password, "sign_in");
+  return verifyWithLookup(() => findAccountByEmail(email), password, "sign_in");
 }
 
 /**
@@ -304,15 +304,26 @@ export async function verifyCredential(email: string, password: string): Promise
  * address no longer decrypts can still prove they hold the password.
  */
 export async function verifyCredentialForUser(userId: string, password: string): Promise<CredentialVerdict> {
-  return verifyWithLookup(() => findAccountById(userId), password);
+  return verifyWithLookup(() => findAccountById(userId), password, "confirmation");
 }
+
+/** Who is asking: anybody at the sign-in form, or a signed-in user confirming an action. */
+type VerificationPurpose = "sign_in" | "confirmation";
+
+/**
+ * A signed-in user has shown proof and goes ahead at the verification gate. A
+ * sign-in never does, whatever the address: the lane must not depend on the
+ * account, or a busy gate would answer known and unknown ones differently.
+ */
+const VERIFICATION_LANES = { sign_in: "open", confirmation: "proven" } as const satisfies Record<VerificationPurpose, VerificationLane>;
 
 async function verifyWithLookup(
   lookup: () => Promise<CredentialAccount | undefined>,
   password: string,
+  purpose: VerificationPurpose,
 ): Promise<CredentialVerdict> {
   try {
-    return await attemptVerification(await lookup(), password);
+    return await attemptVerification(await lookup(), password, purpose);
   } catch (error) {
     if (error instanceof VerificationGateRefusedError) {
       /* The gate refused before any derivation ran, so this costs an attacker
@@ -379,25 +390,34 @@ async function findAccountByEmail(email: string): Promise<CredentialAccount | un
 async function attemptVerification(
   account: CredentialAccount | undefined,
   password: string,
+  purpose: VerificationPurpose,
 ): Promise<CredentialVerdict> {
   const db = getDb();
+  const lane = VERIFICATION_LANES[purpose];
 
   /* No such address, a disabled account, or an account that has no password
      yet: all three spend the decoy derivation and answer identically, so the
      three are indistinguishable from a wrong password by body, status or
      clock (ADR-0021 §5). */
   if (!account || account.disabledAt || !account.passwordHash) {
-    await verifyAgainstDecoy(password);
+    await verifyAgainstDecoy(password, lane);
     rejected();
     return { outcome: "rejected" };
   }
 
   const now = new Date();
   if (account.lockedUntil && account.lockedUntil > now) {
-    return { outcome: "throttled" };
+    /* A signed-in user is asking about their own account, so they are told to
+       wait. At sign-in only an account that exists can be locked, so saying so
+       would give it away: it gets the answer and the cost of any other failure,
+       with the decoy, so that the right password cannot pass either. */
+    if (purpose === "confirmation") return { outcome: "throttled" };
+    await verifyAgainstDecoy(password, lane);
+    rejected();
+    return { outcome: "rejected" };
   }
 
-  const { verified, needsRehash } = await verifyPassword(account.passwordHash, password);
+  const { verified, needsRehash } = await verifyPassword(account.passwordHash, password, lane);
   if (!verified) {
     await recordFailure(account.userId);
     rejected();
@@ -810,7 +830,7 @@ async function applyPasswordChange(
  * Sets a signed-in user's own password: the first one (an OIDC-only account
  * adding local sign-in) or a replacement (ADR-0023 §6). The caller is
  * responsible for the recent-authentication challenge before calling this —
- * see the `currentPassword` check in `web/src/routes/api/auth/local/password/+server.js`
+ * see the `currentPassword` check in `src/server/http/routes/auth/local/password.ts`
  * — and, when `replaced` comes back true, for re-issuing its own session.
  */
 export async function setPassword(userId: string, passwordHash: string, actorUserId: string): Promise<PasswordChangeOutcome> {
@@ -879,7 +899,7 @@ export async function assertNotRefusedPassword(userId: string, password: string)
   if (!row?.requiredAt) return;
   let verified: boolean;
   try {
-    ({ verified } = await verifyPassword(row.passwordHash, password));
+    ({ verified } = await verifyPassword(row.passwordHash, password, "proven"));
   } catch (error) {
     if (error instanceof VerificationGateRefusedError) {
       throw new AuthError("too_many_attempts", "Too many attempts at once; try again shortly", 429);
@@ -891,20 +911,27 @@ export async function assertNotRefusedPassword(userId: string, password: string)
   }
 }
 
+/** The one answer for a setup or recovery token that is unknown, spent or expired. */
+function setupTokenInvalid(): AuthError {
+  return new AuthError("setup_token_invalid", "This setup link is no longer valid", 400);
+}
+
 /**
- * Whose account an open setup or recovery token names, or null for a token
- * that is unknown, spent or expired. A pure read, so the setup route can hold
- * a new password to the refused-password rule before it spends anything;
- * `consumeSetupToken` still decides the token under its own row lock.
+ * Whose account an open setup or recovery token names. One that is unknown,
+ * spent or expired is refused here, before the setup route hashes anything,
+ * so only somebody holding a live link reaches the gate's proven lane. A pure
+ * read, so the route can also hold a new password to the refused-password rule
+ * before it spends anything; `consumeSetupToken` still decides the token under
+ * its own row lock.
  */
-export async function setupTokenOwner(token: string): Promise<string | null> {
-  if (token.length === 0) return null;
+export async function setupTokenOwner(token: string): Promise<string> {
+  if (token.length === 0) throw setupTokenInvalid();
   const [row] = await getDb()
     .select({ userId: credentialSetupTokens.userId, expiresAt: credentialSetupTokens.expiresAt, consumedAt: credentialSetupTokens.consumedAt })
     .from(credentialSetupTokens)
     .where(eq(credentialSetupTokens.tokenHash, setupTokenDigest(token)))
     .limit(1);
-  if (!row || row.consumedAt || row.expiresAt.getTime() <= Date.now()) return null;
+  if (!row || row.consumedAt || row.expiresAt.getTime() <= Date.now()) throw setupTokenInvalid();
   return row.userId;
 }
 
@@ -988,7 +1015,7 @@ export async function consumeSetupToken(token: string, passwordHash: string): Pr
       .limit(1);
 
     if (!row || row.consumedAt || row.expiresAt.getTime() <= Date.now()) {
-      throw new AuthError("setup_token_invalid", "This setup link is no longer valid", 400);
+      throw setupTokenInvalid();
     }
 
     await transaction
@@ -1044,13 +1071,14 @@ export interface SignInMethods {
 
 
 /**
- * True when the instance would accept a provider identity as a way in
- * (ADR-0023 §1, §3). Read at the moment of the decision rather than cached:
- * an operator who has just turned the provider off has changed what "usable"
- * means for the next request.
+ * The issuer whose identities the instance accepts as a way in (ADR-0023 §1,
+ * §3), or null while the provider is off. An identity at any other issuer,
+ * left from a provider since replaced (ADR-0041), signs nobody in. Read at the
+ * moment of the decision rather than cached: an operator who has just turned
+ * the provider off has changed what "usable" means for the next request.
  */
-function identitiesAreUsable(): boolean {
-  return getAuthConfig().oidc !== null;
+function usableIssuer(): string | null {
+  return getAuthConfig().oidc?.issuer ?? null;
 }
 
 /**
@@ -1169,15 +1197,15 @@ export async function linkIdentity(userId: string, identity: VerifiedIdentity): 
 
 /**
  * Removes the caller's password (ADR-0023 §6), leaving the account signed in
- * by its provider identity alone — which is only allowed while the provider
- * is switched on.
+ * by its provider identity alone — which is only allowed while that identity
+ * is at the provider that is switched on.
  */
 export async function unlinkLocal(
   userId: string,
   recentAuthentication: RecentAuthentication,
 ): Promise<{ removed: boolean }> {
   assertUnlinkChallenge(recentAuthentication, userId);
-  const identitiesUsable = identitiesAreUsable();
+  const issuer = usableIssuer();
 
   return getDb().transaction(async (transaction) => {
     await transaction.execute(sql`select pg_advisory_xact_lock(hashtextextended(${ACCOUNT_LIFECYCLE_LOCK_KEY}, 0))`);
@@ -1190,10 +1218,10 @@ export async function unlinkLocal(
     if (!credential) throw new AppError("credential_not_found", "That sign-in method is not available", 404);
 
     const identities = await transaction
-      .select({ id: externalIdentities.id })
+      .select({ issuer: externalIdentities.issuer })
       .from(externalIdentities)
       .where(eq(externalIdentities.userId, userId));
-    if (!identitiesUsable || identities.length === 0) throw lastMethod();
+    if (!identities.some((identity) => identity.issuer === issuer)) throw lastMethod();
 
     await transaction.delete(localCredentials).where(eq(localCredentials.userId, userId));
     await transaction.insert(auditLog).values({
@@ -1222,7 +1250,7 @@ export async function unlinkIdentity(
   if (!validUuid(identityId)) {
     throw new AppError("identity_not_found", "That sign-in method is not available", 404);
   }
-  const identitiesUsable = identitiesAreUsable();
+  const issuer = usableIssuer();
 
   return getDb().transaction(async (transaction) => {
     await transaction.execute(sql`select pg_advisory_xact_lock(hashtextextended(${ACCOUNT_LIFECYCLE_LOCK_KEY}, 0))`);
@@ -1240,14 +1268,13 @@ export async function unlinkIdentity(
       .where(eq(localCredentials.userId, userId))
       .limit(1);
     const remaining = await transaction
-      .select({ id: externalIdentities.id })
+      .select({ issuer: externalIdentities.issuer })
       .from(externalIdentities)
       .where(and(eq(externalIdentities.userId, userId), ne(externalIdentities.id, identityId)));
-    /* A password always counts. Another identity counts only while the
-       provider is switched on, so unlinking down to nothing but identities on
-       a local-only instance is refused rather than silently locking the
-       account. */
-    if (!credential && !(identitiesUsable && remaining.length > 0)) throw lastMethod();
+    /* A password always counts. Another identity counts only at the provider
+       that is switched on, so unlinking down to identities nobody can sign in
+       with is refused rather than silently locking the account. */
+    if (!credential && !remaining.some((other) => other.issuer === issuer)) throw lastMethod();
 
     await transaction.delete(externalIdentities).where(eq(externalIdentities.id, identityId));
     await transaction.insert(auditLog).values({

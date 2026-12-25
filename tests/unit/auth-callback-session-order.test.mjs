@@ -114,7 +114,7 @@ describe("GET /api/auth/callback session replacement (#1151 A1-R6)", () => {
   it("leaves the previous session alone when creating the replacement fails", async () => {
     mocks.createSession.mockRejectedValue(new Error("database unavailable"));
 
-    const { GET } = await import("../../web/src/routes/api/auth/callback/+server.js");
+    const { GET } = await import("../../src/server/http/routes/auth/callback.ts");
     const response = await GET(event());
 
     expect(response.status).toBe(303);
@@ -125,7 +125,7 @@ describe("GET /api/auth/callback session replacement (#1151 A1-R6)", () => {
   it("still replaces the session on an ordinary successful sign-in", async () => {
     mocks.createSession.mockResolvedValue({ token: "new-token", expiresAt: new Date() });
 
-    const { GET } = await import("../../web/src/routes/api/auth/callback/+server.js");
+    const { GET } = await import("../../src/server/http/routes/auth/callback.ts");
     const response = await GET(event());
 
     expect(response.status).toBe(303);
@@ -144,7 +144,7 @@ describe("GET /api/auth/callback hands the ID token to the new session (#1316)",
     mocks.transactionKind.mockReturnValue(kind);
     mocks.createSession.mockResolvedValue({ token: "new-token", expiresAt: new Date() });
 
-    const { GET } = await import("../../web/src/routes/api/auth/callback/+server.js");
+    const { GET } = await import("../../src/server/http/routes/auth/callback.ts");
     const response = await GET(event());
 
     expect(response.status).toBe(303);
@@ -164,7 +164,7 @@ describe("GET /api/auth/callback hands the ID token to the new session (#1316)",
       state: "s", returnTo: "/settings", intent: "archive", stepUpSessionId: "session-1",
     });
 
-    const { GET } = await import("../../web/src/routes/api/auth/callback/+server.js");
+    const { GET } = await import("../../src/server/http/routes/auth/callback.ts");
     const response = await GET(event());
 
     expect(response.status).toBe(303);
@@ -176,7 +176,7 @@ describe("GET /api/auth/callback hands the ID token to the new session (#1316)",
     mocks.transactionKind.mockReturnValue("link");
     mocks.openLoginTransaction.mockResolvedValue({ state: "s", returnTo: "/settings", linkUserId: "u1" });
 
-    const { GET } = await import("../../web/src/routes/api/auth/callback/+server.js");
+    const { GET } = await import("../../src/server/http/routes/auth/callback.ts");
     const response = await GET(event());
 
     expect(response.status).toBe(303);

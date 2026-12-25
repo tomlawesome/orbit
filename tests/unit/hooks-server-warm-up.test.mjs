@@ -108,8 +108,8 @@ describe("hooks.server init: warm-up (#1575)", () => {
       const call = init.match(/\bvoid\b[^;]*\bwarmUp\s*\([\s\S]*?;/);
       expect(call?.[0]).toMatch(/\.catch\s*\(/);
       expect(init).not.toMatch(/\b(await|return)\s+[^;\n]*\bwarmUp\b/);
-      expect(init.indexOf("if (building) return;")).toBeLessThan(init.indexOf("await registerNode()"));
-      expect(init.indexOf("await registerNode()")).toBeLessThan(init.search(/\bwarmUp\s*\(/));
+      expect(init.indexOf("if (building) return;")).toBeLessThan(init.indexOf("await mount.start()"));
+      expect(init.indexOf("await mount.start()")).toBeLessThan(init.search(/\bwarmUp\s*\(/));
     });
 
     it("gives it the route modules by import.meta.glob of the four route file kinds", () => {

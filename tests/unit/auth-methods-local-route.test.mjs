@@ -24,7 +24,7 @@ vi.mock("orbit/lib/auth/recent-auth", () => ({ requireRecentAuthentication: mock
 vi.mock("orbit/server/local-credentials", () => ({ unlinkLocal: mocks.unlinkLocal }));
 vi.mock("orbit/server/key-state", () => ({ assertKeyUsable: mocks.assertKeyUsable, noteRefusedSignIn: vi.fn() }));
 
-const { DELETE } = await import("../../web/src/routes/api/auth/methods/local/+server.js");
+const { DELETE } = await import("../../src/server/http/routes/auth/methods/local.ts");
 const { csrfTokenForSession } = await import("orbit/lib/auth/session");
 const { AuthError } = await import("orbit/lib/auth/errors");
 

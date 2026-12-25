@@ -7,7 +7,7 @@ import { nextTurn, until } from "../../scripts/test-wait.mjs";
  * another is in progress is refused at once (429) without the server reading
  * their upload. The slot is always freed afterwards (success, error, client
  * abort, stalled upload); the caller releases it, the watchdog only errors the
- * body. Written from the specification alone, before web/src/lib/server/archive-slot.js
+ * body. Written from the specification alone, before src/server/http/archive-slot.ts
  * exists.
  *
  * Same shape as tests/unit/body-limit.test.mjs, whose request builder this copies.
@@ -21,10 +21,10 @@ const IMPORT = "/api/portable-archives/import";
 const EXPORT = "/api/households/[householdId]/portable-archives";
 const SLOT_ROUTES = [PREVIEW, IMPORT, EXPORT];
 
-/** @type {typeof import("../../web/src/lib/server/archive-slot.js")} */
+/** @type {typeof import("../../src/server/http/archive-slot.ts")} */
 let slot;
 beforeAll(async () => {
-  slot = await import("../../web/src/lib/server/archive-slot.js");
+  slot = await import("../../src/server/http/archive-slot.ts");
 }, COLD_IMPORT_TIMEOUT_MS);
 
 /** Everything a test takes hold of, so a failing test cannot leave the slot taken for the next. */

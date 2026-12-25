@@ -153,7 +153,7 @@ test("a fresh sign-in returned to /home meets the arrival, not the item form", a
   /* THE WHOLE POINT: a signed-out visit to /home is exactly what carries this
      returnTo (hooks.server.js's OPEN_ROUTES gate, then the login route's own
      redirect), and the OIDC callback returns the browser to it verbatim
-     (web/src/routes/api/auth/callback/+server.js). A session with no active
+     (src/server/http/routes/auth/callback.ts). A session with no active
      household is sent to `/` regardless of the URL it was returned to -- that
      is the server hook this spec exists to prove, not the arrival's own
      client-side decision, which every other arrival spec already covers by

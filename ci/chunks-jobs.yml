@@ -1339,6 +1339,7 @@ chunks:kit:
       tests/integration/sign-in-hold-1901.test.ts
       tests/integration/sign-in-methods.test.ts
       tests/integration/sign-in-second-factor.test.ts
+      tests/integration/verification-gate-lanes.test.ts
       EOF
     - *chunk_integration_run
 
@@ -1350,6 +1351,7 @@ chunks:kit:
   script:
     - |
       cat > .chunk-vitest <<'EOF'
+      tests/integration/api-answers-1326.test.ts
       tests/integration/archive-retention-migration-1792.test.ts
       tests/integration/archive-retention-setting-1792.test.ts
       tests/integration/bootstrap.test.ts
@@ -1610,6 +1612,7 @@ chunks:kit:
       tests/unit/administration-systems-2131.test.mjs
       tests/unit/administration-words-v038.test.mjs
       tests/unit/adr-0022-claim-position.test.mjs
+      tests/unit/api-fixture-routes-1326.test.mjs
       tests/unit/api-key-gate-coverage.test.mjs
       tests/unit/api-key-gate.test.mjs
       tests/unit/api-malformed-json.test.mjs
@@ -1700,6 +1703,13 @@ chunks:kit:
       tests/unit/editing-item-draft.test.js
       tests/unit/encryption-at-rest-doc.test.mjs
       tests/unit/engine-browser-parity.test.mjs
+      tests/unit/engine-http-archive-watchdog-1326.test.mjs
+      tests/unit/engine-http-cookies.test.mjs
+      tests/unit/engine-http-mount.test.mjs
+      tests/unit/engine-http-route-table-1326.test.mjs
+      tests/unit/engine-http-router.test.mjs
+      tests/unit/engine-http-sign-in-routes-1326.test.mjs
+      tests/unit/engine-http-wrap.test.mjs
       tests/unit/engine-owns-every-rule.bounds.test.mjs
       tests/unit/engine-owns-every-rule.test.mjs
       tests/unit/engine-preview-and-today.test.mjs
@@ -1729,6 +1739,7 @@ chunks:kit:
       tests/unit/hooks-server-archive-slot.test.mjs
       tests/unit/hooks-server-cache.test.mjs
       tests/unit/hooks-server-door.test.mjs
+      tests/unit/hooks-server-engine-api.test.mjs
       tests/unit/hooks-server-init.test.mjs
       tests/unit/hooks-server-key-gate.test.mjs
       tests/unit/hooks-server-maintenance-doors.test.mjs

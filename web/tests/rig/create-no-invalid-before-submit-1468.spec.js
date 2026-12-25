@@ -13,7 +13,7 @@ const ANSWER_ARRIVES_MS = 10_000;
  *
  * Cause: the form's dry run asks the engine at once. For a new item with a name
  * and a section but no importance the real engine throws a ZodError (#1463), and
- * the dry run's verdict (api/workspace/commands/+server.js) turns every ZodError
+ * the dry run's verdict (src/server/http/dry-run.ts) turns every ZodError
  * into the generic refusal "The submitted data is invalid". The fixture app only
  * parses, so it cannot say this; the test answers that one dry run as the real
  * engine does and asserts the form does not show it before submit.
