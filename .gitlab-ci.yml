@@ -668,8 +668,9 @@ variables:
 # empty/expired cache -- costs exactly what every run cost before #946:
 # nothing here can fail the job on its own, only fall back to the unwarmed
 # download trivy would have done anyway. Both jobs have bash (the wrapper
-# needs it); scripts/trivy-db-retry.sh retries only a failed database or
-# refused layer download, three attempts in all.
+# needs it); scripts/trivy-db-retry.sh retries only a failed database
+# download, a refused layer download or a refused image lookup, three attempts
+# in all.
 .trivy_db_warm: &trivy_db_warm |
   if [ ! -e "$TRIVY_CACHE_DIR/db/trivy.db" ]; then
     # --timeout 40m: a warm-up gets its own deadline, sized to the download,

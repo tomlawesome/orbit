@@ -119,12 +119,13 @@ describe("the three screens_chromium chunks (#2163 points 3 and 4)", () => {
     }
   });
 
-  it("are balanced: every chunk has tests and none holds more than half of them", () => {
+  it("are balanced: every chunk has tests and none holds more than two fifths of them", () => {
     ok(whole, "unsharded");
     chunks.forEach((chunk, i) => ok(chunk, `chunk ${i + 1}/3`));
+    // An even split is a third. Whole files stay together, so a little over is fine; half would be a two-way split.
     chunks.forEach((chunk, i) => {
       expect(chunk.tests.length, `chunk ${i + 1}/3 has tests`).toBeGreaterThan(0);
-      expect(chunk.tests.length, `chunk ${i + 1}/3 of ${whole.tests.length}`).toBeLessThanOrEqual(whole.tests.length / 2);
+      expect(chunk.tests.length, `chunk ${i + 1}/3 of ${whole.tests.length}`).toBeLessThanOrEqual(whole.tests.length * 0.4);
     });
   });
 

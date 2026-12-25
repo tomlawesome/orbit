@@ -840,7 +840,7 @@ describe("the GitLab credential", () => {
   it.each([["preview", "slow-gates-green"], ["main", "upgrade-proof"]])("is never sent on a request that would follow a redirect: --target %s", async (target, gitlabCheck) => {
     const state = world();
     // What slow-gates-green looks for, on dev's own pipeline.
-    ["screens_chromium", "smoke", "fast_coverage"].forEach((name, at) => state.job(94_000 + at, name, PIPELINE - 1));
+    ["screens_chromium 1/3", "screens_chromium 2/3", "screens_chromium 3/3", "smoke 1/2", "smoke 2/2", "fast_coverage"].forEach((name, at) => state.job(94_000 + at, name, PIPELINE - 1));
     const calls = [];
     vi.stubGlobal("fetch", async (input, init) => {
       const url = new URL(String(input));

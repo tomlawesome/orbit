@@ -124,6 +124,7 @@ chunks:
         - "scripts/home-sun-round-4-build.test.mjs"
         - "scripts/image-cache-sources.test.mjs"
         - "scripts/keep-alive-timeout.test.mjs"
+        - "scripts/launcher-compat-chunks-job.test.mjs"
         - "scripts/launcher-compat-job.test.mjs"
         - "scripts/licence-policy.test.mjs"
         - "scripts/lockfile-no-pnpm-exe.test.mjs"
