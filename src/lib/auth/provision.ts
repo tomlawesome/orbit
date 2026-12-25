@@ -187,12 +187,21 @@ export async function provisionIdentity(
 
     if (decision.kind === "sign_in" && existing) {
       await transaction.execute(sql`select pg_advisory_xact_lock(hashtextextended(${ACCOUNT_LIFECYCLE_LOCK_KEY}, 0))`);
+      /* Read again under the lock unlinking takes: the sign-in is decided on
+         the link as it is now, not as it was before the wait. */
       const [current] = await transaction
-        .select({ disabledAt: users.disabledAt })
-        .from(users)
-        .where(eq(users.id, existing.id))
+        .select({ userId: users.id, disabledAt: users.disabledAt })
+        .from(externalIdentities)
+        .innerJoin(users, eq(users.id, externalIdentities.userId))
+        .where(and(
+          eq(externalIdentities.issuer, identity.issuer),
+          eq(externalIdentities.subject, identity.subject),
+        ))
         .limit(1);
-      if (!current || current.disabledAt) {
+      if (current?.userId !== existing.id) {
+        throw new AuthError("link_required", refusals.link_required.message, refusals.link_required.status);
+      }
+      if (current.disabledAt) {
         throw new AuthError("account_disabled", "This Orbit account is disabled", 403);
       }
       const incomingTakenByAnother = (await ownerOfEmail(transaction, cipher, identity.email, existing.id)) !== undefined;
