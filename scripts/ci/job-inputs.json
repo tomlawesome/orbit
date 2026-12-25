@@ -170,7 +170,8 @@
       "deny": [
         "@image"
       ],
-      "definitionCoversPipeline": true
+      "definitionCoversPipeline": true,
+      "shards": 2
     },
     "supply_chain_image": {
       "artefact": "image",

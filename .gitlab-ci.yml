@@ -5198,9 +5198,11 @@ launcher_install_compat:
   stage: acceptance
   extends: .privileged_runner
   image: $ORBIT_ACCEPTANCE_IMAGE
-  # The live suite's own -timeout is 30m; the job must outlive it so a slow
-  # run fails with the suite's report rather than GitLab's.
-  timeout: 35m
+  # Two chunks side by side (#1741, #2176): chunk 1 runs two named tests, chunk 2
+  # everything else. The suite's own -timeout is 15m; the job's 23m is that plus
+  # 8 (owner 83a), so a slow run fails with the suite's report rather than GitLab's.
+  parallel: 2
+  timeout: 23m
   # Takes the image this pipeline built: the launcher installs *it*, served
   # from the same loopback registry the acceptance job uses, so the candidate
   # install.sh and the image it verifies really are one generation (#736).
@@ -5286,6 +5288,24 @@ launcher_install_compat:
     - *reuse_gate
     - *docker_in_job
     - *step_outputs
+    # Which tests this chunk runs. The two names are written here once: chunk 1
+    # runs them (-run), chunk 2 runs everything else (-skip), so a test the
+    # launcher adds later always runs somewhere. Anchored, so a longer name that
+    # merely contains one of them is not caught.
+    - |
+      set -eu
+      case "${CI_NODE_TOTAL:-}" in
+        2) ;;
+        *) echo "launcher_install_compat: CI_NODE_TOTAL is \"${CI_NODE_TOTAL:-}\", expected 2 (#2176)"; exit 1 ;;
+      esac
+      chunk_one_tests="TestLive_InstallHealthyEndpointThenRemove TestLive_InstallPortConflictFailsCleanly"
+      chunk_one_pattern="^($(printf '%s' "$chunk_one_tests" | tr ' ' '|'))\$"
+      case "${CI_NODE_INDEX:-}" in
+        1) go_select_flag=-run ;;
+        2) go_select_flag=-skip ;;
+        *) echo "launcher_install_compat: CI_NODE_INDEX is \"${CI_NODE_INDEX:-}\", expected 1 or 2 (#2176)"; exit 1 ;;
+      esac
+      echo "launcher_install_compat chunk $CI_NODE_INDEX: go test $go_select_flag $chunk_one_pattern"
     # The tested image, into a disposable loopback registry, exactly as the
     # acceptance job does it: the installer must resolve it through a real
     # registry round trip, the way an operator's does.
@@ -5368,7 +5388,7 @@ launcher_install_compat:
       export ORBIT_LAUNCHER_LIVE_BINARY="$CI_PROJECT_DIR/.orbit-launcher-bin/orbit-launcher"
       # #1560: inside .orbit-launcher-live/, the one place orbit-ci may write
       # in the checkout (made above); it was $CI_PROJECT_DIR/.orbit-launcher-live-raw.log.
-      export ORBIT_LAUNCHER_LIVE_RAW_LOG="$CI_PROJECT_DIR/.orbit-launcher-live/live-raw.log"
+      export ORBIT_LAUNCHER_LIVE_RAW_LOG="$CI_PROJECT_DIR/.orbit-launcher-live/live-raw-$CI_NODE_INDEX.log"
       # The candidate configuration tree -- this commit's own install.sh plus
       # the configuration scripts and .env-orbit.example beside it -- served
       # from the checkout on loopback. Fetching it from the repository-files API
@@ -5468,7 +5488,9 @@ launcher_install_compat:
         done
       ) &
       collector=$!
-      status=0
+      go_log="$CI_PROJECT_DIR/.orbit-launcher-live/go-test-$CI_NODE_INDEX.log"
+      go_status_file="$CI_PROJECT_DIR/.orbit-launcher-live/go-test-$CI_NODE_INDEX.status"
+      rm -f "$go_status_file"
       # #1560: as orbit-ci, with its own home for the Go caches and Docker's
       # client config. setpriv keeps the exports above, PATH included. The job
       # token and every project secret a protected-branch pipeline hands this
@@ -5477,13 +5499,23 @@ launcher_install_compat:
       # new project secret here too. This is
       # leak hygiene, not a security boundary: orbit-ci is in the docker group
       # of a root daemon, which is root in all but name.
-      (cd .orbit-launcher-src && setpriv --reuid=orbit-ci --regid=orbit-ci --init-groups -- env -u CI_JOB_TOKEN -u CI_BUILD_TOKEN -u CI_REGISTRY_PASSWORD -u CI_DEPENDENCY_PROXY_PASSWORD -u CI_REPOSITORY_URL -u CI_DEPLOY_PASSWORD -u GITLAB_RELEASE_TOKEN -u GHCR_PUBLISH_TOKEN -u BASE_REPIN_TOKEN -u DOOR_IMPORT_TOKEN -u RENOVATE_TOKEN -u GITHUB_COM_TOKEN -u SIDECAR_ISSUE_TOKEN -u ORBIT_REGISTRY_TOKEN -u ORBIT_READ_TOKEN -u GITHUB_HANDOFF_TOKEN HOME=/home/orbit-ci go test -tags live -count=1 -v -timeout 30m ./test/live/...) || status=$?
+      { (cd .orbit-launcher-src && setpriv --reuid=orbit-ci --regid=orbit-ci --init-groups -- env -u CI_JOB_TOKEN -u CI_BUILD_TOKEN -u CI_REGISTRY_PASSWORD -u CI_DEPENDENCY_PROXY_PASSWORD -u CI_REPOSITORY_URL -u CI_DEPLOY_PASSWORD -u GITLAB_RELEASE_TOKEN -u GHCR_PUBLISH_TOKEN -u BASE_REPIN_TOKEN -u DOOR_IMPORT_TOKEN -u RENOVATE_TOKEN -u GITHUB_COM_TOKEN -u SIDECAR_ISSUE_TOKEN -u ORBIT_REGISTRY_TOKEN -u ORBIT_READ_TOKEN -u GITHUB_HANDOFF_TOKEN HOME=/home/orbit-ci go test -tags live -count=1 -v -timeout 15m "$go_select_flag" "$chunk_one_pattern" ./test/live/...) && echo 0 > "$go_status_file" || echo "$?" > "$go_status_file"; } 2>&1 | tee "$go_log"
+      status="$(cat "$go_status_file" 2>/dev/null || echo 1)"
       kill "$collector" 2>/dev/null || :
       wait "$collector" 2>/dev/null || :
       # Not `exit "$status"`: the reuse evidence below is the job's last line
       # precisely so it is reached only when everything before it passed (#898),
       # and this block used to leave the job whatever the suite did.
       [ "$status" -eq 0 ] || exit "$status"
+      # go exits 0 for a selection that matched nothing, and a renamed test
+      # would then pass unseen: require a top-level pass, and in chunk 1 both
+      # named tests (-v prints one `--- PASS` line each). Skips elsewhere are fine.
+      grep -Eq '^--- PASS: ' "$go_log" || { echo "launcher_install_compat chunk $CI_NODE_INDEX: no test ran (#2176)"; exit 1; }
+      if [ "$CI_NODE_INDEX" = 1 ]; then
+        for name in $chunk_one_tests; do
+          grep -Eq "^--- PASS: $name " "$go_log" || { echo "launcher_install_compat chunk 1: $name did not run and pass (renamed? #2176)"; exit 1; }
+        done
+      fi
     - *reuse_evidence
   after_script:
     # Never fails the job: this only gathers evidence for the next person to
@@ -5522,7 +5554,7 @@ launcher_install_compat:
       # Nothing further to collect for that half.
     - *docker_in_job_teardown
   artifacts:
-    name: orbit-launcher-compat-live-raw-log
+    name: orbit-launcher-compat-live-raw-log-$CI_NODE_INDEX
     paths:
       # #1560: the raw log moved into a directory orbit-ci owns.
       - .orbit-launcher-live/

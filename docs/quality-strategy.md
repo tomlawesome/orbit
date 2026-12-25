@@ -787,6 +787,15 @@ per merge request, against `docs/engine-events.md`, by
 Ruling: #606; pairing against the pipeline's own image: #736, delivered with
 #890.
 
+The job runs as two chunks side by side (`parallel: 2`, #1741, #2176), each
+standing on its own reuse evidence as `launcher_install_compat 1/2` and
+`launcher_install_compat 2/2`. Chunk 1 runs `TestLive_InstallHealthyEndpointThenRemove`
+and `TestLive_InstallPortConflictFailsCleanly` by exact name and fails unless
+both pass; chunk 2 runs everything else (`-skip` of the same two names), so a
+test the launcher adds later always runs somewhere. A chunk where nothing ran
+fails. The suite's limit is 15 minutes and the job's 23 minutes. Each chunk
+keeps its own raw log and artifacts, named by chunk.
+
 Merge requests run static and unit checks without a production application or
 container build. Every accepted push to protected `preview` or `hotfix/**`
 runs the complete exact-image system and publication path, so integration and
