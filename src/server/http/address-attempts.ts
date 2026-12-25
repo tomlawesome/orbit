@@ -1,6 +1,7 @@
 /*
  * Failed password sign-ins per address (ADR-0054 sections 4 and 5, #2173).
- * Memory only: nothing here is written down, and a restart clears it.
+ * Memory only: nothing here is written down, and a restart clears it. The server
+ * calls `sweep()` on a timer, so what is over is forgotten on time as well.
  */
 
 const BRAKE_FAILURES = 5;
@@ -25,14 +26,25 @@ export interface AddressAttempts {
    * place and nothing is stored for it.
    */
   begin(key: string | null): AttemptPlace | null;
+  /** Forgets failures older than 24 hours, bans that have ended, and keys left with nothing. */
+  sweep(): void;
   /** How many keys are held. */
   readonly size: number;
   /** How many keys are banned now. */
   readonly bannedCount: number;
 }
 
+/**
+ * `ban_started`: a ban began. `entry_evicted`: a key with a live count or ban
+ * was dropped to make room. Neither says which key.
+ */
+export type AddressAttemptsEvent = "ban_started" | "entry_evicted";
+
 interface Entry {
-  /** Failures in the last 24 hours, oldest first: at most 99, because the 100th becomes a ban. */
+  /**
+   * Failures in the last 24 hours, oldest first: at most 99, because the 100th
+   * becomes a ban. Empty while banned: a ban keeps only the time it ends.
+   */
   failures: number[];
   inProgress: number;
   /** When the ban ends; 0 when there is none. */
@@ -42,8 +54,11 @@ interface Entry {
 const UNCOUNTED: AttemptPlace = { failed() {}, release() {} };
 
 /** `now` is in milliseconds and must never go back; the default is a monotonic clock. */
-export function createAddressAttempts(options: { now?: () => number } = {}): AddressAttempts {
+export function createAddressAttempts(
+  options: { now?: () => number; onEvent?: (event: AddressAttemptsEvent) => void } = {},
+): AddressAttempts {
   const now = options.now ?? (() => performance.now());
+  const report = (event: AddressAttemptsEvent) => options.onEvent?.(event);
   /* A key is in one of the two. Both stay in order of time without sorting:
      `counts` by last failure (a new key by its arrival), so entries with nothing
      live come before the rest; `bans` by start, which is also by end. */
@@ -66,10 +81,13 @@ export function createAddressAttempts(options: { now?: () => number } = {}): Add
   }
 
   /** Drops the first entry with no attempt in progress; false when there is none. */
-  function dropFirstIdle(entries: Map<string, Entry>): boolean {
+  function dropFirstIdle(entries: Map<string, Entry>, time: number): boolean {
     for (const [key, entry] of entries) {
       if (entry.inProgress > 0) continue;
-      return entries.delete(key);
+      entries.delete(key);
+      dropOldFailures(entry, time);
+      if (entry.bannedUntil > 0 || entry.failures.length > 0) report("entry_evicted");
+      return true;
     }
     return false;
   }
@@ -80,8 +98,8 @@ export function createAddressAttempts(options: { now?: () => number } = {}): Add
    * progress. The two walks pass over attempts in progress alone, so they take
    * at most 4096 steps together, and one step when nothing is in progress.
    */
-  function makeRoom(): boolean {
-    return counts.size + bans.size < MAX_KEYS || dropFirstIdle(counts) || dropFirstIdle(bans);
+  function makeRoom(time: number): boolean {
+    return counts.size + bans.size < MAX_KEYS || dropFirstIdle(counts, time) || dropFirstIdle(bans, time);
   }
 
   function settle(key: string, entry: Entry, rejected: boolean): void {
@@ -96,6 +114,7 @@ export function createAddressAttempts(options: { now?: () => number } = {}): Add
         entry.failures = [];
         entry.bannedUntil = time + BAN_LENGTH_MS;
         bans.set(key, entry);
+        report("ban_started");
       } else {
         entry.failures.push(time);
         counts.set(key, entry);
@@ -121,7 +140,7 @@ export function createAddressAttempts(options: { now?: () => number } = {}): Add
         /* Every key held has an attempt in progress. The attempt goes ahead
            uncounted: nobody is refused because of somebody else, and the
            password gate still bounds the work. */
-        if (!makeRoom()) return UNCOUNTED;
+        if (!makeRoom(time)) return UNCOUNTED;
         entry = { failures: [], inProgress: 0, bannedUntil: 0 };
         counts.set(key, entry);
       }
@@ -135,6 +154,14 @@ export function createAddressAttempts(options: { now?: () => number } = {}): Add
         settle(key, held, rejected);
       };
       return { failed: () => settleOnce(true), release: () => settleOnce(false) };
+    },
+    sweep() {
+      const time = now();
+      liftEndedBans(time);
+      for (const [key, entry] of counts) {
+        dropOldFailures(entry, time);
+        if (entry.failures.length === 0 && entry.inProgress === 0) counts.delete(key);
+      }
     },
     get size() {
       return counts.size + bans.size;
