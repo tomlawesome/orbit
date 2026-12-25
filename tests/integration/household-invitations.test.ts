@@ -668,7 +668,7 @@ describe("invitation mail to one address is spaced out (#2151 API-R6)", () => {
       };
 
       const sending = sendHouseholdInvitation(owner.userId, fixture.household.id, address, { mailer });
-      const sendSettled = sending.then(() => undefined, () => undefined);
+      sending.catch(() => undefined);
       await until("the recording of the outcome waits on the other connection", async () => {
         if (holderPid === 0) return false;
         const rows = await getDb().execute(sql`select count(*)::int as n from pg_stat_activity where datname = current_database() and ${holderPid} = any(pg_blocking_pids(pid))`);
