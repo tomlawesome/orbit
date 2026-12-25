@@ -362,7 +362,6 @@ rollback_claim=none
 # The one command the person may need, offered as the recovery command: the
 # stop command when `down` failed, or the volume removal.
 rollback_recovery_command=""
-installer_failure_names_no_repair=0
 rollback_stop_command=""
 # complete or incomplete once rollback_fresh_install has run, and the
 # terminal event's action then.
@@ -509,7 +508,7 @@ update_forward_not_needed_due=0 update_forward_carried_from="" update_forward_pr
 update_forward_gone_path="" update_putting_back=0 update_forward_volume=""
 declare -a update_forward_fields=()
 update_classifying=0 update_classify_fd="" update_classify_hash="" update_others_restore="" update_forward_phrase_text="" update_forward_version=""
-update_forward_active=0 update_forward_step="" update_forward_aside="" update_forward_guard_due=0
+update_forward_active=0 update_forward_moved=0 update_forward_step="" update_forward_aside="" update_forward_guard_due=0
 update_forward_secrets_copy="" update_forward_clean=0 update_forward_reading_text="" update_forward_shown="" update_forward_said_not_needed=0 update_backup_keep_stopped=0
 
 # installer-ui.sh renders this script's own phases (build note F6). Here
@@ -662,8 +661,7 @@ fail() {
       ;;
     incomplete) print_rollback_obstacles ;;
     *)
-      # #2010: not after the U refusal, which says not to run Repair.
-      if [[ "$action" == repair && "$installer_failure_names_no_repair" != 1 ]]; then
+      if [[ "$action" == repair ]]; then
         printf 'Orbit installer: next action is the bounded Repair path; no deletion or credential reset is recommended.\n' >&2 || true
       fi
       ;;
@@ -1234,7 +1232,7 @@ engine_host_identity() {
 # Both pass `--planned`, so the review is not shown again.
 run_engine() {
   local -a docker_args=(run --rm --init)
-  local action="${requested_action:-auto}" tree reason="" stage="${1:-}"
+  local action="${requested_action:-auto}" tree reason="" stage="${1:-}" taken zone
   local input=none
   local -a stage_args=()
 
@@ -1266,12 +1264,18 @@ run_engine() {
       stage_args+=(--plan)
       # #1988: a resumed update's review is the resume's (note 72943).
       if [[ "$update_resume" == 1 ]]; then
+        taken="$(stat -c %Y -- "$update_resume_backup" 2>/dev/null || printf 0)"
         docker_args+=(
           -e ORBIT_INSTALL_RESUME_FROM_VERSION="$update_resume_from_version"
           -e ORBIT_INSTALL_RESUME_FROM_DIGEST="$update_resume_from_digest"
           -e ORBIT_INSTALL_RESUME_BACKUP="$update_resume_backup"
-          -e ORBIT_INSTALL_RESUME_BACKUP_TAKEN="$(stat -c %Y -- "$update_resume_backup" 2>/dev/null || printf 0)"
+          -e ORBIT_INSTALL_RESUME_BACKUP_TAKEN="$taken"
         )
+        # #1990: this host's offset at that time; the container's is its own.
+        if [[ "$taken" != 0 ]]; then
+          printf -v zone '%(%z)T' "$taken"
+          docker_args+=(-e ORBIT_INSTALL_RESUME_BACKUP_ZONE="$zone")
+        fi
       fi
       # A plan-only run claims and removes nothing, so an earlier update's
       # staging folder install.sh has read is still there (the record's own
@@ -2577,6 +2581,7 @@ update_temp_record_stale() {
 # record file (update_temp_record_stale), in any dated folder, and a stopped
 # update's resume-files/, as files/ is. #2000: update-added/ alone, with no
 # record, as a completed rollback (update_roll_back) leaves the folder.
+# #1990: a held step's .held-out.<pid>, once no process has that id.
 undo_copy_folder_qualifies() {
   local folder="$1" root="${target_dir}/orbit-install-backups" entry saved_options status=0 stopped=0 found
   local -a folders=()
@@ -2589,6 +2594,7 @@ undo_copy_folder_qualifies() {
       .env-orbit | "$smtp_overlay_file" | "$smtp_copy_marker" | .env-orbit.smtp-copy.tmp) ;;
       update-record.stopped | update-record.[2-9].stopped) stopped=1 ;;
       update-record.??????) update_temp_record_stale "$entry" || { status=1; break; } ;;
+      .held-out.*) [[ "${entry##*.}" =~ ^[1-9][0-9]{0,9}$ && ! -e "/proc/${entry##*.}" ]] || { status=1; break; } ;;
       files | update-added | resume-files)
         [[ -d "$entry" && ! -L "$entry" ]] || { status=1; break; }
         folders+=("$entry")
@@ -2808,7 +2814,7 @@ start_services() {
   # #1985: an update's record says started before `compose up` changes the
   # running services.
   if [[ -n "$update_record" ]] && ! update_write_record started; then
-    fail_with failure retry "The update's record could not be written before Orbit's services were started, so they were not changed; nothing was undone. Run the update again."
+    fail_with failure retry "The update's record could not be written before Orbit's services were started, so the services were not changed."
   fi
   compose_started=1
   local -a compose_argv
@@ -3346,7 +3352,14 @@ update_remove_record() {
   update_release_record_dir
 }
 
+# Not for a folder without the regular .env-orbit and docker-compose.yml and
+# the real .orbit-secrets/ of a deployment (the engine's validateTarget,
+# src/lib/target-identity.ts): the plan run then gives the engine's own
+# refusal (#1990), and refuse_without_sizes stands behind it.
 refuse_update_database_down() {
+  is_regular_non_symlink_file "${target_dir}/.env-orbit" &&
+    is_regular_non_symlink_file "${target_dir}/docker-compose.yml" &&
+    [[ -d "${target_dir}/.orbit-secrets" && ! -L "${target_dir}/.orbit-secrets" ]] || return 0
   installer_ui_phase=backup
   installer_ui_component=backup
   fail_with backup-failure retry "Orbit's database is not running, so the update cannot take its backup. Start Orbit from this folder (or run Repair), then run the update again."
@@ -3823,14 +3836,14 @@ update_copy_matches_live() {
 }
 
 # update_refuse_unverified <staging> (#2010 case U): in the form of the
-# "does not match its record" refusal, with no command: the Repair of an
-# older release takes away what the copy lacks. Nothing is touched.
+# "does not match its record" refusal, but action=abort (#1990) and with no
+# command: the Repair of an older release takes away what the copy lacks.
+# Nothing is touched.
 update_refuse_unverified() {
   local quoted
   printf -v quoted '%q' "$1"
   rollback_recovery_command=""
-  installer_failure_names_no_repair=1
-  update_refuse_earlier repair "an earlier install or update in this folder was stopped and left ${quoted}. An older release made it without marking its copy of the previous files as whole, so the copy may be incomplete; nothing was put back and nothing was touched. Do not run Repair on it: the Repair of an older release takes away files that are missing from the copy.
+  update_refuse_earlier abort "an earlier install or update in this folder was stopped and left ${quoted}. Its copy of the previous files is not marked as whole (an older release never marked one, and a run stopped just before the mark leaves one unmarked), so the copy may be incomplete; nothing was put back and nothing was touched. Do not run Repair on it: the Repair of an older release takes away files that are missing from the copy.
 Orbit installer: if Orbit is working, or you only want to update, move ${quoted} out of this folder and run the update again. To get a file back as it was, copy it by hand from ${quoted}/rollback/original. Keep the folder until Orbit is working."
 }
 
@@ -4122,10 +4135,14 @@ update_mark_records() {
 
 # update_refuse_unreadable <record>: a record that is a regular file this
 # account may not read (#2021 F.1). Its process cannot be shown dead, so no
-# marker is written and nothing is touched, on a plan-only run too. Never
-# returns.
+# marker is written and nothing is touched, on a plan-only run too. The
+# backups folder itself, when it cannot be listed, is named as a folder
+# (#1990). Never returns.
 update_refuse_unreadable() {
   rollback_recovery_command=""
+  if [[ "$1" == "${target_dir}/orbit-install-backups" ]]; then
+    update_refuse_earlier retry "an earlier update in this folder may not have finished: its backups folder, $(printf '%q' "${1#"$target_dir"/}"), cannot be listed by this account, so nothing was touched. Run the update as the account that made the folder, or make that folder readable and searchable by the account that runs the update; then run the update again."
+  fi
   update_refuse_earlier retry "an earlier update in this folder did not finish, and its record, $(printf '%q' "${1#"$target_dir"/}"), cannot be read by this account, so nothing was touched. Run the update as the account that made the record, or make that file readable by the account that runs the update; then run the update again."
 }
 
@@ -6281,6 +6298,7 @@ update_forward_rename() {
   if held_capture_line 0 stat -c '%d:%i' -- "$1" 2>/dev/null; then id="$held_out"; fi
   [[ -n "$id" ]] || fail "${quoted} could not be read before it was moved"
   held_or_plain mv -n -T -- "$1" "$2" || fail "${quoted} could not be moved to $(printf '%q' "$2")"
+  [[ -e "$1" || -L "$1" ]] || update_forward_moved=1
   if [[ -e "$1" || -L "$1" ]] || ! held_capture_line 0 stat -c '%d:%i' -- "$2" 2>/dev/null || [[ "$held_out" != "$id" ]]; then
     fail "${quoted} was not moved to $(printf '%q' "$2")"
   fi
@@ -6320,7 +6338,8 @@ update_forward_guard_step() {
 # other dated folder's update files into that folder's own set-aside/,
 # update-record last (#2021 C2). repair.sh's do_set_update_aside moves
 # files, update-refused, update-record in this order; this list adds the
-# rollback's update-added and update-added.list. The two share no code.
+# rollback's update-added and update-added.list, and a resumed update's
+# resume-files. The two share no code.
 update_forward_set_aside_step() {
   local root="${target_dir}/orbit-install-backups" name path other saved_options found
   local -a others=()
@@ -6356,7 +6375,7 @@ update_forward_set_aside_step() {
   for other in ${others[@]+"${others[@]}"}; do
     other="${other%/}"
     [[ "$other" != "$update_record_dir" && -d "$other" && ! -L "$other" ]] || continue
-    for name in files update-added update-added.list update-refused update-record; do
+    for name in files resume-files update-added update-added.list update-refused update-record; do
       [[ -e "${other}/${name}" || -L "${other}/${name}" ]] || continue
       update_forward_move "${other}/${name}" "${other}/set-aside/${name}"
     done
@@ -6599,13 +6618,17 @@ update_forward_run() {
 
 # update_forward_failed <message>: from fail(), a step of the forward run
 # failed: Orbit stopped, the guard in place from step 2 on, the record
-# kept, nothing rolled back; F4.
+# kept, nothing rolled back; F4. #1990: the lines say only what is so: a stop
+# that failed or was not reached, and a set-aside folder not yet made.
 update_forward_failed() {
-  local what="$1" backup="" note quoted_aside
+  local what="$1" backup="" note quoted_aside stopped="Orbit was not stopped." kept
   update_forward_active=0
   what="${what//[[:cntrl:]]/ }"
   what="${what%.}"
-  if [[ -n "$compose_project_name" ]]; then rollback_compose "$compose_up_timeout_seconds" stop || true; fi
+  if [[ -n "$compose_project_name" ]]; then
+    stopped="Orbit is stopped and should stay stopped."
+    rollback_compose "$compose_up_timeout_seconds" stop || stopped="Orbit may still be running: it could not be stopped."
+  fi
   if [[ "$update_forward_guard_due" == 1 ]]; then update_guard_make "$update_forward_guard_text" || true; fi
   deploy_lock_release || true
   rollback_recovery_command=""
@@ -6616,8 +6639,17 @@ update_forward_failed() {
     printf 'Orbit installer: %s\n' "$note" >&2 || true
   done
   printf -v quoted_aside '%q' "$update_forward_aside"
+  kept="Nothing was deleted; what the earlier update left is in ${quoted_aside}."
+  case "$update_forward_step" in
+    stop | guard | set-aside)
+      if [[ -z "$(find "$update_forward_aside" -mindepth 1 -print -quit 2>/dev/null)" ]]; then
+        kept="Nothing was deleted or moved."
+        [[ "$update_forward_moved" != 1 && "$update_forward_carried_from" != set-aside ]] || kept="Nothing was deleted."
+      fi
+      ;;
+  esac
   printf 'Orbit installer: installing %s fresh did not finish: %s.\n' "$update_forward_version" "$what" >&2 || true
-  printf 'Orbit installer: Orbit is stopped and should stay stopped. Nothing was deleted; what the earlier update left is in %s.\n' "$quoted_aside" >&2 || true
+  printf 'Orbit installer: %s %s\n' "$stopped" "$kept" >&2 || true
   printf 'Orbit installer: run the update again from this folder: it carries on from the step that failed.\n' >&2 || true
   exit "${held_signal_status:-1}"
 }
@@ -7664,6 +7696,9 @@ update_rollback_report() {
   if [[ "$rb_room_note" == 1 ]]; then
     printf 'Orbit installer: the backup folder was short of room for a rollback when the update began.\n' >&2 || true
   fi
+  # #1990: containers that could not be stopped or listed may still run.
+  local running=running stopped="Orbit is stopped."
+  [[ "$rb_containers" != unknown ]] || stopped="Orbit may still be running."
   # #1988 ruling S: a finishing run says what became of the earlier update.
   if [[ "${update_finishing:-0}" != 1 ]]; then
     printf 'Orbit installer: the update to %s failed: %s.\n' "$update_plan_to" "$4" >&2 || true
@@ -7692,18 +7727,19 @@ update_rollback_report() {
       printf 'Orbit installer: nothing more to do now. Run the update again later; keep the lines above if you ask for help.\n' >&2 || true
     fi
   elif [[ "$rb_not_ready" == 1 ]]; then
+    [[ "$rb_containers" != unknown ]] || running=ready
     printf -v quoted_backup '%q' "$update_backup_path"
     if [[ "$rb_data" == restored ]]; then
-      printf 'Orbit installer: the previous version, %s, is back in this folder with your settings and data as they were before the update (data restored from %s), but it is not running: %s.\n' "$update_plan_from" "$quoted_backup" "$rb_what_failed" >&2 || true
+      printf 'Orbit installer: the previous version, %s, is back in this folder with your settings and data as they were before the update (data restored from %s), but it is not %s: %s.\n' "$update_plan_from" "$quoted_backup" "$running" "$rb_what_failed" >&2 || true
     else
-      printf 'Orbit installer: the previous version, %s, is back in this folder with your settings and data as they were before the update, but it is not running: %s.\n' "$update_plan_from" "$rb_what_failed" >&2 || true
+      printf 'Orbit installer: the previous version, %s, is back in this folder with your settings and data as they were before the update, but it is not %s: %s.\n' "$update_plan_from" "$running" "$rb_what_failed" >&2 || true
     fi
-    printf 'Orbit installer: Orbit is stopped. Files: %s. Containers: %s. Data: %s.\n' "$rb_files_text" "$rb_containers_text" "$rb_data_text" >&2 || true
+    printf 'Orbit installer: %s Files: %s. Containers: %s. Data: %s.\n' "$stopped" "$rb_files_text" "$rb_containers_text" "$rb_data_text" >&2 || true
     printf 'Orbit installer: nothing is left for the update to finish. To see why Orbit is not starting, and to start it, run Repair in a terminal, from this folder:\n' >&2 || true
     printf 'Orbit installer:   %s\n' "$rb_command" >&2 || true
   else
     printf 'Orbit installer: the previous version, %s, could not be put back: %s.\n' "$update_plan_from" "$rb_what_failed" >&2 || true
-    printf 'Orbit installer: Orbit is stopped. Files: %s. Containers: %s. Data: %s.\n' "$rb_files_text" "$rb_containers_text" "$rb_data_text" >&2 || true
+    printf 'Orbit installer: %s Files: %s. Containers: %s. Data: %s.\n' "$stopped" "$rb_files_text" "$rb_containers_text" "$rb_data_text" >&2 || true
     printf 'Orbit installer: run this in a terminal, from this folder:\n' >&2 || true
     printf 'Orbit installer:   %s\n' "$rb_command" >&2 || true
     # #1988 ruling S: a record left rolling-back is finished by the update.
@@ -8009,6 +8045,18 @@ manifest_digest="$(manifest_field "$release_manifest_path" digest)"
 [[ "$manifest_digest" =~ ^sha256:[0-9a-f]{64}$ ]] ||
   fail "The release manifest names no valid image digest."
 
+# update_path_tail: how a refusal of check_update_path ends. A stop this
+# target cannot itself be updated to from ($stop, not in its $window) is not
+# the last one, and that installer names the next (#1990). Both are the
+# caller's.
+update_path_tail() {
+  local entry
+  for entry in "${window[@]}"; do
+    [[ "$entry" != "$stop" ]] || { printf 'then to %s' "$target"; return 0; }
+  done
+  printf 'then run the update again from this folder: it names the next release to update to'
+}
+
 # Update path (#1667): an update may start only from a release the manifest's
 # `updateFrom` names, so every path the installer allows is one the upgrade
 # matrix tests. The lists are in the signed manifest, so this reads no tags; it
@@ -8115,7 +8163,7 @@ check_update_path() {
   # Refused. A blocked release named in blockedFrom goes to its stop.
   if [[ -n "${blocked_from[$installed]+x}" ]]; then
     stop="${blocked_from[$installed]}"
-    fail_with update-path abort "This install is on ${installed}. It cannot update straight to ${target}: update to ${stop} first with ORBIT_VERSION=${stop} ./update.sh from this folder, then to ${target}."
+    fail_with update-path abort "This install is on ${installed}. It cannot update straight to ${target}: update to ${stop} first with ORBIT_VERSION=${stop} ./update.sh from this folder, $(update_path_tail)."
   fi
   # Otherwise the newest updateFrom release at most update_path_window
   # releases newer than the installed one, so the first hop is inside the
@@ -8130,7 +8178,7 @@ check_update_path() {
     # blocked (#2113), and the stop comes from positions.
     [[ -n "$stop" ]] ||
       fail_with update-path abort "This install is on ${installed}. It cannot update straight to ${target}, and the release manifest names no release to update to first."
-    fail_with update-path abort "This install is on ${installed}. It cannot update straight to ${target}: update to ${stop} first with ORBIT_VERSION=${stop} ./update.sh from this folder, then to ${target}."
+    fail_with update-path abort "This install is on ${installed}. It cannot update straight to ${target}: update to ${stop} first with ORBIT_VERSION=${stop} ./update.sh from this folder, $(update_path_tail)."
   fi
   if [[ -z "$stop" ]]; then
     # Too far back for any updateFrom release: the newest release in reach
@@ -8145,7 +8193,7 @@ check_update_path() {
     done
     [[ -n "$stop" ]] || stop="${releases[from]}"
   fi
-  fail_with update-path abort "This install is on ${installed}. Update to ${stop} first, then to ${target}."
+  fail_with update-path abort "This install is on ${installed}. Update to ${stop} first, $(update_path_tail)."
 }
 
 # Update readiness (#1779, note 58520 B; guarantee 69). Pattern: expand ->
@@ -8821,17 +8869,17 @@ make_backup_dir() {
 #
 # After the plan run, so the engine's own refusals (a folder that is not a
 # deployment, say) come first: an update with no sizes line (the measuring
-# one-off printed none; a database that did not answer was refused earlier)
-# or an unreadable one stops here, before the plan line. An update the menu
-# chose has had those refusals in its choosing run, so it stops here before
-# its plan run (#2001).
+# one-off printed none, or, when readiness was never reached, the database
+# did not answer) or an unreadable one stops here, before the plan line. An
+# update the menu chose has had those refusals in its choosing run, so it
+# stops here before its plan run (#2001).
 refuse_without_sizes() {
   [[ "$update_sizes_state" != ok ]] || return 0
   installer_ui_phase=backup
   installer_ui_component=backup
   [[ "$update_sizes_state" != unreadable ]] || refuse_backup backup-space "$backup_sizes_unreadable" "$forward_sizes_unreadable"
-  # A forward run whose measuring ran, but gave no sizes: the database answered.
-  [[ "$update_forward_active" != 1 || "$update_readiness_ready" != 1 ]] || fail_with backup-space retry "$forward_sizes_not_measured"
+  # The database answered, so the measuring ran but gave no sizes.
+  [[ "$update_readiness_ready" != 1 ]] || refuse_backup backup-space "$backup_sizes_not_measured" "$forward_sizes_not_measured"
   refuse_backup backup-failure "$backup_database_not_running" "$forward_database_not_running"
 }
 
@@ -9481,8 +9529,11 @@ if [[ "$requested_action" == update ]]; then
   # #2021: the database is down. Only an unfinished update that can be
   # carried on starts it: that takes no backup. A plan-only run starts nothing.
   if [[ "$update_database_down" == 1 ]]; then
-    [[ "$update_resume" == 1 && "$plan_only" != 1 ]] || refuse_update_database_down
-    update_resume_start_database
+    if [[ "$update_resume" == 1 && "$plan_only" != 1 ]]; then
+      update_resume_start_database
+    else
+      refuse_update_database_down
+    fi
   fi
   # #2028: the reading passed, so the update goes on: the setting's line now.
   [[ "$update_forward_not_needed_due" != 1 ]] || update_forward_say_not_needed
@@ -9700,6 +9751,9 @@ case "${engine_outcome[status]}" in
     # A resumed record already `started` stays so (#1988): the earlier run's
     # new build may have changed the data.
     if [[ -n "$update_record" && "$update_record_state" != started ]] && ! update_write_record committed; then
+      # #1990: a resumed update is rolled back from here, and that says the rest.
+      [[ "$update_rollback_armed" != 1 ]] ||
+        fail_with failure retry "The update's files were committed, but its record could not be written, so Orbit's services were not changed."
       fail_with failure retry "The update's files were committed, but its record could not be written, so Orbit's services were not changed; nothing was undone. Run the update again."
     fi
     # #1987: from here until healthy, any end of the run rolls the update back.
