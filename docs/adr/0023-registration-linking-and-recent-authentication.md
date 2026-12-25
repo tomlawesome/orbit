@@ -147,7 +147,7 @@ window is deleted; the transfer calls this instead).
   to the provider with `max_age=0`. The callback branch verifies the ID token
   as today and additionally requires an `auth_time` claim no older than
   **60 s** (`clockTolerance` 5 s). It then sets a sealed proof cookie
-  (`__Secure-orbit-step-up`, audience `step-up-proof`, bound to session id
+  (`__Host-orbit-step-up`, audience `step-up-proof`, bound to session id
   and intent, **120 s** TTL) and returns the browser to the action. The
   action consumes and clears the proof (revised at build, 2026-09-09: the
   proof is also recorded server-side under a `jti` sealed inside it, in
@@ -177,7 +177,7 @@ window is deleted; the transfer calls this instead).
   unless at least one usable method remains — a credential, or an identity
   while `ORBIT_AUTH_OIDC=true`. Audit `identity_unlinked`, `password_removed`.
 - `GET /api/auth/methods` lists the caller's own methods: `local: { set:
-  boolean, changedAt }` and `oidc: [{ id, issuer, linkedAt, lastLoginAt }]`.
+  boolean, changedAt }` and `oidc: [{ id, issuer, linkedAt, lastLoginAt, current }]`.
   Never another user's.
 
 ### 7. Sessions and revocation

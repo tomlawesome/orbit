@@ -31,7 +31,7 @@ import { linkIdentity } from "@/server/local-credentials";
  * This is also the route nothing in `web/` fetches — the provider calls it,
  * so a scan of what the front end requests does not see it. It is the
  * operator-registered redirect URI, it is `OIDC_CALLBACK_PATH` in the config
- * contract, and the transaction cookie is scoped to exactly this path.
+ * contract. The transaction cookie is read here and nowhere else.
  */
 function callbackFailure(error: unknown, config: AuthConfig, event: ApiEvent): Response {
   /* No usable encryption key (#1405): a refused sign-in, logged as one, not

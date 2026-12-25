@@ -2,8 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /*
  * API-R1 (#2151): `registerNode` loads five modules together before its first
- * log line and outside any `try`. When one cannot be loaded the process exits 1
- * and says nothing. A boot module that cannot be loaded is logged by
+ * log line. When one cannot be loaded the process exits 1, and one line in the
+ * log must say why. A boot module that cannot be loaded is logged by
  * `start()` in src/server/http/mount.ts, and must stay logged exactly once.
  */
 
