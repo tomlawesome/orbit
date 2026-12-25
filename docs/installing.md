@@ -19,10 +19,11 @@ what each script promises.
 - About 4 GiB of free memory for the malware scanner, on top of Orbit and
   its database.
 - The install folder must be on a disk that can make hard links. A normal
-  Linux disk can; FAT and exFAT drives and some network shares cannot. So
-  must the backup folder, which is `backups/` in the install folder unless
-  `ORBIT_BACKUP_DIR` names another. To move an existing install to another disk, see
+  Linux disk can; FAT and exFAT drives and some network shares cannot. To
+  move an existing install to another disk, see
   [Moving or renaming the deployment folder](operating.md#moving-or-renaming-the-deployment-folder).
+  The backup folder must be on such a disk too. It is `backups/` in the
+  install folder unless `ORBIT_BACKUP_DIR` names another.
 
 Your reverse proxy must accept uploads a little larger than Orbit's document
 limit. The limit is 50 MiB by default, and an administrator can change it

@@ -214,6 +214,9 @@ Orbit installer: nothing is left for the update to finish. To see why Orbit is n
 Orbit installer:   bash scripts/repair.sh --check
 ```
 
+If the installer could not stop Orbit, or could not tell, the last lines say
+`but it is not ready` and `Orbit may still be running.` instead.
+
 Run Repair as the lines say: it shows why Orbit is not starting and can
 start it. You may also run the update again later: it is an ordinary update
 and starts from a fresh backup.
@@ -252,7 +255,9 @@ Update to v0.3.4 first, then to v0.3.6.`
 
 To step through, install the release it names (pin it with its version tag,
 for example `ORBIT_VERSION=v0.3.4 ./update.sh`), check `/api/health`, then run the update
-again for the next release. Each stop repeats the check, so a long way back
+again for the next release. When the release it names cannot itself be updated
+straight to the one you are installing, the message ends `then run the update
+again from this folder: it names the next release to update to.` Each stop repeats the check, so a long way back
 takes a few steps. An install whose `.env-orbit` records an applied
 digest (`ORBIT_CONFIG_APPLIED_DIGEST`) but no `ORBIT_CONFIG_APPLIED_VERSION`, or
 is on a version that is not a stable release, is refused with a line saying so
@@ -286,7 +291,8 @@ and then asks it.
 An update that fails puts the old version back by itself (see
 [Update](#update); one that carries on an earlier run's update asks first);
 there is nothing to do by hand. You need this section
-only when that rollback could not finish. Orbit is then left stopped, and
+only when that rollback could not finish. Orbit is then left stopped (the
+lines say `Orbit may still be running.` if it could not be), and
 the installer's last lines say what could not be put back, what stands, and
 the one command to run, for example:
 
