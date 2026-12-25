@@ -98,10 +98,8 @@ const people = {
 
 /** @type {import("@sveltejs/kit").Handle} */
 let handle;
-/** @type {typeof import("../../web/src/lib/server/archive-slot.js")} */
+/** @type {typeof import("../../src/server/http/archive-slot.ts")} */
 let slot;
-/** @type {Record<string, (event: unknown) => Promise<Response>>} */
-let posts;
 /** @type {typeof import("orbit/lib/app-error").AppError} */
 let AppError;
 
@@ -123,13 +121,13 @@ beforeAll(async () => {
   process.env.DOCUMENT_KEK = "00".repeat(32);
   (await import("orbit/server/documents/config")).resetDocumentConfigForTests();
   ({ handle } = await import("../../web/src/hooks.server.js"));
-  slot = await import("../../web/src/lib/server/archive-slot.js");
+  await import("orbit/server/http/mount");
+  slot = await import("../../src/server/http/archive-slot.ts");
   ({ AppError } = await import("orbit/lib/app-error"));
-  posts = {
-    [PREVIEW]: (await import("../../web/src/routes/api/portable-archives/preview/+server.js")).POST,
-    [IMPORT]: (await import("../../web/src/routes/api/portable-archives/import/+server.js")).POST,
-    [EXPORT]: (await import("../../web/src/routes/api/households/[householdId]/portable-archives/+server.js")).POST,
-  };
+  // The routes the engine loads on demand, loaded here so no test waits on a cold import.
+  await import("../../src/server/http/routes/portable-archives/preview.ts");
+  await import("../../src/server/http/routes/portable-archives/import.ts");
+  await import("../../src/server/http/routes/households/[householdId]/portable-archives.ts");
 }, COLD_IMPORT_TIMEOUT_MS);
 
 afterAll(async () => {
@@ -182,7 +180,7 @@ function eventFor(route, who, body, contentType) {
     route: { id: route },
     url: new URL(`http://orbit.invalid${path}`),
     params: { householdId: HOUSEHOLD },
-    request: new Request(`http://orbit.invalid${path}`, { method: "POST", headers: { "content-type": contentType }, body, duplex: "half" }),
+    request: new Request(`http://orbit.invalid${path}`, { method: "POST", headers: { "content-type": contentType, cookie: `orbit-session=${who}` }, body, duplex: "half" }),
     isDataRequest: false,
     locals: {},
     fetch: vi.fn(),
@@ -190,10 +188,13 @@ function eventFor(route, who, body, contentType) {
   };
 }
 
-/** The pipeline as production runs it: hooks `handle`, then the route as `resolve`. */
+/** Kit is not asked for an archive route: the engine answers it (#1326). */
+const notKit = () => { throw new Error("the engine answers this path, not Kit"); };
+
+/** The pipeline as production runs it: hooks `handle`, and behind it the engine's own route. */
 function run(route, who, body, contentType) {
   const event = eventFor(route, who, body, contentType);
-  return handle({ event, resolve: (resolved) => posts[route](resolved) });
+  return handle({ event, resolve: notKit });
 }
 
 /** Whole, valid request bytes for `route`. */

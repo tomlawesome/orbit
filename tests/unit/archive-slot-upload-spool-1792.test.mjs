@@ -69,7 +69,7 @@ vi.mock("orbit/server/key-state", async (importOriginal) => ({ ...(await importO
 vi.mock("orbit/server/upload-limit", () => ({ readEffectiveUploadLimit: async () => 50 * MIB }));
 vi.mock("orbit/lib/auth/recent-auth", () => ({ requireRecentAuthentication: mocks.requireRecentAuthentication }));
 // Counts each request's ask for the slot. A request that finds the slot held joins the queue inside that same call, so the count tells the test who is queued.
-vi.mock("../../web/src/lib/server/archive-slot.js", async (importOriginal) => {
+vi.mock("../../src/server/http/archive-slot.ts", async (importOriginal) => {
   const real = await importOriginal();
   return { ...real, awaitArchiveSlot: (...args) => { mocks.slotWaitCalls.push(mocks.slotWaitCalls.length + 1); return real.awaitArchiveSlot(...args); } };
 });
@@ -107,8 +107,6 @@ const ENVIRONMENT = ["DOCUMENTS_ROOT", "DOCUMENTS_QUARANTINE_ROOT", "DOCUMENT_KE
 let handle;
 /** @type {any} */
 let slot;
-/** @type {Record<string, (event: unknown) => Promise<Response>>} */
-let posts;
 /** @type {typeof import("orbit/lib/app-error").AppError} */
 let AppError;
 /** @type {() => number} */
@@ -137,14 +135,14 @@ beforeAll(async () => {
   process.env.DOCUMENT_KEK = "00".repeat(32);
   (await import("orbit/server/documents/config")).resetDocumentConfigForTests();
   ({ handle } = await import("../../web/src/hooks.server.js"));
-  slot = await import("../../web/src/lib/server/archive-slot.js");
-  ({ archiveBodyLimit } = await import("../../web/src/lib/server/body-limit.js"));
+  await import("orbit/server/http/mount");
+  slot = await import("../../src/server/http/archive-slot.ts");
+  ({ archiveBodyLimit } = await import("../../src/server/http/body-limit.ts"));
   ({ AppError } = await import("orbit/lib/app-error"));
-  posts = {
-    [PREVIEW]: (await import("../../web/src/routes/api/portable-archives/preview/+server.js")).POST,
-    [IMPORT]: (await import("../../web/src/routes/api/portable-archives/import/+server.js")).POST,
-    [EXPORT]: (await import("../../web/src/routes/api/households/[householdId]/portable-archives/+server.js")).POST,
-  };
+  // The routes the engine loads on demand, loaded here so no test waits on a cold import.
+  await import("../../src/server/http/routes/portable-archives/preview.ts");
+  await import("../../src/server/http/routes/portable-archives/import.ts");
+  await import("../../src/server/http/routes/households/[householdId]/portable-archives.ts");
 }, COLD_IMPORT_TIMEOUT_MS);
 
 afterAll(async () => {
@@ -268,7 +266,7 @@ function eventFor(route, who, household, body, contentType, headers = {}) {
     route: { id: route },
     url: new URL(`http://orbit.invalid${path}`),
     params: { householdId: household },
-    request: new Request(`http://orbit.invalid${path}`, { method: "POST", headers: { "content-type": contentType, ...headers }, body, duplex: "half" }),
+    request: new Request(`http://orbit.invalid${path}`, { method: "POST", headers: { "content-type": contentType, cookie: `orbit-session=${who}`, ...headers }, body, duplex: "half" }),
     isDataRequest: false,
     locals: {},
     fetch: vi.fn(),
@@ -276,10 +274,13 @@ function eventFor(route, who, household, body, contentType, headers = {}) {
   };
 }
 
-/** The pipeline as production runs it: hooks `handle`, then the route as `resolve`. */
+/** Kit is not asked for an archive route: the engine answers it (#1326). */
+const notKit = () => { throw new Error("the engine answers this path, not Kit"); };
+
+/** The pipeline as production runs it: hooks `handle`, and behind it the engine's own route. */
 function run(route, who, household, body, contentType, headers) {
   const event = eventFor(route, who, household, body, contentType, headers);
-  return handle({ event, resolve: (resolved) => posts[route](resolved) });
+  return handle({ event, resolve: notKit });
 }
 
 /** Whole, valid request bytes for `route` in `household`, and where the file part's content starts. */
@@ -614,7 +615,7 @@ describe("L6: the spool preflight is asked for the declared length", () => {
     script.end();
     const event = eventFor(PREVIEW, "owner-1", HOUSEHOLD_A, script.body, request.contentType);
     expect(event.request.headers.get("content-length"), "the request declares no length").toBeNull();
-    const response = await handle({ event, resolve: (resolved) => posts[PREVIEW](resolved) });
+    const response = await handle({ event, resolve: notKit });
     expect(response.status).toBe(200);
     expect(mocks.spoolPortableArchiveUpload).toHaveBeenCalledTimes(1);
     expect(mocks.spoolPortableArchiveUpload.mock.calls[0][1]).toBe(archiveBodyLimit());
@@ -661,6 +662,11 @@ describe("L8: the hooks' stall watch covers the spool", () => {
     fakeClock();
     const samples = [];
     const held = await heldAfterFields(PREVIEW, "owner-1", HOUSEHOLD_A, 256);
+    // The stall clock starts once the route waits for more bytes. Advancing before that leaves it short of 30 s, and nothing below moves the clock again.
+    await until(() => {
+      samples.push(slot.archiveSlotHeld());
+      return spoolFiles().length === 1;
+    }, "the spool file exists when the body stalls");
     for (let elapsed = 0; elapsed < 31_000; elapsed += 500) {
       samples.push(slot.archiveSlotHeld());
       await vi.advanceTimersByTimeAsync(500);

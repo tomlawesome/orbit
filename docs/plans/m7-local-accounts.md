@@ -27,9 +27,8 @@ Verified in the tree at `b879a60` (dev, 2026-09-09):
   (`src/lib/auth/provision.ts:82-131`). The note's migration 0027 is not
   needed. "Claimed" means "the authority row exists".
 - **The API moved.** The Next `src/app/api` tree is gone (#735); routes are
-  SvelteKit handlers under `web/src/routes/api/**` importing the engine as
-  `orbit/...` (ADR-0018). The `api` / `read` / `write` wrappers in
-  `web/src/lib/server/api.js` supply the error envelope, session and CSRF.
+  the engine's own handlers under `src/server/http/routes/**` (ADR-0035). The
+  `api` / `read` / `write` wrappers in `src/server/http/wrap.ts` supply the error envelope, session and CSRF.
 - **#263 shipped a 15 minute freshness window for transfer**
   (`TRANSFER_FRESH_SESSION_SECONDS`, `src/server/admin-repository.ts:17`).
   Ruling 5 says no window ships; slice 7 replaces it. Flagged as a
@@ -132,7 +131,7 @@ gains `INSTANCE_BOOTSTRAP_LOCK_KEY = "orbit:first-administrator"`.
 | `src/lib/auth/provision.ts` | Loses the auto-admin line; gains `{ bootstrap }` and the `link_required` collision refusal and the collision-safe email refresh. |
 | `src/lib/auth/errors.ts`, `src/lib/logger.ts`, `src/server/admin-operations.ts` | Closed vocabularies extended exactly as ADR-0023 §8 lists. |
 | `src/cli/orbit.ts` | `auth recovery-link` (ADR-0022 §5). |
-| `web/src/routes/api/auth/**` | New handlers listed in 2.4. |
+| `src/server/http/routes/auth/**` | New handlers listed in 2.4. |
 | `web/src/lib/flight/*`, `web/src/lib/arrival/*`, `web/src/routes/setup/[token]/`, `web/src/routes/settings/+page.svelte`, `web/src/routes/administration/+page.svelte` | UI (2.7). |
 
 ### 2.4 Routes
@@ -300,7 +299,7 @@ on the final one of each.
 Shared files several slices touch (expect reconciliation, not conflict-free
 merges): `src/lib/auth/errors.ts`, `src/lib/logger.ts`,
 `src/server/admin-operations.ts` (`actionLabels`),
-`web/src/routes/api/auth/callback/+server.js`, `src/lib/auth/crypto.ts`.
+`src/server/http/routes/auth/callback.ts`, `src/lib/auth/crypto.ts`.
 Slice 5 lands the callback's kind switch; 7 and 10 add branches to it.
 
 ### Slice 1 — Config: optional OIDC
@@ -311,9 +310,9 @@ Slice 5 lands the callback's kind switch; 7 and 10 add branches to it.
 - **Touches:** `src/lib/env.ts`, `src/lib/config-contract.ts`,
   `scripts/configure.sh`, `scripts/configuration.sh`, `.env-orbit.example`,
   `src/lib/auth/oidc.ts` (take `config.oidc`),
-  `web/src/routes/api/auth/availability/+server.js` (`methods`; `claimed`
+  `src/server/http/routes/auth/availability.ts` (`methods`; `claimed`
   arrives in slice 5 as `false` until then — return `claimed: true` for now
-  so the door behaves as today), `web/src/routes/api/auth/{login,logout,callback}`
+  so the door behaves as today), `src/server/http/routes/auth/{login,logout,callback}`
   (`auth_not_configured` when `oidc` is null).
 - **Done when:** `configure.sh --check` and `evaluateReadiness` agree on a
   local-only fixture, an OIDC fixture, and a fixture with the key `false`
@@ -380,10 +379,10 @@ Slice 5 lands the callback's kind switch; 7 and 10 add branches to it.
   `printClaimNotice` last in `registerNode`), `src/lib/auth/crypto.ts`
   (`sealProof`/`openProof`, transaction `bootstrap` field),
   `src/lib/auth/provision.ts`, `src/lib/auth/errors.ts`, `src/lib/logger.ts`,
-  `src/server/admin-operations.ts`, `web/src/routes/api/auth/bootstrap/claim/+server.js`,
-  `web/src/routes/api/auth/login/+server.js`,
-  `web/src/routes/api/auth/callback/+server.js` (kind switch),
-  `web/src/routes/api/auth/availability/+server.js` (`claimed`),
+  `src/server/admin-operations.ts`, `src/server/http/routes/auth/bootstrap/claim.ts`,
+  `src/server/http/routes/auth/login.ts`,
+  `src/server/http/routes/auth/callback.ts` (kind switch),
+  `src/server/http/routes/auth/availability.ts` (`claimed`),
   `tests/e2e/support/bootstrap.ts` and the five specs' helper swap.
 - **Done when:** with no claim cookie `GET /api/auth/login` answers 403
   `bootstrap_required` and `users` stays empty; a wrong claim answers
@@ -405,8 +404,8 @@ Slice 5 lands the callback's kind switch; 7 and 10 add branches to it.
   local users sign in with generic, timed-alike failures and persisted
   backoff.
 - **Touches:** `src/server/local-credentials.ts` (`createLocalUser`,
-  `verifyCredential`, backoff), `web/src/routes/api/auth/bootstrap/local/+server.js`,
-  `web/src/routes/api/auth/local/login/+server.js`, `errors.ts`, `logger.ts`.
+  `verifyCredential`, backoff), `src/server/http/routes/auth/bootstrap/local.ts`,
+  `src/server/http/routes/auth/local/login.ts`, `errors.ts`, `logger.ts`.
 - **Done when:** local bootstrap under a valid claim seats the primary and
   returns a session; unknown email, wrong password, disabled user and
   credential-less user all return the same status and body; the sixth
@@ -425,8 +424,8 @@ Slice 5 lands the callback's kind switch; 7 and 10 add branches to it.
   users; primary transfer uses it and its 15 minute window is deleted.
 - **Touches:** `src/lib/auth/recent-auth.ts`, `src/lib/auth/oidc.ts`
   (`max_age`, `auth_time` rule), `src/lib/auth/crypto.ts` (step-up
-  transaction fields), `web/src/routes/api/auth/step-up/start/+server.js`,
-  `callback/+server.js` (step-up branch), `src/server/admin-repository.ts`
+  transaction fields), `src/server/http/routes/auth/step-up/start.ts`,
+  `callback.ts` (step-up branch), `src/server/admin-repository.ts`
   (`transferPrimaryAdministrator` takes the proof; constant removed),
   `web/src/routes/api/admin/primary/+server.js`, `tests/oidc/server.mjs`
   (honour `max_age=0` and emit `auth_time`; a switch to emit a stale one).
@@ -450,10 +449,10 @@ Slice 5 lands the callback's kind switch; 7 and 10 add branches to it.
   `src/server/local-credentials/setup-mail.ts` and
   `src/server/local-credentials/mail.ts` (the mail and its words, sent
   through `src/server/invitations/send.ts`'s bounded
-  `sendBoundedMail`), `web/src/routes/api/admin/users/+server.js`
-  (POST), `web/src/routes/api/admin/users/[userId]/setup-link/+server.js`,
-  `web/src/routes/api/auth/local/setup/+server.js`,
-  `web/src/routes/api/auth/local/password/+server.js`, `admin-operations.ts`
+  `sendBoundedMail`), `src/server/http/routes/admin/users.ts`
+  (POST), `src/server/http/routes/admin/users/[userId]/setup-link.ts`,
+  `src/server/http/routes/auth/local/setup.ts`,
+  `src/server/http/routes/auth/local/password.ts`, `admin-operations.ts`
   labels.
 - **Done when:** POST creates a user with no credential and emails the
   setup link to that address with the administrator's chosen lifetime
@@ -487,9 +486,9 @@ Slice 5 lands the callback's kind switch; 7 and 10 add branches to it.
 - **Outcome:** a signed-in user sees their methods, links OIDC, removes
   either method while one remains.
 - **Touches:** `src/server/local-credentials.ts` (`listMethods`,
-  `unlinkLocal`, `unlinkIdentity`), `web/src/routes/api/auth/methods/+server.js`,
-  `.../methods/local/+server.js`, `.../methods/oidc/[identityId]/+server.js`,
-  `web/src/routes/api/auth/link/oidc/start/+server.js`, `callback/+server.js`
+  `unlinkLocal`, `unlinkIdentity`), `src/server/http/routes/auth/methods.ts`,
+  `.../methods/local.ts`, `.../methods/oidc/[identityId].ts`,
+  `src/server/http/routes/auth/link/oidc/start.ts`, `callback.ts`
   (link branch), `crypto.ts` (`linkUserId`).
 - **Done when:** link inserts an identity for the session's user; linking a
   subject already linked elsewhere is `link_exists`; unlinking the last

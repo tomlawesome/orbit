@@ -64,7 +64,7 @@ function post(body) {
 }
 
 async function route() {
-  const { POST } = await import("../../web/src/routes/api/workspace/commands/+server.js");
+  const { POST } = await import("../../src/server/http/routes/workspace/commands.ts");
   return POST;
 }
 
@@ -164,8 +164,9 @@ describe("POST /api/workspace/commands with dryRun (ADR-0034 decision 3, amended
   });
 
   it("answers the same verdict from the fixture branch, without a session or the engine", async () => {
-    vi.stubEnv("ORBIT_FIXTURES", "1");
-    const POST = await route();
+    const handler = await route();
+    const { harness } = await import("../../web/src/lib/server/fixture-routes.js");
+    const POST = (event) => handler(event, (seen) => harness({ id: "/api/workspace/commands", method: "POST" }, seen));
 
     const refused = await POST(post({ ...upsert({ title: "  " }), dryRun: true }));
     expect(refused.status).toBe(200);

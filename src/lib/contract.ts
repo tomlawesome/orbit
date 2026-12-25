@@ -19,6 +19,7 @@ import type { DocumentHealth as EngineDocumentHealth } from "@/server/document-h
 import type { AlreadyHeld as EngineAlreadyHeld, DocumentSummary as EngineDocumentSummary, ItemDocumentSummary as EngineItemDocumentSummary } from "@/server/document-repository";
 import type { KekRotationStatus } from "@/server/documents/rotation-status";
 import type { requestHouseholdDeletion } from "@/server/household-lifecycle";
+import type { ApiCookies as EngineApiCookies, ApiEvent as EngineApiEvent, ApiHarness as EngineApiHarness } from "@/server/http/types";
 import type { InstanceContactSettings } from "@/server/instance-contact";
 import type { HouseholdInvitation } from "@/server/invitations";
 import type { ItemDocumentInspectionResult } from "@/server/item-document-inspection";
@@ -178,3 +179,9 @@ export type ProviderRemoval = Wire<ProviderLinkRemoval>;
 
 /** The signed-in session a page's load holds. It never crosses as JSON, so it keeps its Dates. */
 export type AuthenticatedSession = EngineSession;
+
+/* ---- The engine's own front door (#1326): what the canned answers are handed ---- */
+
+export type ApiCookies = EngineApiCookies;
+export type ApiEvent = EngineApiEvent;
+export type ApiHarness = EngineApiHarness;

@@ -9,7 +9,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ listSessions: vi.fn() }));
 
 vi.mock("orbit/lib/auth/session", () => ({ listSessions: mocks.listSessions }));
-vi.mock("$lib/server/api.js", () => ({
+vi.mock("orbit/server/http/wrap", () => ({
   read: (/** @type {Function} */ handler) => (/** @type {unknown} */ event) =>
     handler(event, { id: "s-current", user: { id: "u1" } }),
 }));
@@ -29,7 +29,7 @@ describe("GET /api/auth/sessions viaProvider (#1444)", () => {
 
   it("is true for a provider session and false for a password one, per row", async () => {
     mocks.listSessions.mockResolvedValue([row("s-current", false), row("s-other", true)]);
-    const { GET } = await import("../../web/src/routes/api/auth/sessions/+server.js");
+    const { GET } = await import("../../src/server/http/routes/auth/sessions.ts");
     const body = await (await GET(/** @type {any} */ ({}))).json();
     const byId = Object.fromEntries(body.sessions.map((/** @type {any} */ one) => [one.id, one]));
     expect(byId["s-current"].viaProvider).toBe(false);
@@ -39,7 +39,7 @@ describe("GET /api/auth/sessions viaProvider (#1444)", () => {
 
   it("is true for the current row when the current session is a provider one", async () => {
     mocks.listSessions.mockResolvedValue([row("s-current", true)]);
-    const { GET } = await import("../../web/src/routes/api/auth/sessions/+server.js");
+    const { GET } = await import("../../src/server/http/routes/auth/sessions.ts");
     const body = await (await GET(/** @type {any} */ ({}))).json();
     expect(body.sessions[0]).toMatchObject({ id: "s-current", current: true, viaProvider: true });
   });

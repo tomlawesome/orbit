@@ -48,7 +48,7 @@ describe("GET /api/system-status (#863)", () => {
       lastCheck: { scan: "ready", application: "ready" },
     });
 
-    const { GET } = await import("../../web/src/routes/api/system-status/+server.js");
+    const { GET } = await import("../../src/server/http/routes/system-status.ts");
     const response = await GET(event);
     const body = await response.json();
 
@@ -67,7 +67,7 @@ describe("GET /api/system-status (#863)", () => {
     const { AuthError } = await import("orbit/lib/auth/errors");
     mocks.requireSession.mockRejectedValue(new AuthError("session_required", "A valid session is required", 401));
 
-    const { GET } = await import("../../web/src/routes/api/system-status/+server.js");
+    const { GET } = await import("../../src/server/http/routes/system-status.ts");
     const response = await GET(event);
     const body = await response.json();
 
@@ -81,7 +81,7 @@ describe("GET /api/system-status (#863)", () => {
     const { MaintenanceActiveError } = await import("orbit/lib/errors");
     mocks.assertOutsideMaintenance.mockRejectedValue(new MaintenanceActiveError(null));
 
-    const { GET } = await import("../../web/src/routes/api/system-status/+server.js");
+    const { GET } = await import("../../src/server/http/routes/system-status.ts");
     const response = await GET(event);
 
     expect(response.status).toBe(503);
@@ -93,8 +93,9 @@ describe("GET /api/system-status (#863)", () => {
     vi.stubEnv("ORBIT_FIXTURES", "1");
     mocks.requireSession.mockResolvedValue({ user: { id: "u-1" } });
 
-    const { GET } = await import("../../web/src/routes/api/system-status/+server.js");
-    const response = await GET(event);
+    const { GET } = await import("../../src/server/http/routes/system-status.ts");
+    const { harness } = await import("../../web/src/lib/server/fixture-routes.js");
+    const response = await GET(event, (seen) => harness({ id: "/api/system-status", method: "GET" }, seen));
     const body = await response.json();
 
     expect(body.status.handle).toBe("degraded");

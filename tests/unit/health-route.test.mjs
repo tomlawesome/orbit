@@ -27,7 +27,7 @@ describe("GET /api/health", () => {
   it("answers exactly status, service and timestamp for a ready instance, at 200", async () => {
     mocks.getPublicReadiness.mockResolvedValue({ status: "ready" });
 
-    const { GET } = await import("../../web/src/routes/api/health/+server.js");
+    const { GET } = await import("../../src/server/http/routes/health.ts");
     const response = await GET();
     const body = await response.json();
 
@@ -42,7 +42,7 @@ describe("GET /api/health", () => {
   it("answers maintenance at 200, not 503 (ADR-0013: closed on purpose is healthy)", async () => {
     mocks.getPublicReadiness.mockResolvedValue({ status: "maintenance" });
 
-    const { GET } = await import("../../web/src/routes/api/health/+server.js");
+    const { GET } = await import("../../src/server/http/routes/health.ts");
     const response = await GET();
     const body = await response.json();
 
@@ -53,7 +53,7 @@ describe("GET /api/health", () => {
   it("answers degraded at 503, with the same three fields and no phase (criterion 4)", async () => {
     mocks.getPublicReadiness.mockResolvedValue({ status: "degraded" });
 
-    const { GET } = await import("../../web/src/routes/api/health/+server.js");
+    const { GET } = await import("../../src/server/http/routes/health.ts");
     const response = await GET();
     const body = await response.json();
 
@@ -65,7 +65,7 @@ describe("GET /api/health", () => {
   it("never caches", async () => {
     mocks.getPublicReadiness.mockResolvedValue({ status: "ready" });
 
-    const { GET } = await import("../../web/src/routes/api/health/+server.js");
+    const { GET } = await import("../../src/server/http/routes/health.ts");
     const response = await GET();
 
     expect(response.headers.get("cache-control")).toBe("no-store");

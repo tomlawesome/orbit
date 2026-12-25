@@ -104,7 +104,7 @@ ENV HOST=0.0.0.0
 # adapter-node's server-wide request body limit (#1285). Its 512K default
 # refused every document over 512 KB. Infinity turns it off, adapter-node's
 # documented way to leave the check to the app: the request pipeline holds
-# each route to its own limit (web/src/lib/server/body-limit.js), and the
+# each route to its own limit (src/server/http/body-limit.ts), and the
 # archive routes' limit follows the household quota in the configuration
 # (#1390), which a fixed value here cannot.
 ENV BODY_SIZE_LIMIT=Infinity

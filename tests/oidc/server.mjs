@@ -279,4 +279,5 @@ const server = createServer({ key: readFileSync(keyPath), cert: readFileSync(cer
   return responseJson(response, 404, { error: "not_found" });
 });
 
-server.listen(4443, "0.0.0.0", () => console.log(`Orbit disposable OIDC provider listening on ${issuer}`));
+/* The browser tests run this in a container of its own and keep the defaults; an integration test runs it on a free loopback port. */
+server.listen(Number(process.env.TEST_OIDC_PORT ?? 4443), process.env.TEST_OIDC_HOST ?? "0.0.0.0", () => console.log(`Orbit disposable OIDC provider listening on ${issuer}`));

@@ -58,7 +58,10 @@ export const floors = {
   // functions raised to 68 on the batch-b -> dev MR's HEADROOM check: batch-b
   // 7a4afc93 plus the #1774 export-job unit tests measured 68.06 (lines 67.89),
   // locally the way `fast` runs (2026-12-07)
-  "src/server": { statements: 61, branches: 56, functions: 68, lines: 67 },
+  // statements raised to 66 on the API move's first slice 65c5506cd (#1326):
+  // measured 66.16, src/ and tests/unit/ locally in ten merged parts, Docker
+  // off (2026-12-23; the HEADROOM check)
+  "src/server": { statements: 66, branches: 56, functions: 68, lines: 67 },
   // measured on `dev` 230e6396, pipeline 3049, job `fast` 39963, 2026-10-27
   // kept as a sub-floor because it already had its own 75% statements
   // floor; floors only go up
@@ -70,5 +73,9 @@ export const floors = {
   // way, 2026-11-04 (functions 75.91): the batch's other lanes added web/src
   // code; the 76 never reached `dev`, so this is the starting value, not a
   // lowering (as #1540)
-  "web/src": { statements: 76, branches: 71, functions: 75, lines: 79 },
+  // raised on the API move's first five slices f57824d35 (#1326): the route
+  // files left web/src for src/server. Measured 81.74, 77.13, 81.90 and 84.97,
+  // src/ and tests/unit/ locally in ten merged parts, Docker off (2026-12-24;
+  // the HEADROOM check); set about a point under, as other work shares it
+  "web/src": { statements: 80, branches: 76, functions: 80, lines: 83 },
 };

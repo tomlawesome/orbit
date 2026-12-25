@@ -24,6 +24,8 @@ const mocks = vi.hoisted(() => ({
   readEffectiveMaintenance: vi.fn(),
   getKeyState: vi.fn(),
 }));
+/** The stand-ins for the archive routes, by the number a request carries in `x-test-stand-in`. */
+const standIns = vi.hoisted(() => new Map());
 
 vi.mock("orbit/lib/auth/session", () => ({ readSession: mocks.readSession }));
 vi.mock("orbit/lib/env", () => ({ getAuthConfig: mocks.getAuthConfig }));
@@ -31,16 +33,26 @@ vi.mock("orbit/server/workspace-repository", () => ({ hasOnwardHousehold: mocks.
 vi.mock("orbit/server/maintenance", () => ({ readEffectiveMaintenance: mocks.readEffectiveMaintenance }));
 vi.mock("orbit/server/key-state", () => ({ getKeyState: mocks.getKeyState }));
 vi.mock("orbit/server/upload-limit", () => ({ readEffectiveUploadLimit: async () => 50 * MIB }));
+/* The engine answers the archive routes (#1326), so a stand-in for one goes behind
+   its entry in the engine's own route table; every other entry stays real. */
+vi.mock("orbit/server/http/routes", async (importOriginal) => {
+  const { routes } = await importOriginal();
+  const archive = ["/api/portable-archives/preview", "/api/portable-archives/import", "/api/households/[householdId]/portable-archives"];
+  const POST = (event) => standIns.get(event.request.headers.get("x-test-stand-in"))(event);
+  return { routes: routes.map((route) => (archive.includes(route.id) ? { ...route, load: async () => ({ POST }) } : route)) };
+});
 vi.mock("orbit/lib/logger", () => ({ log: { warn: vi.fn(), info: vi.fn(), error: vi.fn() } }));
 
 const PREVIEW = "/api/portable-archives/preview";
 const IMPORT = "/api/portable-archives/import";
 const EXPORT = "/api/households/[householdId]/portable-archives";
 const SLOT_ROUTES = [PREVIEW, IMPORT, EXPORT];
+/** A stand-in for a route Kit answers itself: the engine has none of that name (#1326). */
+const ORDINARY = "/api/stand-in";
 
 const administrator = { user: { id: "admin-1", isInstanceAdmin: true }, activeHouseholdId: "household-1" };
 
-/** @type {typeof import("../../web/src/lib/server/archive-slot.js")} */
+/** @type {typeof import("../../src/server/http/archive-slot.ts")} */
 let slot;
 /** kit's own `redirect`, which throws a Redirect; kit is web's dependency, not the root's, so by its path under web/. */
 let redirect;
@@ -159,9 +171,22 @@ function readingResolver(status = 200) {
   });
 }
 
+/**
+ * The hook, with `resolve` where the route answers: behind the engine's route
+ * for an archive route, Kit's own `resolve` for any other. The number travels
+ * as a header, because the request is replaced on its way and several run at once.
+ */
+function drive({ event, resolve }) {
+  if (!SLOT_ROUTES.includes(event.route.id)) return handle({ event, resolve });
+  const number = String(standIns.size + 1);
+  standIns.set(number, resolve);
+  event.request.headers.set("x-test-stand-in", number);
+  return handle({ event, resolve: () => { throw new Error("the engine answers this path, not Kit"); } });
+}
+
 /** Starts a handle and tracks it so a failing test cannot leave it hanging. */
 function begin(event, resolve) {
-  const promise = handle({ event, resolve });
+  const promise = drive({ event, resolve });
   started.push(promise.catch(() => {}));
   return promise;
 }
@@ -172,7 +197,7 @@ const entered = (resolve) => until("resolve to have been called", holds(() => ex
 /** The slot is free: an archive request now runs its route and is not refused. */
 async function expectSlotFree(route = PREVIEW) {
   const resolve = readingResolver();
-  const response = await handle({ event: eventFor(route), resolve });
+  const response = await drive({ event: eventFor(route), resolve });
   expect(response.status).toBe(200);
   expect(resolve).toHaveBeenCalledTimes(1);
 }
@@ -191,7 +216,8 @@ async function expectBusy(response) {
 describe("hooks.server handle and the one-archive-at-a-time slot (#1316)", () => {
   beforeAll(async () => {
     ({ handle } = await import("../../web/src/hooks.server.js"));
-    slot = await import("../../web/src/lib/server/archive-slot.js");
+    await import("orbit/server/http/mount");
+    slot = await import("../../src/server/http/archive-slot.ts");
     ({ redirect } = await import("../../web/node_modules/@sveltejs/kit/src/exports/index.js"));
   }, COLD_IMPORT_TIMEOUT_MS);
 
@@ -199,6 +225,7 @@ describe("hooks.server handle and the one-archive-at-a-time slot (#1316)", () =>
     delete process.env.ORBIT_FIXTURES;
     gates = [];
     started = [];
+    standIns.clear();
     for (const mock of Object.values(mocks)) mock.mockReset();
     mocks.getKeyState.mockReturnValue({ verdict: "usable", heldKeyId: "a".repeat(24) });
     mocks.readEffectiveMaintenance.mockResolvedValue({ effectivelyActive: false, expectedEndAt: null });
@@ -219,7 +246,7 @@ describe("hooks.server handle and the one-archive-at-a-time slot (#1316)", () =>
 
       for (const route of SLOT_ROUTES) {
         const second = claimingResolver();
-        const refused = await handle({ event: eventFor(route), resolve: second.resolve });
+        const refused = await drive({ event: eventFor(route), resolve: second.resolve });
         await expectBusy(refused);
         expect(second.work.ran).toBe(false);
       }
@@ -249,7 +276,7 @@ describe("hooks.server handle and the one-archive-at-a-time slot (#1316)", () =>
       }, { highWaterMark: 0 });
       const event = eventFor(PREVIEW, { body });
       const second = claimingResolver();
-      const refused = await handle({ event, resolve: second.resolve });
+      const refused = await drive({ event, resolve: second.resolve });
 
       await expectBusy(refused);
       expect(second.work.ran).toBe(false);
@@ -275,10 +302,10 @@ describe("hooks.server handle and the one-archive-at-a-time slot (#1316)", () =>
      (archive-slot-role-check.test.mjs; #1792 T-F10). */
   describe("the body-limit step in front of an archive route", () => {
     it.each(SLOT_ROUTES)("when the body-limit step refuses a declared body one byte over the archive limit to %s with a 413", async (route) => {
-      const { archiveBodyLimit } = await import("../../web/src/lib/server/body-limit.js");
+      const { archiveBodyLimit } = await import("../../src/server/http/body-limit.ts");
       const resolve = readingResolver();
       const event = eventFor(route, { headers: { "content-length": String(archiveBodyLimit() + 1) } });
-      const response = await handle({ event, resolve });
+      const response = await drive({ event, resolve });
       expect(response.status).toBe(413);
       expect(resolve).not.toHaveBeenCalled();
       expect(slot.archiveSlotHeld()).toBe(false);
@@ -298,7 +325,7 @@ describe("hooks.server handle and the one-archive-at-a-time slot (#1316)", () =>
       const { body, stats } = countingUpload(ORDINARY_BYTES);
       const resolve = vi.fn(async () => new Response("no", { status: 403 }));
 
-      const response = await handle({ event: eventFor("/api/admin/contact", { body }), resolve });
+      const response = await drive({ event: eventFor(ORDINARY, { body }), resolve });
 
       expect(response.status).toBe(403);
       expect(resolve).toHaveBeenCalledTimes(1);
@@ -309,7 +336,7 @@ describe("hooks.server handle and the one-archive-at-a-time slot (#1316)", () =>
       const { body, stats } = countingUpload(ARCHIVE_BYTES);
       const resolve = vi.fn(async () => new Response("down", { status: 503 }));
 
-      const response = await handle({ event: eventFor(PREVIEW, { body }), resolve });
+      const response = await drive({ event: eventFor(PREVIEW, { body }), resolve });
 
       expect(response.status).toBe(503);
       expect(resolve).toHaveBeenCalledTimes(1);
@@ -328,14 +355,14 @@ describe("hooks.server handle and the one-archive-at-a-time slot (#1316)", () =>
       ["a thrown error", () => { throw new Error("the route fell over before it read anything"); }],
     ];
 
-    it.each(THROWERS.flatMap(([name, thrower]) => ["/api/admin/contact", PREVIEW].map((route) => [name, route, thrower])))(
+    it.each(THROWERS.flatMap(([name, thrower]) => [ORDINARY, PREVIEW].map((route) => [name, route, thrower])))(
       "%s on %s, body unread: the whole upload is read away and thrown out",
       async (_name, route, thrower) => {
         const total = bytesFor(route);
         const { body, stats } = countingUpload(total);
         const resolve = vi.fn(async () => { thrower(); });
 
-        const outcome = await handle({ event: eventFor(route, { body }), resolve }).then(() => null, (error) => ({ error }));
+        const outcome = await drive({ event: eventFor(route, { body }), resolve }).then(() => null, (error) => ({ error }));
 
         expect(resolve).toHaveBeenCalledTimes(1);
         expect(outcome, "the throw reaches the caller (kit turns it into the response)").not.toBeNull();
@@ -344,7 +371,7 @@ describe("hooks.server handle and the one-archive-at-a-time slot (#1316)", () =>
       },
     );
 
-    it.each(["/api/admin/contact", PREVIEW])("%s: a route that reads the body itself gets no error and its own response back", async (route) => {
+    it.each([ORDINARY, PREVIEW])("%s: a route that reads the body itself gets no error and its own response back", async (route) => {
       const total = bytesFor(route);
       const { body, stats } = countingUpload(total);
       const resolve = vi.fn(async (event) => {
@@ -352,7 +379,7 @@ describe("hooks.server handle and the one-archive-at-a-time slot (#1316)", () =>
         return new Response("done", { status: 200 });
       });
 
-      const response = await handle({ event: eventFor(route, { body }), resolve });
+      const response = await drive({ event: eventFor(route, { body }), resolve });
 
       expect(response.status).toBe(200);
       expect(await response.text()).toBe("done");
@@ -378,7 +405,7 @@ describe("hooks.server handle and the one-archive-at-a-time slot (#1316)", () =>
         return new Response("accepted", { status: 202 });
       });
 
-      const response = await handle({ event: eventFor("/api/admin/contact", { body }), resolve });
+      const response = await drive({ event: eventFor(ORDINARY, { body }), resolve });
 
       expect(response.status).toBe(202);
       await until("the request finished", () => finished);
@@ -391,7 +418,7 @@ describe("hooks.server handle and the one-archive-at-a-time slot (#1316)", () =>
       const event = eventFor("/home", { body: null, method: "GET" });
       expect(event.request.body).toBeNull();
 
-      const response = await handle({ event, resolve });
+      const response = await drive({ event, resolve });
 
       expect(response.status).toBe(200);
       expect(resolve).toHaveBeenCalledTimes(1);
@@ -400,13 +427,13 @@ describe("hooks.server handle and the one-archive-at-a-time slot (#1316)", () =>
   });
 
   describe("every other route", () => {
-    it.each(["/api/admin/contact", "/home"])("%s is unaffected while the slot is held", async (route) => {
+    it.each([ORDINARY, "/home"])("%s is unaffected while the slot is held", async (route) => {
       const first = gatedResolver();
       begin(eventFor(PREVIEW), first.resolve);
       await entered(first.resolve);
 
       const other = vi.fn(async () => new Response("fine", { status: 200 }));
-      const response = await handle({ event: eventFor(route), resolve: other });
+      const response = await drive({ event: eventFor(route), resolve: other });
 
       expect(response.status).toBe(200);
       expect(other).toHaveBeenCalledTimes(1);
@@ -428,7 +455,7 @@ describe("hooks.server handle and the one-archive-at-a-time slot (#1316)", () =>
       for (const route of [PREVIEW, IMPORT]) {
         const { body } = countingUpload(256 * 1024);
         const second = claimingResolver();
-        const refused = await handle({ event: eventFor(route, { body, headers: { "content-type": MULTIPART } }), resolve: second.resolve });
+        const refused = await drive({ event: eventFor(route, { body, headers: { "content-type": MULTIPART } }), resolve: second.resolve });
         await expectBusy(refused);
         expect(second.work.ran).toBe(false);
       }
@@ -437,10 +464,10 @@ describe("hooks.server handle and the one-archive-at-a-time slot (#1316)", () =>
     });
 
     it.each([PREVIEW, IMPORT])("answers 413 request_too_large to a declared Content-Length over archiveBodyLimit() on %s", async (route) => {
-      const { archiveBodyLimit } = await import("../../web/src/lib/server/body-limit.js");
+      const { archiveBodyLimit } = await import("../../src/server/http/body-limit.ts");
       const resolve = vi.fn(async () => new Response("ran"));
       const event = eventFor(route, { headers: { "content-type": MULTIPART, "content-length": String(archiveBodyLimit() + 1) } });
-      const response = await handle({ event, resolve });
+      const response = await drive({ event, resolve });
       expect(response.status).toBe(413);
       expect((await response.json()).error.code).toBe("request_too_large");
       expect(resolve).not.toHaveBeenCalled();

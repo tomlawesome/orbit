@@ -72,7 +72,7 @@ function event() {
 }
 
 async function post() {
-  const { POST } = await import("../../web/src/routes/api/auth/local/login/new-password/+server.js");
+  const { POST } = await import("../../src/server/http/routes/auth/local/login/new-password.ts");
   return POST(event());
 }
 

@@ -301,7 +301,9 @@ their row in **People** and press **Send a new setup link**. The form says
 where it goes ("Goes to … Any older link stops working."). Set the days, type
 your password if asked, and press **send the link**. It asks for the same
 proof as any other sensitive action. Sending a new link cancels any earlier one
-for that user. A setup link also signs the person
+for that user. Nobody but the primary administrator can send one for the
+primary administrator's own account (see [Recovering the primary
+administrator](#recovering-the-primary-administrator)). A setup link also signs the person
 in without waiting for an approval email, so it is the way in for someone
 whose approval mail is not arriving (see [Every password sign-in is approved
 by email](authentication.md#every-password-sign-in-is-approved-by-email)).

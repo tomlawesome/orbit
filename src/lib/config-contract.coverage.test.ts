@@ -137,6 +137,10 @@ const PLATFORM_KEYS = new Set([
   "ORBIT_VERSION",
   "ORBIT_CHANNEL",
   "ORBIT_REVISION",
+  // The archive upload's stall limit (#1326). Only tests shorten it. It was
+  // read in web/, which this scan does not cover, until the upload helper
+  // moved into the engine; it has never been offered to operators.
+  "ORBIT_ARCHIVE_BODY_STALL_MS",
 ]);
 
 // Walks all of src/ (#2128).

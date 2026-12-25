@@ -36,7 +36,7 @@ vi.mock("orbit/lib/auth/crypto", async (importOriginal) => ({
 vi.mock("orbit/lib/auth/cookies", () => ({ setTransactionCookie: mocks.setTransactionCookie }));
 vi.mock("orbit/server/key-state", () => ({ assertKeyUsable: mocks.assertKeyUsable, noteRefusedSignIn: vi.fn() }));
 
-const { POST } = await import("../../web/src/routes/api/auth/step-up/start/+server.js");
+const { POST } = await import("../../src/server/http/routes/auth/step-up/start.ts");
 const { csrfTokenForSession } = await import("orbit/lib/auth/session");
 const { AuthError } = await import("orbit/lib/auth/errors");
 const { stepUpIntents } = await import("orbit/lib/auth/recent-auth");
