@@ -679,6 +679,9 @@ chunks:kit:
       scripts/install.backups.test.mjs
       scripts/install.interrupts-journal.test.mjs
       scripts/install.rollback.test.mjs
+      scripts/install.update-backup-1985.test.mjs
+      scripts/install.update-measure-1986.test.mjs
+      scripts/install.update-measure-stall-2033.test.mjs
       EOF
     - *chunk_node_run
   artifacts:
@@ -697,11 +700,8 @@ chunks:kit:
   script:
     - |
       cat > .chunk-vitest <<'EOF'
-      scripts/install.update-backup-1985.test.mjs
       scripts/install.update-backups-mount-2007.test.mjs
       scripts/install.update-gate-1987.test.mjs
-      scripts/install.update-measure-1986.test.mjs
-      scripts/install.update-measure-stall-2033.test.mjs
       scripts/install.update-owner-2014.test.mjs
       scripts/install.update-path.test.mjs
       scripts/install.update-plan-1984.test.mjs

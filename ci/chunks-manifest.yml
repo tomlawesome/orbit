@@ -1104,7 +1104,7 @@ chunks:
     tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils]
     release: true
     always: false
-  # 7 files, ~6.3 min wall
+  # 10 files, ~9.2 min wall (7 files measured ~6.3 min; 3 moved in from install-update-prepare, ai/orbit#2177)
   "test:node:install-undo":
     tests:
       paths:
@@ -1115,6 +1115,9 @@ chunks:
         - "scripts/install.backups.test.mjs"
         - "scripts/install.interrupts-journal.test.mjs"
         - "scripts/install.rollback.test.mjs"
+        - "scripts/install.update-backup-1985.test.mjs"
+        - "scripts/install.update-measure-1986.test.mjs"
+        - "scripts/install.update-measure-stall-2033.test.mjs"
     inputs:
       paths:
         - ".env-orbit.example"
@@ -1248,15 +1251,12 @@ chunks:
     tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils]
     release: true
     always: false
-  # 13 files, ~9.6 min wall
+  # 11 files, ~9.3 min wall (14 files measured ~12.5 min; 3 moved to install-undo, ai/orbit#2177)
   "test:node:install-update-prepare":
     tests:
       paths:
-        - "scripts/install.update-backup-1985.test.mjs"
         - "scripts/install.update-backups-mount-2007.test.mjs"
         - "scripts/install.update-gate-1987.test.mjs"
-        - "scripts/install.update-measure-1986.test.mjs"
-        - "scripts/install.update-measure-stall-2033.test.mjs"
         - "scripts/install.update-owner-2014.test.mjs"
         - "scripts/install.update-path.test.mjs"
         - "scripts/install.update-plan-1984.test.mjs"
@@ -1300,11 +1300,8 @@ chunks:
         - "scripts/install-update-1987-fixture.mjs"
         - "scripts/install-update-1988-fixture.mjs"
         - "scripts/install.sh"
-        - "scripts/install.update-backup-1985.test.mjs"
         - "scripts/install.update-backups-mount-2007.test.mjs"
         - "scripts/install.update-gate-1987.test.mjs"
-        - "scripts/install.update-measure-1986.test.mjs"
-        - "scripts/install.update-measure-stall-2033.test.mjs"
         - "scripts/install.update-owner-2014.test.mjs"
         - "scripts/install.update-path.test.mjs"
         - "scripts/install.update-plan-1984.test.mjs"
