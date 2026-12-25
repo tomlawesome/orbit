@@ -235,7 +235,7 @@ export function renderPasswordChangedMail(context: PasswordChangedMailContext): 
   const subject = "Your Orbit password was changed";
   const lines = [
     `The password for your Orbit account${where} was changed.`,
-    "Every device that was using the account was signed out.",
+    "Only the device that set the new password is signed in now. Every other one was signed out.",
   ];
   const unexpected = [
     "If this was not you, reset your password again from the sign-in page,",
@@ -245,7 +245,7 @@ export function renderPasswordChangedMail(context: PasswordChangedMailContext): 
   const text = [`Hello ${given},`, "", ...lines, "", ...unexpected, "", householdLine(host), ""].join("\n");
   return renderMail({
     subject,
-    preheader: "Every device was signed out.",
+    preheader: "Every other device was signed out.",
     headline: subject,
     body: [`Hello ${given},`, ...lines],
     footer: [unexpected.join(" "), householdLine(host)],
