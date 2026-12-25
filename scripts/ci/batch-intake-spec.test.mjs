@@ -236,6 +236,8 @@ describe.skipIf(SKIP)("#1720/#1776 merge requests into a batch run the static ch
       // #2128: `chunks:kit`, from the chunks template, can only be in the child pipeline, never in a merge request's own.
       const adds = rules.filter((r) => r.when !== "never");
       if (adds.length > 0 && adds.every((r) => r.if === '$CI_PIPELINE_SOURCE == "parent_pipeline"')) continue;
+      // #2160: `release-record-policy` is switched off by its include's input, which leaves `"off" == "on"` in an all-`&&` rule: never true.
+      if (adds.length > 0 && adds.every((r) => String(r.if).split(" && ").includes('"off" == "on"') && !String(r.if).includes("||"))) continue;
       const stop = rules.findIndex((r) => r.when === "never" && /\$BATCH_INTAKE\s*==\s*"true"/.test(String(r.if ?? "")));
       const firstAdd = rules.findIndex((r) => r.when !== "never");
       if (stop === -1 || (firstAdd !== -1 && firstAdd < stop)) bad.push(name);
