@@ -20,9 +20,12 @@ const DAY = 24 * HOUR;
 
 function fixture() {
   let now = 0;
-  const attempts = createAddressAttempts({ now: () => now });
+  /** Every call of `onEvent`, with exactly the arguments it was given. */
+  const events: unknown[][] = [];
+  const attempts = createAddressAttempts({ now: () => now, onEvent: (...args: unknown[]) => { events.push(args); } } as Parameters<typeof createAddressAttempts>[0]);
   return {
     attempts,
+    events,
     at: (time: number) => { now = time; },
     advance: (by: number) => { now += by; },
     now: () => now,
@@ -306,5 +309,122 @@ describe("the store is bounded, and drops the least live first (#2173)", () => {
     f.advance(DAY + MINUTE);
     for (let count = 0; count < 4; count += 1) fail(f.attempts, "a");
     expect(admitted(f.attempts, "a")).toBe(true);
+  });
+});
+
+describe("when every key is banned, or every key has an attempt in progress (#2173)", () => {
+  const LIMIT = 4096;
+
+  it("4096 banned keys and one more failing key: size stays 4096 and the ban that was ending soonest is gone", () => {
+    const f = fixture();
+    const keys = Array.from({ length: LIMIT }, (_, index) => `banned-${index}`);
+    /* One failure each per round, rounds ten minutes apart: key 0 is banned first, so its ban ends first. */
+    for (let round = 0; round < 100; round += 1) {
+      for (const key of keys) {
+        f.advance(1);
+        fail(f.attempts, key);
+      }
+      if (round < 99) f.advance(10 * MINUTE);
+    }
+    expect(f.attempts.size).toBe(LIMIT);
+    expect(f.attempts.bannedCount).toBe(LIMIT);
+
+    f.advance(1);
+    fail(f.attempts, "one-more");
+    expect(f.attempts.size).toBe(LIMIT);
+    expect(f.attempts.begin("banned-1")).toBeNull();
+    expect(admitted(f.attempts, "banned-0")).toBe(true);
+  });
+
+  it("4096 keys all with an attempt in progress: an attempt from a new key goes ahead, and nothing is stored for it", () => {
+    const f = fixture();
+    const held = Array.from({ length: LIMIT }, (_, index) => f.attempts.begin(`busy-${index}`));
+    expect(held.every((place) => place !== null)).toBe(true);
+    expect(f.attempts.size).toBe(LIMIT);
+
+    const extra = f.attempts.begin("new-key");
+    expect(extra).not.toBeNull();
+    extra?.failed();
+    expect(f.attempts.size).toBe(LIMIT);
+    held.forEach((place) => place?.release());
+  });
+});
+
+describe("what is forgotten with no key touched again: sweep() (#2173)", () => {
+  it("a key with one failure is still held at 23 hours and gone after a sweep at 24 hours and 1 second", () => {
+    const f = fixture();
+    fail(f.attempts, "a");
+    f.at(23 * HOUR);
+    f.attempts.sweep();
+    expect(f.attempts.size).toBe(1);
+    f.at(DAY + SECOND);
+    f.attempts.sweep();
+    expect(f.attempts.size).toBe(0);
+  });
+
+  it("a banned key is held one second before its ban ends and gone after a sweep one second past it", () => {
+    const f = fixture();
+    ban(f, "a");
+    const banEnd = f.now() + DAY;
+    f.at(banEnd - SECOND);
+    f.attempts.sweep();
+    expect(f.attempts.size).toBe(1);
+    expect(f.attempts.bannedCount).toBe(1);
+    f.at(banEnd + SECOND);
+    f.attempts.sweep();
+    expect(f.attempts.size).toBe(0);
+    expect(f.attempts.bannedCount).toBe(0);
+  });
+
+  it("a sweep keeps what is still live: a key that failed an hour ago and one with an attempt in progress", () => {
+    const f = fixture();
+    fail(f.attempts, "recent");
+    const open = f.attempts.begin("open");
+    f.advance(HOUR);
+    f.attempts.sweep();
+    expect(f.attempts.size).toBe(2);
+    open?.release();
+  });
+});
+
+describe("what the store reports: onEvent (#2173)", () => {
+  const LIMIT = 4096;
+
+  it("ban_started comes exactly once, at the 100th failure, and carries nothing else", () => {
+    const f = fixture();
+    for (let count = 0; count < 99; count += 1) {
+      fail(f.attempts, "a");
+      f.advance(10 * MINUTE);
+    }
+    expect(f.events).toEqual([]);
+    fail(f.attempts, "a");
+    expect(f.events).toEqual([["ban_started"]]);
+    f.advance(HOUR);
+    admitted(f.attempts, "a");
+    expect(f.events).toEqual([["ban_started"]]);
+  });
+
+  it("entry_evicted comes when a key with a live count is pushed out for room, and carries nothing else", () => {
+    const f = fixture();
+    for (let count = 0; count < LIMIT; count += 1) {
+      f.advance(1);
+      fail(f.attempts, `key-${count}`);
+    }
+    expect(f.events).toEqual([]);
+    f.advance(1);
+    fail(f.attempts, "one-more");
+    expect(f.events).toEqual([["entry_evicted"]]);
+  });
+
+  it("entry_evicted does not come when only an expired entry is cleared for room", () => {
+    const f = fixture();
+    for (let count = 0; count < LIMIT; count += 1) {
+      f.advance(1);
+      fail(f.attempts, `key-${count}`);
+    }
+    f.advance(DAY + MINUTE);
+    fail(f.attempts, "one-more");
+    expect(f.events).toEqual([]);
+    expect(f.attempts.size).toBeLessThanOrEqual(LIMIT);
   });
 });
