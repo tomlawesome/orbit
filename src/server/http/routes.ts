@@ -40,6 +40,7 @@ export const routes: ApiRoute[] = [
   { id: "/api/auth/local/login/pending", load: () => import("./routes/auth/local/login/pending") },
   { id: "/api/auth/local/login/resend", load: () => import("./routes/auth/local/login/resend") },
   { id: "/api/auth/local/password", load: () => import("./routes/auth/local/password") },
+  { id: "/api/auth/local/reset", load: () => import("./routes/auth/local/reset") },
   { id: "/api/auth/local/setup", load: () => import("./routes/auth/local/setup") },
   { id: "/api/auth/login", load: () => import("./routes/auth/login") },
   { id: "/api/auth/logout", load: () => import("./routes/auth/logout") },
