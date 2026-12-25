@@ -1,4 +1,4 @@
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
 import { getDb } from "@/db";
 import { auditLog, householdInvitations, instanceMaintenance, maintenanceUpdates, maintenanceWindows, memberships, sessions } from "@/db/schema";
@@ -19,6 +19,7 @@ import {
   type IntegrationFixture,
   type IntegrationSession,
 } from "./support/fixtures";
+import { until } from "../../scripts/test-wait.mjs";
 import { callRoute, callRouteForSession, loadRoute } from "./support/request-event";
 
 const { GET: readInvitations, POST: sendInvitation, DELETE: withdrawInvitation } = await loadRoute(
@@ -632,6 +633,69 @@ describe("invitation mail to one address is spaced out (#2151 API-R6)", () => {
     } finally {
       await second.cleanup();
       await first.cleanup();
+    }
+  }, 60_000);
+
+  it("recording that mail never left and an owner withdrawing the same invitation both finish, neither is rolled back", async () => {
+    const fixture = await createIntegrationFixture("invitation-spacing-withdraw-race");
+    let release: () => void = () => undefined;
+    const go = new Promise<void>((resolve) => { release = resolve; });
+    let holderPid = 0;
+    let holder: Promise<void> | undefined;
+    try {
+      const owner = await fixture.session("owner");
+      const address = fixture.users.outsider.email;
+
+      /* Another connection takes the household row and keeps it while the
+         send records its outcome; it then withdraws the invitation, as an
+         owner's withdrawal does, once the send is waiting on that row. */
+      const mailer = {
+        async sendEmail(): Promise<void> {
+          const locked = Promise.withResolvers<void>();
+          holder = getDb().transaction(async (transaction) => {
+            await transaction.execute(sql`select id from households where id = ${fixture.household.id} for update`);
+            holderPid = Number(((await transaction.execute(sql`select pg_backend_pid() as pid`))[0] as { pid: number }).pid);
+            locked.resolve();
+            await go;
+            await transaction.update(householdInvitations)
+              .set({ revokedAt: new Date(), revokedByUserId: owner.userId })
+              .where(and(eq(householdInvitations.householdId, fixture.household.id), isNull(householdInvitations.revokedAt)));
+          });
+          holder.catch(() => undefined);
+          await locked.promise;
+          throw Object.assign(new Error("550 mailbox refused"), { responseCode: 550, code: "EENVELOPE" });
+        },
+      };
+
+      const sending = sendHouseholdInvitation(owner.userId, fixture.household.id, address, { mailer });
+      const sendSettled = sending.then(() => undefined, () => undefined);
+      await until("the recording of the outcome waits on the other connection", async () => {
+        if (holderPid === 0) return false;
+        const rows = await getDb().execute(sql`select count(*)::int as n from pg_stat_activity where datname = current_database() and ${holderPid} = any(pg_blocking_pids(pid))`);
+        return Number((rows[0] as { n: number }).n) > 0;
+      });
+      release();
+
+      const [sent, withdrew] = await Promise.allSettled([sending, holder as Promise<void>]);
+      const failure = (settled: PromiseSettledResult<unknown>) => {
+        if (settled.status === "fulfilled") return "none";
+        const reason = settled.reason as { code?: string; cause?: { code?: string }; message?: string };
+        return `${reason.code ?? reason.cause?.code ?? "error"}: ${reason.message ?? ""}`;
+      };
+      expect(failure(withdrew)).toBe("none");
+      expect(failure(sent)).toBe("none");
+      if (sent.status === "fulfilled") {
+        expect(sent.value.invitation.sentAt).toBeNull();
+        expect(sent.value.invitation.sendError).not.toBeNull();
+      }
+      const [row] = await getDb().select({ revokedAt: householdInvitations.revokedAt }).from(householdInvitations)
+        .where(eq(householdInvitations.householdId, fixture.household.id));
+      expect(row.revokedAt).not.toBeNull();
+      expect(await rowsOf(fixture.household.id, ["invitation_not_sent"])).toHaveLength(1);
+    } finally {
+      release();
+      await Promise.allSettled([holder]);
+      await fixture.cleanup();
     }
   }, 60_000);
 
