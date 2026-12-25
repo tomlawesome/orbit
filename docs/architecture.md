@@ -38,7 +38,7 @@ deferred alternatives are recorded in
 
 | Boundary | Responsibility | Current implementation |
 | --- | --- | --- |
-| API routes | HTTP parsing, session/CSRF enforcement, cache policy, response mapping | `web/src/routes/api` |
+| API routes | HTTP parsing, session/CSRF enforcement, cache policy, response mapping | `src/server/http` (its own front door), with every route in `src/server/http/routes`. See [ADR-0035](adr/0035-engine-serves-its-own-api.md) |
 | Web front end | Every signed-in and signed-out screen | SvelteKit in `web/`, built from the ratified mockups; the Dockerfile builds it as the product's front end. See [ADR-0012](adr/0012-front-end-leaves-react.md) |
 | Authentication | Local password credentials (always available) and optional OIDC discovery/callback, instance-claim validation, provisioning, sessions, recent-authentication step-up | `src/lib/auth`, `src/server/local-credentials.ts` |
 | Domain and workspace | Item, schedule, section, notification and household command contracts | `src/lib`, `src/server/workspace-*` |
@@ -104,7 +104,7 @@ Worker invariants:
 One piece of state is deliberately in memory, not in PostgreSQL: the archive
 slot (#1316). Its core, the holder and the first-come queue, lives in the
 engine (`src/server/archive-slot.ts`, #1774, ADR-0047), so the document worker's
-export job can hold it; `web/src/lib/server/archive-slot.js` keeps the
+export job can hold it; `src/server/http/archive-slot.ts` keeps the
 request-bound parts (the held-request map, the body watchdog, the upload
 lanes). The archive import check or
 import reads the upload in pieces and never holds it whole (#1566): the memory

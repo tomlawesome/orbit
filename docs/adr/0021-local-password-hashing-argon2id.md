@@ -104,7 +104,10 @@ Every Argon2id derivation, hashing or verifying, goes through one in-process
 gate (`src/lib/auth/verification-gate.ts`): at most **2 concurrent
 derivations**, a waiting queue capped at **16**, and a queue wait bound of
 **5 s**. A request refused by the gate fails with the same generic
-`too_many_attempts` the backoff uses. Worst-case transient memory is
+`too_many_attempts` the backoff uses. Callers who have shown proof (a session,
+a live setup link, the claim cookie) go ahead of sign-ins, and take the newest
+waiting sign-in's place when the queue is full (added 2026-12-24); the three
+numbers bound both together. Worst-case transient memory is
 therefore 128 MiB, which a 2 GB host absorbs. ADR-0001 (single instance)
 makes an in-process gate coherent; there is no second node to coordinate
 with.

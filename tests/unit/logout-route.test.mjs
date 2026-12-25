@@ -29,7 +29,7 @@ vi.mock("orbit/lib/auth/session", async (importOriginal) => ({
 vi.mock("orbit/lib/auth/provider-logout", () => ({ providerLogoutFor: mocks.providerLogoutFor }));
 vi.mock("orbit/server/key-state", () => ({ assertKeyUsable: mocks.assertKeyUsable, noteRefusedSignIn: vi.fn() }));
 
-const { POST } = await import("../../web/src/routes/api/auth/logout/+server.js");
+const { POST } = await import("../../src/server/http/routes/auth/logout.ts");
 const { csrfTokenForSession } = await import("orbit/lib/auth/session");
 
 const config = {

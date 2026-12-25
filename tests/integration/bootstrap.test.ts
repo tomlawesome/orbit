@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { inArray } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db";
 import { auditLog, externalIdentities, instanceAuthority, userPreferences, users } from "@/db/schema";
@@ -10,7 +10,9 @@ import {
   hasActiveClaim,
   printClaimNotice,
   setActiveClaimForTests,
+  setBootstrapClockForTests,
 } from "@/lib/auth/bootstrap";
+import { VERIFICATION_MAX_CONCURRENT, VERIFICATION_MAX_QUEUED, verificationGate, type VerificationLane } from "@/lib/auth/verification-gate";
 import { provisionIdentity } from "@/lib/auth/provision";
 import type { VerifiedIdentity } from "@/lib/auth/oidc";
 import { sealProof } from "@/lib/auth/crypto";
@@ -132,6 +134,7 @@ beforeAll(async () => {
    users, so each one hands the next an unclaimed, empty instance. */
 afterEach(async () => {
   setActiveClaimForTests(undefined);
+  setBootstrapClockForTests(undefined);
   const db = getDb();
   await db.delete(instanceAuthority);
   await db.delete(auditLog);
@@ -173,6 +176,24 @@ describe("an unclaimed instance (ADR-0022)", () => {
     expect(response.status).toBe(403);
     expect(await errorCode(response)).toBe("bootstrap_invalid");
     expect(response.headers.get("set-cookie")).toBeNull();
+  });
+
+  it("answers the right code with the cookie while locked, and a wrong code as any other wrong code", async () => {
+    const claim = generateClaim();
+    setActiveClaimForTests(claim);
+    setBootstrapClockForTests(() => 1_000_000);
+    const wrong = await claimRequest("AAAA-BBBB-CCCC");
+    const wrongBody = await wrong.text();
+    for (let attempt = 0; attempt < 5; attempt += 1) await claimRequest("AAAA-BBBB-CCCC");
+
+    const throttled = await claimRequest("AAAA-BBBB-CCCC");
+    expect(throttled.status).toBe(403);
+    expect(await throttled.text()).toBe(wrongBody);
+    expect(throttled.headers.get("set-cookie")).toBeNull();
+
+    const accepted = await claimRequest(claim.display);
+    expect(accepted.status).toBe(200);
+    expect(readSetCookie(accepted, "orbit-claim")).toBeDefined();
   });
 
   it("says so before a code exists, so a restarted instance cannot be claimed with silence", async () => {
@@ -325,6 +346,21 @@ describe("the claim itself", () => {
     expect(await countUsers()).toBe(before);
     expect((await getDb().select({ id: externalIdentities.id }).from(externalIdentities)).length).toBe(identitiesBefore);
   });
+
+  it("keeps a returning identity's stored address and flag when the provider moves it onto an address another account holds", async () => {
+    await provisionIdentity(identity("holder", "held@bootstrap.invalid"), { bootstrap: true });
+    for (const stored of [false, true]) {
+      const returning = identity(`mover-${stored}`);
+      const first = await provisionIdentity(returning);
+      await getDb().update(users).set({ emailVerified: stored }).where(eq(users.id, first.id));
+
+      const again = await provisionIdentity({ ...returning, email: "held@bootstrap.invalid", emailVerified: !stored });
+      expect(again.email).toBe(returning.email);
+      expect(again.emailVerified).toBe(stored);
+      const [row] = await getDb().select({ emailVerified: users.emailVerified }).from(users).where(eq(users.id, first.id));
+      expect(row.emailVerified).toBe(stored);
+    }
+  });
 });
 
 describe("the notice at start-up", () => {
@@ -349,5 +385,61 @@ describe("the notice at start-up", () => {
     await printClaimNotice({ write: (line) => afterClaim.push(line) });
     expect(afterClaim).toEqual([]);
     expect(hasActiveClaim()).toBe(false);
+  });
+});
+
+describe("the claim while the verification gate is full", () => {
+  /** Fills the application gate: 2 running and 16 waiting, each held until released. */
+  function fillGate(lane: VerificationLane) {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const tasks = Array.from({ length: VERIFICATION_MAX_CONCURRENT + VERIFICATION_MAX_QUEUED }, async () =>
+      verificationGate.run(async () => held, lane),
+    );
+    return {
+      done: async () => {
+        release();
+        await Promise.allSettled(tasks);
+      },
+    };
+  }
+
+  let gate: ReturnType<typeof fillGate> | undefined;
+  afterEach(async () => {
+    await gate?.done();
+    gate = undefined;
+  });
+
+  it("answers the right code with 200 and the claim cookie, and a wrong code as bootstrap_invalid", async () => {
+    const claim = generateClaim();
+    setActiveClaimForTests(claim);
+    gate = fillGate("open");
+    expect(verificationGate.waiting).toBe(VERIFICATION_MAX_QUEUED);
+
+    const wrong = await claimRequest("AAAA-BBBB-CCCC");
+    expect(wrong.status).toBe(403);
+    expect(await errorCode(wrong)).toBe("bootstrap_invalid");
+
+    const accepted = await claimRequest(claim.display);
+    expect(accepted.status).toBe(200);
+    expect(readSetCookie(accepted, "orbit-claim")).toBeDefined();
+  });
+
+  it("answers the first-administrator request with 429 too_many_attempts, then 201 once the gate is free", async () => {
+    const cookie = await claimCookieAged(0);
+    const body = { email: "first@bootstrap.invalid", displayName: "First", password: "a-long-enough-bootstrap-password" };
+    // Only callers who have shown proof themselves can keep this one waiting.
+    gate = fillGate("proven");
+
+    const refused = await createFirstAdministratorRequest(body, cookie);
+    expect(refused.status).toBe(429);
+    expect(await errorCode(refused)).toBe("too_many_attempts");
+
+    await gate.done();
+    gate = undefined;
+    const created = await createFirstAdministratorRequest(body, cookie);
+    expect(created.status).toBe(201);
   });
 });

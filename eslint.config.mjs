@@ -116,13 +116,12 @@ export default defineConfig([
   /* ADR-0034 decision 5 (#1325): the seam between the engine and the front
      end is enforced, not promised. Browser code under web/src talks to the
      engine only over the JSON API, so it may not import `orbit/*`; the
-     server side of the front end (the API routes, lib/server, *.server
-     modules and hooks.server) is where the engine is called. Types may
+     server side of the front end (lib/server, *.server modules and
+     hooks.server) is where the engine is called. Types may
      still cross, since they leave nothing behind at run time. */
   {
     files: ["web/src/**/*.{js,ts,svelte}"],
     ignores: [
-      "web/src/routes/api/**",
       "web/src/lib/server/**",
       "web/src/**/*.server.{js,ts}",
       "web/src/hooks.server.{js,ts}",
