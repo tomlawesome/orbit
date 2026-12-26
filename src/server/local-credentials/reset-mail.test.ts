@@ -20,16 +20,16 @@ const RESET = {
 };
 
 /*
- * ADR-0053 §8 ends the changed mail two ways, by the account as it is when the
- * mail is made. The ADR names no context field for it; `administrator` is the
- * one these tests use, and the builder may rename it by changing this line.
+ * ADR-0053 §8 ends the changed mail three ways, by the account as it is when
+ * the mail is made: `wayBack` names who or what can get its owner in again.
  */
 const MEMBER = {
   displayName: "Priya Raman",
   appUrl: "https://orbit.example",
-  administrator: false,
+  wayBack: "sign_in_page" as const,
 };
-const ADMINISTRATOR = { ...MEMBER, administrator: true };
+const ADMINISTRATOR = { ...MEMBER, wayBack: "another_administrator" as const };
+const PRIMARY = { ...MEMBER, wayBack: "server" as const };
 
 /** The text part with every run of white space made one space, so line breaks do not matter. */
 function flat(part: string): string {
@@ -153,19 +153,30 @@ describe("the password changed mail (ADR-0053 §8, reworded 2026-12-26)", () => 
     expect(text).not.toMatch(/recovery link on the server/iu);
   });
 
-  it("ends, for an administrator, without the sign-in page: another administrator, or a recovery link made on the server", () => {
+  it("ends, for an administrator, by sending them to another one", () => {
     const { text, html } = renderPasswordChangedMail(ADMINISTRATOR);
     expect(flat(text)).toContain(
-      "Was that not you? Ask another administrator for a new link now. If there is nobody to ask, make a recovery link on the server.",
+      "Was that not you? Ask another administrator for a new link now.",
     );
     for (const part of [text, html]) {
       expect(part).not.toMatch(/sign-in page/iu);
       expect(part).toMatch(/another administrator/iu);
+      expect(part).not.toMatch(/recovery link/iu);
     }
   });
 
-  it("holds no link that sets a password, for either ending", () => {
-    for (const context of [MEMBER, ADMINISTRATOR]) {
+  it("ends, for the primary administrator, with the server: no other administrator can send them a link", () => {
+    const { text, html } = renderPasswordChangedMail(PRIMARY);
+    expect(flat(text)).toContain("Was that not you? Make a recovery link on the server now.");
+    for (const part of [text, html]) {
+      expect(part).not.toMatch(/sign-in page/iu);
+      expect(part).not.toMatch(/another administrator/iu);
+      expect(part).toMatch(/recovery link/iu);
+    }
+  });
+
+  it("holds no link that sets a password, for any ending", () => {
+    for (const context of [MEMBER, ADMINISTRATOR, PRIMARY]) {
       const { text, html } = renderPasswordChangedMail(context);
       expect(text).not.toContain("/setup/");
       expect(html).not.toContain("/setup/");
@@ -175,7 +186,7 @@ describe("the password changed mail (ADR-0053 §8, reworded 2026-12-26)", () => 
   });
 
   it("no longer uses the first wording", () => {
-    for (const context of [MEMBER, ADMINISTRATOR]) {
+    for (const context of [MEMBER, ADMINISTRATOR, PRIMARY]) {
       const { text, html } = renderPasswordChangedMail(context);
       for (const part of [text, html]) {
         expect(part).not.toMatch(/was changed\.\s*Only the device/iu);
@@ -185,8 +196,8 @@ describe("the password changed mail (ADR-0053 §8, reworded 2026-12-26)", () => 
     }
   });
 
-  it("greets by first name, escapes a hostile name in the html and stays plain ASCII in the text, for both endings", () => {
-    for (const context of [MEMBER, ADMINISTRATOR]) {
+  it("greets by first name, escapes a hostile name in the html and stays plain ASCII in the text, for every ending", () => {
+    for (const context of [MEMBER, ADMINISTRATOR, PRIMARY]) {
       const hostile = renderPasswordChangedMail({ ...context, displayName: "<script>alert(1)</script> Raman" });
       expect(hostile.html).not.toContain("<script>");
       expect(hostile.text).toMatch(PLAIN_ASCII);

@@ -2,7 +2,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db";
-import { credentialSetupTokens, instanceAuthority, localCredentials } from "@/db/schema";
+import { credentialSetupTokens, instanceAuthority, localCredentials, users } from "@/db/schema";
 import { hashPassword } from "@/lib/auth/password";
 import { createLocalUser, verifyCredential } from "@/server/local-credentials";
 import { nextTurn, until } from "../../scripts/test-wait.mjs";
@@ -121,6 +121,25 @@ describe("the notice that a password was changed", () => {
     expect(messages[0].subject).toBe(SUBJECT);
     /* A notice must never be a way to set a password. */
     expect(String(messages[0].text)).not.toMatch(/\/setup\//u);
+  }, 20_000);
+
+  /* Who can get them in again decides the last paragraph (ADR-0053 section 8). */
+  it.each([
+    ["a member", "none", /from the\s+sign-in page now/u],
+    ["an administrator", "flag", /Ask another administrator for a\s+new\s+link now/u],
+    ["the primary administrator", "primary", /Make a recovery link on the\s+server now/u],
+  ] as const)("tells %s the way back that works for them", async (_who, standing, words) => {
+    const who = await account({ password: true });
+    if (standing !== "none") await getDb().update(users).set({ isInstanceAdmin: true }).where(eq(users.id, who.id));
+    if (standing === "primary") {
+      await getDb().delete(instanceAuthority);
+      await getDb().insert(instanceAuthority).values({ primaryUserId: who.id });
+    }
+
+    expect((await use(await link(who.id, "recovery"))).status).toBe(200);
+
+    await until("the notice went", () => messages.length >= 1);
+    expect(String(messages[0].text)).toMatch(words);
   }, 20_000);
 
   it("is not sent for a first password: nothing went for the setup link, and the next change is the only mail", async () => {
