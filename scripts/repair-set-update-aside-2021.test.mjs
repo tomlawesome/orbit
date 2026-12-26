@@ -899,3 +899,31 @@ describe("repair.sh: the set-aside code deletes nothing (#2021 C, source guard)"
     }
   });
 });
+
+// #1990 L7: the deploy lock is taken with a hard link; with a folder, or a link to a folder, in the lock's place the
+// link used to land inside it and the run went on as if it held the lock.
+describe("repair.sh: set-update-aside when the lock's name is a folder, or a link to one (#1990 L7)", () => {
+  const LOCK_NAME = ".orbit-engine.lock";
+  const lockPlacedAs = {
+    "a folder": (targetDir) => {
+      mkdirSync(join(targetDir, LOCK_NAME), { mode: 0o700 });
+      return join(targetDir, LOCK_NAME);
+    },
+    "a link to a folder": (targetDir) => {
+      const elsewhere = join(scratchDir("lock-folder-1990"), "lock-folder");
+      mkdirSync(elsewhere, { mode: 0o700 });
+      symlinkSync(elsewhere, join(targetDir, LOCK_NAME));
+      return elsewhere;
+    },
+  };
+  it.each(Object.keys(lockPlacedAs))("%s: the action fails, nothing moves, and the folder stays empty", (kind) => {
+    const folderInfo = markedFolder({ staging: unfinishedCopy });
+    const folder = lockPlacedAs[kind](folderInfo.targetDir);
+    const before = fullSnapshot(folderInfo.targetDir);
+    const result = dangerous(folderInfo.targetDir, "aside\n");
+    expect(result.stdout, result.stderr).toContain("dangerous result=failed");
+    expect(readdirSync(folder), "nothing is left inside the folder").toEqual([]);
+    expect(fullSnapshot(folderInfo.targetDir), "nothing moved").toEqual(before);
+    expect(existsSync(join(folderInfo.targetDir, ASIDE)), "no set-aside/ was made").toBe(false);
+  });
+});

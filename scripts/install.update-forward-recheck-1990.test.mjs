@@ -15,7 +15,7 @@
 // Choice made here: the line is pinned only as "nothing" and "to do" /
 // "needs doing" (the note gives no exact wording).
 
-import { chmodSync, existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { beforeAll, describe, expect, it, vi } from "vitest";
@@ -219,5 +219,32 @@ describe("install.sh --update, a forward run whose record vanished under the loc
     expectStoppedUntouched(racing, built.dir);
     expect(said(racing).filter((line) => /nothing/iu.test(line) && /(to do|needs doing)/iu.test(line)), "not the nothing-to-do line").toEqual([]);
     expect(existsSync(join(built.datedDir, "update-added.list")), "update-added.list stays").toBe(true);
+  });
+});
+
+// #1990 L7: deploy_lock_take links a file to the lock's name. With a folder, or a link to one, there, the link used to
+// land inside it and the run went on as if it held the lock.
+describe("install.sh --update, a forward run when the lock's name is a folder, or a link to one (#1990 L7)", () => {
+  const lockPlacedAs = {
+    "a folder": (dir) => {
+      mkdirSync(join(dir, ".orbit-engine.lock"), { mode: 0o700 });
+      return join(dir, ".orbit-engine.lock");
+    },
+    "a link to a folder": (dir) => {
+      const elsewhere = join(scratchDir("lock-folder-1990"), "lock-folder");
+      mkdirSync(elsewhere, { mode: 0o700 });
+      symlinkSync(elsewhere, join(dir, ".orbit-engine.lock"));
+      return elsewhere;
+    },
+  };
+  it.each(Object.keys(lockPlacedAs))("%s: the run stops without the lock, changes nothing, and the folder stays empty", (kind) => {
+    const built = REPRESENTATIVE.build();
+    const folder = lockPlacedAs[kind](built.dir);
+    const racing = forwardRacing(built.dir, []);
+    expect(racing.status, racing.stderr || racing.stdout).not.toBe(0);
+    expect(readdirSync(folder), "nothing is left inside the folder").toEqual([]);
+    expect(changesMade(racing), "no container started or stopped, no apply, backup or restore").toEqual([]);
+    expect(forwardWrites(racing), "no step record written").toEqual([]);
+    expect(forwardRecords(built.dir), "no forward record").toEqual([]);
   });
 });

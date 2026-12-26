@@ -138,15 +138,16 @@ function expectNoBlindDelete(result) {
 }
 const SAYS_WAITING_DOES_NOT_HELP = /wait\w*[^.\n]{0,50}\b(not|never|won't|doesn't|cannot|can't|no use|no help)\b|\b(not|never)\b[^.\n]{0,60}\b(by|from|with|after) waiting|will not (clear|go away)|does not clear/iu;
 
+const LOCKS = [
+  ["a link", /link|symbolic|symlink/iu, (targetDir) => {
+    writeFileSync(join(targetDir, "lock-target"), "4242:00000000-0000-4000-8000-000000000000\n", { mode: 0o600 });
+    symlinkSync(join(targetDir, "lock-target"), join(targetDir, LOCK));
+  }],
+  ["a folder", /folder|director/iu, (targetDir) => mkdirSync(join(targetDir, LOCK), { mode: 0o700 })],
+  ["a file this account cannot read", /read|permission|readable/iu, (targetDir) => writeFileSync(join(targetDir, LOCK), "4242:00000000-0000-4000-8000-000000000000\n", { mode: 0o000 })],
+];
+
 describe("repair.sh: restore-transaction and an engine lock that waiting cannot clear (#1990 L2)", () => {
-  const LOCKS = [
-    ["a link", /link|symbolic|symlink/iu, (targetDir) => {
-      writeFileSync(join(targetDir, "lock-target"), "4242:00000000-0000-4000-8000-000000000000\n", { mode: 0o600 });
-      symlinkSync(join(targetDir, "lock-target"), join(targetDir, LOCK));
-    }],
-    ["a folder", /folder|director/iu, (targetDir) => mkdirSync(join(targetDir, LOCK), { mode: 0o700 })],
-    ["a file this account cannot read", /read|permission|readable/iu, (targetDir) => writeFileSync(join(targetDir, LOCK), "4242:00000000-0000-4000-8000-000000000000\n", { mode: 0o000 })],
-  ];
   it.each(LOCKS)("%s: the refusal names that, says waiting does not help, never says Wait, changes nothing", (label, kind, plant) => {
     if (label.includes("cannot read") && process.getuid?.() === 0) return;
     const targetDir = folderWith("an unfinished copy");
@@ -165,6 +166,7 @@ describe("repair.sh: restore-transaction and an engine lock that waiting cannot 
     expect(lines[0]).toContain("Nothing was changed.");
     expect(lines[0]).toContain(LOCK);
     expect(lines[0], "the kind of problem is named").toMatch(kind);
+    if (label.includes("cannot read")) expect(lines[0], "L6: the remedy asks for read and write").toMatch(/readable and writable/u);
     expect(result.stderr, "no Wait").not.toMatch(WAIT);
     expect(lines[0], "waiting is said not to help").toMatch(SAYS_WAITING_DOES_NOT_HELP);
     expect(lines[0], "what the operator checks").toMatch(/check|make sure|look at|inspect|confirm/iu);
@@ -196,5 +198,96 @@ describe("repair.sh: restore-transaction and an engine lock that waiting cannot 
     expect(spawnSync("flock", ["-n", lock, "true"], { stdio: "ignore" }).status, "the lock is held").not.toBe(0);
     const result = runRepair(targetDir, EXECUTE, RUNNING);
     expect(stderrLines(result).filter((line) => line === BUSY), result.stderr).toHaveLength(1);
+  });
+});
+
+// #1990 L5: a signed copy that is not committed is no longer restored while the engine lock is not idle. The
+// answer y is given on the machine channel, as an operator confirms.
+const ANSWER_Y = { ...RUNNING, input: "y\n", env: { ORBIT_REPAIR_PROMPTS: "machine" } };
+const DONE = "execute action=restore-transaction resolves=staging-evidence-present result=done";
+/** A signed copy (rollback/original.whole) whose saved file differs from the live one, so a restore would change it. */
+function signedCopy({ committed = false } = {}) {
+  const targetDir = folderWith("a copy with no completion sign");
+  writeFileSync(join(targetDir, STAGING, "rollback", "original.whole"), "", { mode: 0o600 });
+  if (committed) writeFileSync(join(targetDir, STAGING, "committed"), "");
+  return targetDir;
+}
+const oldLock = (targetDir) => {
+  const old = new Date(Date.now() - 3600_000);
+  utimesSync(join(targetDir, LOCK), old, old);
+};
+const FRESH_LOCK = (targetDir) => writeFileSync(join(targetDir, LOCK), "4242:00000000-0000-4000-8000-000000000000\n", { mode: 0o600 });
+
+describe("repair.sh: a signed, uncommitted copy is not restored while the engine lock is not idle (#1990 L5)", () => {
+  const unreadable = (label) => label.includes("cannot read");
+  const snapshotOf = (targetDir, label) => {
+    if (unreadable(label)) chmodSync(join(targetDir, LOCK), 0o600);
+    const tree = exactTree(targetDir);
+    if (unreadable(label)) chmodSync(join(targetDir, LOCK), 0o000);
+    return tree;
+  };
+  it.each([["a fresh lock a running install holds", /held or was written less than 10 minutes ago/u, FRESH_LOCK], ...LOCKS])(
+    "%s: refused in the existing words, every live file, the staging folder and the lock as before",
+    (label, kind, plant) => {
+      if (unreadable(label) && process.getuid?.() === 0) return;
+      const targetDir = signedCopy();
+      plant(targetDir);
+      const before = snapshotOf(targetDir, label);
+      const result = runRepair(targetDir, EXECUTE, ANSWER_Y);
+      try {
+        expect(result.stdout, result.stderr).toContain(FAILED);
+        expect(result.stdout).not.toContain(DONE);
+        const lines = refusalLines(result);
+        expect(lines, result.stderr).toHaveLength(1);
+        expect(lines[0]).toContain("Nothing was changed.");
+        expect(lines[0]).toMatch(kind);
+        if (label.startsWith("a fresh lock")) expect(lines[0]).toBe(BUSY);
+        expect(snapshotOf(targetDir, label)).toEqual(before);
+      } finally {
+        if (unreadable(label)) chmodSync(join(targetDir, LOCK), 0o600);
+      }
+    },
+  );
+
+  it("a lock more than ten minutes old that a running process holds: refused with the busy words, nothing changed", async () => {
+    const targetDir = signedCopy();
+    FRESH_LOCK(targetDir);
+    oldLock(targetDir);
+    const lock = join(targetDir, LOCK);
+    const holder = spawn("flock", ["--no-fork", lock, "sh", "-c", "echo held; exec sleep infinity"], { stdio: ["ignore", "pipe", "ignore"] });
+    holders.push(holder);
+    await new Promise((resolve) => holder.stdout.once("data", resolve));
+    const before = exactTree(targetDir);
+    const result = runRepair(targetDir, EXECUTE, ANSWER_Y);
+    expect(result.stdout, result.stderr).toContain(FAILED);
+    expect(stderrLines(result).filter((line) => line === BUSY), result.stderr).toHaveLength(1);
+    expect(exactTree(targetDir)).toEqual(before);
+  });
+
+  it("no lock: restored as before (control)", () => {
+    const targetDir = signedCopy();
+    const result = runRepair(targetDir, EXECUTE, ANSWER_Y);
+    expect(result.stdout, result.stderr).toContain(DONE);
+    expect(result.stderr).not.toContain("is held or was written less than 10 minutes ago");
+  });
+
+  it("a lock over ten minutes old with nothing holding it: restored as before (control)", () => {
+    const targetDir = signedCopy();
+    FRESH_LOCK(targetDir);
+    oldLock(targetDir);
+    const result = runRepair(targetDir, EXECUTE, ANSWER_Y);
+    expect(result.stdout, result.stderr).toContain(DONE);
+    expect(result.stderr).not.toContain("is held or was written less than 10 minutes ago");
+  });
+
+  it("a committed copy with a fresh lock: the committed refusal as before, not the lock's (control)", () => {
+    const targetDir = signedCopy({ committed: true });
+    FRESH_LOCK(targetDir);
+    const before = exactTree(targetDir);
+    const result = runRepair(targetDir, EXECUTE, ANSWER_Y);
+    expect(result.stdout, result.stderr).toContain(FAILED);
+    expect(result.stderr).toContain("is marked committed by a completed install");
+    expect(result.stderr).not.toContain("is held or was written less than 10 minutes ago");
+    expect(exactTree(targetDir)).toEqual(before);
   });
 });
