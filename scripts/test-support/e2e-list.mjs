@@ -24,6 +24,10 @@ const CLEAN = Object.fromEntries(
  * a test is `{ project, file, title, text }` in the order Playwright lists them
  * (project order first). `files` are positional file filters, as
  * scripts/test-frontend.sh gives the WebKit sliver.
+ *
+ * `text` has no line number: listings made at the same time share Playwright's
+ * compile cache, and one can print the compiled file's lines. Playwright refuses
+ * two tests of one title in a file, so the name is enough.
  */
 export async function listStackSuite(env = {}, files = []) {
   try {
@@ -37,7 +41,7 @@ export async function listStackSuite(env = {}, files = []) {
       .split("\n")
       .map((line) => /^\s+\[([^\]]+)\] › (\S+?):\d+:\d+ › (.*)$/u.exec(line))
       .filter(Boolean)
-      .map((match) => ({ project: match[1], file: match[2], title: match[3], text: match[0].trim() }));
+      .map((match) => ({ project: match[1], file: match[2], title: match[3], text: `[${match[1]}] › ${match[2]} › ${match[3]}` }));
     return { tests, total: /^Total: (\d+) tests?/mu.exec(stdout)?.[1] };
   } catch (error) {
     return { tests: [], error: `${error.message}\n${error.stderr ?? ""}` };

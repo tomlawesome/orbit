@@ -2,10 +2,9 @@ import { building } from "$app/env";
 import { env } from "$env/dynamic/private";
 import { redirect } from "@sveltejs/kit";
 
-import { isArchiveSlotRequest, watchArchiveBody } from "$lib/server/archive-slot.js";
-import { bodyLimitFor, discardBody, limitRequestBody } from "$lib/server/body-limit.js";
+import { askEngine } from "$lib/server/ask-engine.js";
+import { harness } from "$lib/server/fixture-routes.js";
 import { warmUp } from "$lib/server/warm-up.js";
-import { DOCUMENT_MAX_BYTES_CEILING } from "orbit/server/documents/config";
 
 /**
  * The screens a reader may open without a session (#789).
@@ -65,7 +64,7 @@ const OPEN_ROUTES = new Set([
  *
  * `/` is deliberately not here: a signed-out visitor is not an administrator,
  * and the arrival would only send them to a home that is closed. The API is
- * a separate boundary with its own guard (`web/src/lib/server/api.js`); this
+ * a separate boundary with its own guard (`src/server/http/wrap.ts`); this
  * set is for screens.
  */
 const DOORS = new Set(["/login", "/logout", "/approve/[token]", "/setup/[token]"]);
@@ -74,48 +73,15 @@ const DOORS = new Set(["/login", "/logout", "/approve/[token]", "/setup/[token]"
 let shutdownRegistered = false;
 
 /**
- * Graceful shutdown on SIGTERM (#1583): stop accepting, drain, close the pool,
- * exit. adapter-node does the first two on SIGTERM and then emits
- * `sveltekit:shutdown` on `process`; it never exits itself. The Postgres
- * pool's open sockets then kept the event loop alive until Docker's 10 s grace
- * period ended in SIGKILL (exit 137). Closing the pool is the last step. It is
- * the terminal close, `shutDownDatabase`, not `closeDatabase`: a worker cycle
- * still running when the pool closes would otherwise reopen it on its next
- * query, and the new pool's sockets would hold the process open until Docker
- * kills it. The process leaves on its own once the loop empties, so this does
- * not call `process.exit`. A failed close is logged by code and swallowed: the
- * error's own text can name the database host.
- */
-async function closePoolOnShutdown() {
-  const { log } = await import("orbit/lib/logger");
-  log.info({
-    event: "shutdown.signal",
-    state: "stopping",
-    reason: "signal_received",
-    action: "none",
-    impact: "none",
-  });
-  try {
-    const { shutDownDatabase } = await import("orbit/db");
-    await shutDownDatabase();
-  } catch {
-    log.warn({
-      event: "database.connection",
-      state: "degraded",
-      reason: "unexpected_failure",
-      action: "none",
-      impact: "none",
-    });
-  }
-}
-
-/**
  * Orbit's boot sequence, moved off Next's instrumentation hook (#735).
  *
- * `registerNode` validates startup configuration, reports authentication and
- * scanner readiness, runs migrate-on-boot and starts the five workers — in
- * that strict order, because each step's failure has to fail closed before the
- * next one is reachable. `src/server/boot.test.ts` holds that ordering.
+ * The engine's `start` (src/server/http/mount.ts) runs `registerNode`, then
+ * asks for the About facts in the background, and its `stop` closes the
+ * database once adapter-node has drained. `registerNode` validates startup
+ * configuration, reports authentication and scanner readiness, runs
+ * migrate-on-boot and starts the five workers — in that strict order, because
+ * each step's failure has to fail closed before the next one is reachable.
+ * `src/server/boot.test.ts` holds that ordering.
  *
  * SvelteKit calls `init` once per server process before the first request, so
  * the engine and the HTTP surface now come up in one process at one instant.
@@ -126,7 +92,7 @@ async function closePoolOnShutdown() {
  * so booting there would either fail the build or, worse, migrate whatever
  * database happened to be configured at build time.
  *
- * A `registerNode` rejection exits the process (#717): SvelteKit's own
+ * A rejected `start` exits the process (#717): SvelteKit's own
  * handling of a failed `init` leaves the HTTP server bound and answering
  * `/` at 200 while every dynamic route 500s, which no orchestrator or
  * restart policy reacts to.
@@ -136,12 +102,13 @@ async function closePoolOnShutdown() {
 export async function init() {
   if (building) return;
 
-  const { registerNode } = await import("orbit/server/boot");
+  const mount = await import("orbit/server/http/mount");
   try {
-    await registerNode();
+    await mount.start();
   } catch {
-    /* registerNode has already logged exactly what is wrong and its remedy
-       (#717); this only has to make the process stop. Left running, the
+    /* What is wrong is normally logged before this: by registerNode, with its remedy
+       (#717), or by the engine's start when the boot module could not be
+       loaded. This only has to make the process stop. Left running, the
        Node process kept serving `/` at 200 while every dynamic route
        answered 500 -- indistinguishable from a slow boot to anything that
        did not run `docker compose up --wait`, and `restart: unless-stopped`
@@ -154,14 +121,8 @@ export async function init() {
 
   if (!shutdownRegistered) {
     shutdownRegistered = true;
-    process.on("sveltekit:shutdown", closePoolOnShutdown);
+    process.on("sveltekit:shutdown", mount.stop);
   }
-
-  /* Ask the database and the scanners their versions in the background, so
-     the first About visit after a restart already has them (#1465). Not
-     awaited: start-up does not wait on a sidecar, and a failure here costs
-     nothing but the first visit probing for itself. */
-  void import("orbit/server/about").then(({ warmAboutFacts }) => warmAboutFacts()).catch(() => {});
 
   /* Once the server listens, load every route module and send it three
      requests of its own, so the first reader after a restart does not pay for
@@ -180,78 +141,50 @@ export async function init() {
         "/src/routes/**/+layout.svelte",
       ]),
     );
-    const { log } = await import("orbit/lib/logger");
-    void warmUp({ port, host, loaders, fetch, log }).catch(() => {});
+    void warmUp({ port, host, loaders, fetch, log: mount.log }).catch(() => {});
   }
 }
 
 /**
- * The administrator's upload size limit (#1285), read only for an upload
- * route's request; imported on demand like the workspace read below, so a
- * request with no body never loads the database client here.
+ * What the gates ask before they know who is reading (#1326, ADR-0035): the
+ * key, and maintenance. Null when the engine gave no usable answer, which the
+ * key gate takes for an unusable key. A maintenance read that fails inside the
+ * engine is a different thing: the route answers "open" and logs it, because
+ * an unreachable database is an outage and not a declared window (ADR-0013
+ * decision 6), and the session gate fails closed on it a moment later.
  *
- * @returns {Promise<number>}
+ * @param {import("@sveltejs/kit").RequestEvent} event
+ * @returns {Promise<import("orbit/lib/contract").InstanceState | null>}
  */
-async function readUploadLimit() {
-  /* The fixture harness has no database, so the read could only fail, and
-     bodyLimitFor falls back to the ceiling. It fails slowly, though: each
-     try waits out the driver's reconnect back-off, seconds at a time once a
-     run has sent a few uploads, and the Add form's stage at the pick (#1437)
-     waits behind it. So the harness takes the ceiling without asking. */
-  if (env.ORBIT_FIXTURES === "1") return DOCUMENT_MAX_BYTES_CEILING;
-  const { readEffectiveUploadLimit } = await import("orbit/server/upload-limit");
-  return readEffectiveUploadLimit();
+async function readInstance(event) {
+  const { answer } = await askEngine(event.fetch, "/api/instance/state");
+  /* A usable key always comes with the maintenance answer; without it the
+     maintenance gate would have nothing to close on. */
+  return answer?.key === "usable" && !answer.maintenance ? null : answer;
 }
 
 /**
- * Whether the instance is closed for maintenance, read once per request.
+ * Who is reading, or null. A page wants an answer, not a refusal, so every
+ * failure (no session, auth unconfigured, database unreachable) converges on
+ * the same null: the gate fails closed and tells a stranger nothing about
+ * which it was. The read sets and clears no cookie (ADR-0035 B).
  *
- * A failed read answers "open". Maintenance is a state an operator declared,
- * and an unreachable database is not that state — it is an outage, which
- * ADR-0013 decision 6 keeps distinct — so a request that cannot find out is
- * handled as every request was before this gate existed: the session gate
- * fails closed on the same unreachable database a moment later. Logged,
- * because a screen that cannot tell whether it is closed is worth knowing
- * about even when the answer turns out to be "open".
- *
- * @returns {Promise<{ effectivelyActive: boolean, expectedEndAt: Date | null }>}
+ * @param {import("@sveltejs/kit").RequestEvent} event
+ * @returns {Promise<import("orbit/lib/contract").SessionAnswer | null>}
  */
-async function readMaintenance() {
-  try {
-    const { readEffectiveMaintenance } = await import("orbit/server/maintenance");
-    return await readEffectiveMaintenance();
-  } catch {
-    const { log } = await import("orbit/lib/logger");
-    log.warn({
-      event: "application.error",
-      state: "degraded",
-      reason: "unexpected_failure",
-      action: "check_database",
-      impact: "application_degraded",
-    });
-    return { effectivelyActive: false, expectedEndAt: null };
-  }
+async function readSession(event) {
+  return (await askEngine(event.fetch, "/api/auth/session")).answer;
 }
 
 /**
- * `readSession` rather than `requireSession`: a page wants an answer, not a
- * thrown 401. It returns null for an absent cookie without touching the
- * database, and for an invalid, expired or disabled-user session after one
- * query, which it then cleans up. Every failure — auth unconfigured, database
- * unreachable — converges on the same null, so the gate fails closed and
- * tells a stranger nothing about which it was.
+ * Whether the maintenance screen sent its reader home instead of drawing: a
+ * direct visit just as the engine found nothing closed. It is passed on as it
+ * is, since a 503 made of a redirect is an empty page.
  *
- * @param {import("@sveltejs/kit").Cookies} cookies
- * @returns {Promise<import("orbit/lib/auth/session").AuthenticatedSession | null>}
+ * @param {Response} page
  */
-async function readSessionQuietly(cookies) {
-  try {
-    const { readSession } = await import("orbit/lib/auth/session");
-    const { getAuthConfig } = await import("orbit/lib/env");
-    return await readSession(cookies, getAuthConfig());
-  } catch {
-    return null;
-  }
+function goesElsewhere(page) {
+  return page.status >= 300 && page.status < 400;
 }
 
 /**
@@ -261,14 +194,15 @@ async function readSessionQuietly(cookies) {
  * envelope in `appErrorResponse`, so a page and an API answer agree on when.
  *
  * @param {Response} page
- * @param {{ expectedEndAt: Date | null }} maintenance
+ * @param {{ expectedEndAt: string | null }} maintenance
  */
 function closedForMaintenance(page, maintenance) {
+  if (goesElsewhere(page)) return page;
   const headers = new Headers(page.headers);
   headers.set("cache-control", "no-store");
   headers.delete("etag");
   const secondsRemaining = maintenance.expectedEndAt
-    ? Math.ceil((maintenance.expectedEndAt.getTime() - Date.now()) / 1000)
+    ? Math.ceil((Date.parse(maintenance.expectedEndAt) - Date.now()) / 1000)
     : 0;
   if (secondsRemaining > 0) headers.set("retry-after", String(secondsRemaining));
   return new Response(page.body, { status: 503, headers });
@@ -282,6 +216,7 @@ function closedForMaintenance(page, maintenance) {
  * @param {Response} page
  */
 function closedForKey(page) {
+  if (goesElsewhere(page)) return page;
   const headers = new Headers(page.headers);
   headers.set("cache-control", "no-store");
   headers.delete("etag");
@@ -310,45 +245,6 @@ function neverStored(page) {
 }
 
 /**
- * Whether the reader at `/` is the invited reader's first landing (#481): the
- * one signed-in member the door must still be served to, so the arrival
- * plays once. Presence only -- GET /api/auth/session reads and clears it, and
- * clearing it here would take that landing away. Any failure, auth
- * unconfigured included, answers "not that", which serves nothing new: the
- * session read that follows fails the same way and the door is served anyway.
- *
- * @param {import("@sveltejs/kit").Cookies} cookies
- */
-async function invitedLandingPresent(cookies) {
-  try {
-    const { invitedLandingCookieName } = await import("orbit/server/invitations/cookie");
-    const { getAuthConfig } = await import("orbit/lib/env");
-    return Boolean(cookies.get(invitedLandingCookieName(getAuthConfig())));
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Whether this session already belongs to a household, by the same two tests
- * the gate below uses for every other screen (#840): `activeHouseholdId`, or
- * failing that `hasOnwardHousehold`. A failed membership read answers "no",
- * which serves the door -- the arrival's own decide() then asks again.
- *
- * @param {import("orbit/lib/auth/session").AuthenticatedSession | null} session
- */
-async function belongsSomewhere(session) {
-  if (!session) return false;
-  if (session.activeHouseholdId) return true;
-  try {
-    const { hasOnwardHousehold } = await import("orbit/server/workspace-repository");
-    return await hasOnwardHousehold(session.user.id, session.user.isInstanceAdmin);
-  } catch {
-    return false;
-  }
-}
-
-/**
  * THE FRONT DOOR DECIDES ON THE SERVER (#1252; ADR-0012, amended 2026-10-06).
  *
  * A member who refreshed `/` used to be served the sign-in door and handed on
@@ -358,6 +254,11 @@ async function belongsSomewhere(session) {
  * cookie, a stale one, no household yet, the invited landing, a backend that
  * cannot answer -- is served the door exactly as before, and Arrival.svelte's
  * decide() stays as the fallback.
+ *
+ * The invited landing (#481) is the one signed-in member the door is still
+ * served to, so that the arrival plays: `justJoined` says so. Only a household
+ * known to be there hands a reader on. `hasHousehold` null means the engine
+ * could not tell, and that reader is served the door too.
  *
  * Nothing about the reader goes on `locals` here, so the door's HTML is the
  * same with or without a cookie. Both answers are `no-store`: the same
@@ -369,15 +270,13 @@ async function belongsSomewhere(session) {
  *
  * @param {import("@sveltejs/kit").RequestEvent} event
  * @param {Parameters<import("@sveltejs/kit/hooks").Handle>[0]["resolve"]} resolve
- * @param {import("orbit/lib/auth/session").AuthenticatedSession | null | undefined} session
+ * @param {import("orbit/lib/contract").SessionAnswer | null | undefined} session
  *   already read by the maintenance gate, when it needed one
  */
 async function frontDoor(event, resolve, session) {
-  if (!(await invitedLandingPresent(event.cookies))) {
-    session ??= await readSessionQuietly(event.cookies);
-    if (await belongsSomewhere(session)) {
-      return new Response(null, { status: 303, headers: { location: "/home", "cache-control": "no-store" } });
-    }
+  session ??= await readSession(event);
+  if (session && !session.justJoined && (session.activeHouseholdId || session.hasHousehold === true)) {
+    return new Response(null, { status: 303, headers: { location: "/home", "cache-control": "no-store" } });
   }
   const door = await resolve(event);
   door.headers.set("cache-control", "no-store");
@@ -405,7 +304,7 @@ const GOODBYE_STAGED = {
  * The cut deleted Next's AuthenticationGate along with the rest of `src/app/`
  * and nothing took the job over, so a signed-out stranger could open
  * `/settings`, `/administration` and the rest and read their structure. No
- * records leaked — `web/src/lib/server/api.js` wraps every handler with
+ * records leaked — `src/server/http/wrap.ts` wraps every handler with
  * `requireSession`, so `/api/*` answered 401 throughout — but there was no
  * door either.
  *
@@ -433,59 +332,52 @@ export async function handle({ event, resolve }) {
      database, and no dynamic environment to read. */
   if (building) return resolve(event, event.route.id === "/logout" ? GOODBYE_STAGED : undefined);
 
-  /* ONE ARCHIVE AT A TIME (#1316). The slot itself is claimed by the preview
-     or import route, once its household role check has passed (#1390
-     review, ruling 4), and by the document worker's export job, never by the
-     export POST, which only records the job (#1774, ADR-0047); so a
-     signed-in person with no right to the household never holds it; a
-     preview or import claims it only once its file is spooled to disk
-     (#1792), so the watchdog here now bounds the spool phase, not a held
-     slot. Here a signed-in caller's archive body is only put under the stall
-     watchdog, before the body limit below; without a session the route's
-     own write() answers 401 unread. web/src/lib/server/archive-slot.js has
-     the routes and the reasons. */
-  if (isArchiveSlotRequest(event.route.id, event.request) && await readSessionQuietly(event.cookies)) {
-    replaceRequest(event, watchArchiveBody(event.request));
+  /* THE ENGINE FIRST (#1326, ADR-0035). It answers its own routes, with their
+     body limits, their guards and the drain of an unread body; null is a path
+     it does not have, which carries on below as it always did. The mount is
+     loaded on demand, after the building guard, so prerendering never loads
+     the engine. */
+  const context = {
+    clientAddress: () => event.getClientAddress(),
+    harness: env.ORBIT_FIXTURES === "1" ? harness : undefined,
+  };
+  if (isApiPath(event.url.pathname)) {
+    const mount = await import("orbit/server/http/mount");
+    const answer = await mount.handle(event.request, context);
+    if (answer !== null) return answer;
   }
+
+  if (event.request.body === null) return gated(event, resolve);
+
+  /* The request body limit (#1285), ahead of every other step, for a page or
+     an address nobody serves, and afterwards a drain of what was left unread
+     (#1316). No API route needs either here: the engine does both for its own.
+     Both are the engine's, in src/server/http/router.ts. */
+  const { holdBody, drainUnread } = await import("orbit/server/http/mount");
   try {
+    const held = await holdBody(event.request, event.route.id, context);
+    if (held instanceof Response) return held;
+    replaceRequest(event, held);
     return await gated(event, resolve);
   } finally {
-    drainUnread(event);
+    /* In a `finally`, because a redirect or an error is thrown, not returned. */
+    drainUnread(event.request);
   }
 }
 
 /**
- * Reads away an upload the route answered without reading (#1316).
+ * Whether a path is under /api/, spelled however the client spelled it. The
+ * pathname rather than the route id, because Kit has no route for what the
+ * engine serves. A path that does not decode is nobody's: Kit answers it 400.
  *
- * A route may refuse before it reads: a stale CSRF token, maintenance, the
- * key gate, a signed-out redirect. Node would read such a body away itself
- * once the answer is sent, but adapter-node's early data listener stops it,
- * so the upload sits paused and a browser still sending it never sees the
- * answer -- Firefox reports a network error instead. So the answer goes first
- * and the rest is read and thrown away after it, the same as the 413 and 429.
- *
- * Kit 3's own `setResponse` also drains an unread body after the answer, for
- * every response, including its CSRF 403, which runs before this hook. Neither
- * drain has a byte cap, on purpose: a cap could only stop by cancelling the
- * body, and cancelling destroys the request before the answer is written,
- * which is the Firefox failure this exists to prevent. This one is bounded in
- * time instead: `discardBody` cancels a body that sends no byte for 30 s
- * (#1390). Node's `requestTimeout` no longer bounds either, because the shim
- * turns it off so a slow archive upload can finish (scripts/web-server.mjs);
- * kit's own drain has no stall cut of its own (#1411, U34.5 of #1565).
- *
- * In a `finally`, because a redirect or an error is thrown, not returned. A
- * locked body is left alone: a route is still reading it, in the background
- * or through a clone. A used one has been read to its end. The response is
- * not touched; a route must not hand the unread body on without reading or
- * locking it first (an answer built from `request.body`, or a reader started
- * on a later tick, would find it drained).
- *
- * @param {import("@sveltejs/kit").RequestEvent} event
+ * @param {string} pathname
  */
-function drainUnread(event) {
-  const { body, bodyUsed } = event.request;
-  if (body !== null && !body.locked && !bodyUsed) discardBody(event.request);
+function isApiPath(pathname) {
+  try {
+    return decodeURI(pathname).startsWith("/api/");
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -502,23 +394,13 @@ function replaceRequest(event, request) {
 }
 
 /**
- * Everything `handle` does after the building guard and the archive body watchdog.
+ * Everything `handle` does after the building guard, the engine's own routes
+ * and the body limit.
  *
  * @param {import("@sveltejs/kit").RequestEvent} event
  * @param {Parameters<import("@sveltejs/kit/hooks").Handle>[0]["resolve"]} resolve
  */
 async function gated(event, resolve) {
-  /* Per-route request body limits (#1285), ahead of every other step and for
-     every route, the API included: the image turns adapter-node's own limit
-     off (BODY_SIZE_LIMIT=Infinity, #1390), so this is the one gate and holds
-     each route to its own. web/src/lib/server/body-limit.js has the routes and limits. */
-  if (event.request.body !== null) {
-    const rule = await bodyLimitFor(event.route.id, readUploadLimit);
-    const held = limitRequestBody(event.request, rule);
-    if (held instanceof Response) return held;
-    replaceRequest(event, held);
-  }
-
   /* A null id is a path the router did not match, which belongs to the 404
      screen. Letting it through gates nothing new: route names already ship in
      the client bundle. The API has its own guards for both gates and answers
@@ -532,16 +414,21 @@ async function gated(event, resolve) {
      seam already relies on: nothing production runs sets the variable. */
   if (env.ORBIT_FIXTURES === "1") return resolve(event);
 
+  /* One call for both gates, kept for the layout, which asks it for one more
+     thing. The engine's own routes never come this far, so the gates' reads
+     are never gated. */
+  const instance = await readInstance(event);
+  event.locals.instance = instance;
+
   /* THE ENCRYPTION KEY GATE (#1405), before everything else about the reader.
-     With no usable key (or no verdict yet: fail closed) every screen is the
-     locked screen, at the URL that was asked for, so a reload after the fix
-     lands where it was. The session is never read: there is no
+     With no usable key (or no verdict yet, or no answer: fail closed) every
+     screen is the locked screen, at the URL that was asked for, so a reload
+     after the fix lands where it was. The session is never read: there is no
      administrator way round, because nobody can do anything here without the
      key. Only the goodbye is left alone, since it reads nothing and anyone may
      leave. Operator maintenance is not consulted: the key is the more basic
-     fault. A memory read; no I/O. */
-  const { getKeyState } = await import("orbit/server/key-state");
-  if (getKeyState().verdict !== "usable") {
+     fault. */
+  if (instance?.key !== "usable") {
     if (id === "/logout") return resolve(event);
     const screen = id === "/maintenance" ? await resolve(event) : await event.fetch("/maintenance");
     return closedForKey(screen);
@@ -554,14 +441,14 @@ async function gated(event, resolve) {
      (#1252), which reuses this one when maintenance already read it. */
   let session;
 
-  const maintenance = await readMaintenance();
-  if (maintenance.effectivelyActive) {
-    session = await readSessionQuietly(event.cookies);
-    /* readSession answers null for a disabled user, so a surviving session
+  const { maintenance } = instance;
+  if (maintenance?.active) {
+    session = await readSession(event);
+    /* The engine answers no session for a disabled user, so a surviving session
        with the flag is exactly "an active instance administrator" — the one
        reader who passes everywhere (ADR-0013 decision 4). The maintenance
        screen is its own answer; every other screen is answered with it. */
-    if (!session?.user.isInstanceAdmin) {
+    if (!session?.user?.isInstanceAdmin) {
       const screen = id === "/maintenance" ? await resolve(event) : await event.fetch("/maintenance");
       return closedForMaintenance(screen, maintenance);
     }
@@ -571,7 +458,7 @@ async function gated(event, resolve) {
 
   if (OPEN_ROUTES.has(id)) return resolve(event);
 
-  session ??= await readSessionQuietly(event.cookies);
+  session ??= await readSession(event);
 
   /* 303 so a signed-out POST to a form action arrives at the door as a GET.
      returnTo is carried for the door to send the reader back afterwards; the
@@ -596,27 +483,29 @@ async function gated(event, resolve) {
    * pending -- is sent to `/` so the arrival makes the same decision
    * regardless of which URL they typed or were returned to.
    *
-   * `hasOnwardHousehold` is the loop guard: a reader can be a genuine member
+   * `hasHousehold` is the loop guard: a reader can be a genuine member
    * with no activeHouseholdId of their own doing (an owner's
    * addHouseholdMember, or an owner approving their join request, both grant
    * membership without ever touching the new member's session), and sending
    * that reader to `/` would only be handed straight back to /home by the
    * arrival's own ONWARD branch -- forever. Checking membership here first is
-   * what tells the two apart without a redirect round trip.
+   * what tells the two apart without a redirect round trip. When the engine
+   * could not check (null), a redirect could start that same loop, so the
+   * reader gets the error page.
    *
    * A member whose household was later hard-deleted keeps this field set to
    * the household's old id (hardDeleteHousehold clears no session), so they
    * never reach this branch at all and land on /home's own adrift surface --
    * the arrival would hand them on immediately too, on the same stale field.
    */
-  if (!session.activeHouseholdId) {
-    const { hasOnwardHousehold } = await import("orbit/server/workspace-repository");
-    if (!(await hasOnwardHousehold(session.user.id, session.user.isInstanceAdmin))) {
-      redirect(303, "/");
-    }
+  if (!session.activeHouseholdId && session.hasHousehold !== true) {
+    if (session.hasHousehold === false) redirect(303, "/");
+    throw new Error("whether the reader has a household could not be read");
   }
 
-  /* Carried on locals so a server load never has to ask a second time. */
+  /* Carried on locals so a server load never has to ask a second time, and the
+     log because a load may not import the engine. */
   event.locals.session = session;
+  event.locals.log = (await import("orbit/server/http/mount")).log;
   return neverStored(await resolve(event));
 }

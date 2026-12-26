@@ -1,5 +1,7 @@
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { SESSION_FIXTURE } from "../../web/src/lib/data/fixtures/workspace.js";
+import { answerWith } from "../../web/src/lib/data/answer-with.js";
 
 /*
  * #1604 R6-FR1: if only the session read fails on the very first load of the
@@ -24,7 +26,7 @@ describe("administration header on a first load whose session read fails (#1604 
 
   it("the page load does not carry the session's secrets", async () => {
     const data = await load({
-      session: { csrfToken: "csrf-placeholder", user: { id: "admin-1", displayName: "Ada Example", isInstanceAdmin: true } },
+      session: answerWith(SESSION_FIXTURE, { csrfToken: "csrf-placeholder", user: { id: "admin-1", displayName: "Ada Example", isInstanceAdmin: true } }),
     });
     expect(JSON.stringify(data)).not.toContain("csrf-placeholder");
   });

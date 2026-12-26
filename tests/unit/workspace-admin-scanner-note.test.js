@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SESSION_FIXTURE } from "../../web/src/lib/data/fixtures/workspace.js";
+import { answerWith } from "../../web/src/lib/data/answer-with.js";
 
 /*
  * #1170: ClamAV is optional, on by default. Where the Operations panel shows
@@ -18,7 +20,7 @@ function stubFetch(services) {
   vi.stubGlobal("fetch", vi.fn(async (url) => {
     const href = String(url);
     if (href.includes("/api/auth/session")) {
-      return new Response(JSON.stringify({ user: { id: "u1" }, csrfToken: "t" }), { status: 200 });
+      return new Response(JSON.stringify(answerWith(SESSION_FIXTURE, { csrfToken: "t" })), { status: 200 });
     }
     if (href.includes("/api/workspace")) {
       return new Response(JSON.stringify({ workspace: { households: [HOUSEHOLD], activeHouseholdId: HOUSEHOLD.id } }), { status: 200 });

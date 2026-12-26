@@ -1,4 +1,5 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { withEngine } from "../support/shell-fetch.mjs";
 
 /*
  * #1316 (owner decision 2026-10-12, option 1a): `/approve/[token]` and
@@ -20,7 +21,7 @@ const mocks = vi.hoisted(() => ({
   readEffectiveMaintenance: vi.fn(),
 }));
 
-vi.mock("orbit/lib/auth/session", () => ({ readSession: mocks.readSession }));
+vi.mock("orbit/lib/auth/session", async () => (await import("../support/shell-fetch.mjs")).sessionModule(mocks.readSession));
 vi.mock("orbit/lib/env", () => ({ getAuthConfig: mocks.getAuthConfig }));
 vi.mock("orbit/server/workspace-repository", () => ({ hasOnwardHousehold: mocks.hasOnwardHousehold }));
 vi.mock("orbit/server/maintenance", () => ({ readEffectiveMaintenance: mocks.readEffectiveMaintenance }));
@@ -31,7 +32,7 @@ const MAINTENANCE_HTML = "<!doctype html><title>Orbit</title><main>closed for ma
 
 function eventFor(id) {
   const path = id.replace("[token]", "tok-1");
-  return {
+  return withEngine({
     route: { id },
     url: new URL(`http://orbit.invalid${path}`),
     request: new Request(`http://orbit.invalid${path}`),
@@ -39,7 +40,7 @@ function eventFor(id) {
     locals: {},
     fetch: vi.fn(async () => new Response(MAINTENANCE_HTML, { status: 200, headers: { "content-type": "text/html" } })),
     cookies: { get: vi.fn(() => undefined), set: vi.fn(), delete: vi.fn() },
-  };
+  });
 }
 
 async function handleRoute(id) {

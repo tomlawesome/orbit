@@ -554,6 +554,8 @@ describe("the gate watches what upgrade-versions.mjs watches (#1722)", () => {
     "^src\\/db\\/migrations\\/": "src/db/migrations/0001_x.sql",
     "^src\\/lib\\/install-orchestrator\\.ts$": "src/lib/install-orchestrator.ts",
     "^src\\/lib\\/install-orchestrator\\/": "src/lib/install-orchestrator/steps.ts",
+    "^src\\/server\\/": "src/server/http/router.ts",
+    "^drizzle\\/": "drizzle/0001_init.sql",
   };
 
   it.each(UPGRADE_MATRIX_PATTERNS.map((pattern) => [pattern.source]))(
@@ -580,6 +582,11 @@ describe("the gate watches what upgrade-versions.mjs watches (#1722)", () => {
     "scripts/configuration-network.sh",
   ])("treats %s as update-relevant", (path) => {
     expect(updateRelevant(path)).toBe(true);
+  });
+
+  it("treats a server file as update-relevant and a look-alike as not (#2152)", () => {
+    expect(updateRelevant("src/server/http/router.ts")).toBe(true);
+    expect(updateRelevant("src/server.ts")).toBe(false);
   });
 
   it("keeps unrelated paths irrelevant", () => {

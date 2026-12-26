@@ -15,10 +15,10 @@ vi.mock("orbit/server/maintenance", () => ({ assertOutsideMaintenance: vi.fn() }
 vi.mock("orbit/lib/env", () => ({ getAuthConfig: vi.fn().mockReturnValue({}) }));
 vi.mock("orbit/lib/auth/session", () => ({ requireSession: vi.fn(), assertCsrf: vi.fn() }));
 
-const routeModules = import.meta.glob("../../web/src/routes/api/**/+server.js");
-/** @type {Map<string, any>} route modules by folder, filled once in beforeAll */
+const engineModules = import.meta.glob("../../src/server/http/routes/**/*.ts");
+/** @type {Map<string, any>} route modules by path, filled once in beforeAll */
 const loaded = new Map();
-/** @param {string} dir the route's folder under web/src/routes/api */
+/** @param {string} dir the route's path under src/server/http/routes, without .ts */
 const routeOf = (dir) => loaded.get(dir);
 
 const ROUTES = /** @type {const} */ ([
@@ -45,7 +45,10 @@ const HOUSEHOLD_ROUTES = /** @type {const} */ ([
  */
 beforeAll(async () => {
   const dirs = [...ROUTES.map(([, dir]) => dir), ...HOUSEHOLD_ROUTES.map(([, dir]) => `households/[householdId]/${dir}`)];
-  for (const dir of dirs) loaded.set(dir, await routeModules[`../../web/src/routes/api/${dir}/+server.js`]());
+  for (const dir of dirs) {
+    const load = engineModules[`../../src/server/http/routes/${dir}.ts`];
+    loaded.set(dir, await load());
+  }
 }, 120_000);
 
 const event = (/** @type {Record<string, string>} */ params = {}, path = "/") => ({
@@ -62,7 +65,8 @@ describe("fixture-api bodies match the routes' fixture handlers", () => {
     it(`GET ${path}`, async () => {
       vi.stubEnv("ORBIT_FIXTURES", "1");
       const { GET } = routeOf(dir);
-      const route = await GET(event({}, path));
+      const { harness } = await import("../../web/src/lib/server/fixture-routes.js");
+      const route = await GET(event({}, path), (seen) => harness({ id: path, method: "GET" }, seen));
       expect(route.status).toBe(200);
       const standIn = await fixtureApi().fetch(path);
       expect(standIn.status).toBe(200);
@@ -76,7 +80,8 @@ describe("fixture-api bodies match the routes' fixture handlers", () => {
         vi.stubEnv("ORBIT_FIXTURES", "1");
         const { GET } = routeOf(`households/[householdId]/${dir}`);
         const path = `/api/households/${id}/${what}`;
-        const route = await GET(event({ householdId: id }, path));
+        const { harness } = await import("../../web/src/lib/server/fixture-routes.js");
+        const route = await GET(event({ householdId: id }, path), (seen) => harness({ id: `/api/households/[householdId]/${what}`, method: "GET" }, seen));
         const standIn = await fixtureApi().fetch(path);
         expect(standIn.status).toBe(route.status);
         expect(await standIn.json()).toEqual(await route.json());

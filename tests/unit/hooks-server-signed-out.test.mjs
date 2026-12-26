@@ -1,5 +1,6 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { sessionCookieName } from "orbit/lib/auth/cookies";
+import { withEngine } from "../support/shell-fetch.mjs";
 
 /*
  * The signed-out boundary for screens (#789), moved from
@@ -7,7 +8,7 @@ import { sessionCookieName } from "orbit/lib/auth/cookies";
  * is a plain ESM module once its imports are aliased, so the gate's decisions
  * need no browser and no stack.
  *
- * The API refuses a signed-out request itself (web/src/lib/server/api.js, and
+ * The API refuses a signed-out request itself (src/server/http/wrap.ts, and
  * tests/integration/authorization-matrix.test.ts); the screens are gated by
  * this hook, and it fails CLOSED:
  *   - a gated screen answers 303 to the door before any of it is rendered
@@ -29,18 +30,18 @@ const mocks = vi.hoisted(() => ({
   readEffectiveMaintenance: vi.fn(),
 }));
 
-vi.mock("orbit/lib/auth/session", () => ({ readSession: mocks.readSession }));
+vi.mock("orbit/lib/auth/session", async () => (await import("../support/shell-fetch.mjs")).sessionModule(mocks.readSession));
 vi.mock("orbit/lib/env", () => ({ getAuthConfig: mocks.getAuthConfig }));
 vi.mock("orbit/server/workspace-repository", () => ({ hasOnwardHousehold: mocks.hasOnwardHousehold }));
 vi.mock("orbit/server/maintenance", () => ({ readEffectiveMaintenance: mocks.readEffectiveMaintenance }));
-vi.mock("orbit/server/key-state", () => ({ getKeyState: () => ({ verdict: "usable", heldKeyId: "a".repeat(24) }) }));
+vi.mock("orbit/server/key-state", () => ({ getKeyState: () => ({ verdict: "usable", heldKeyId: "a".repeat(24) }), assertKeyUsable: () => {} }));
 vi.mock("orbit/lib/logger", () => ({ log: { warn: vi.fn(), info: vi.fn(), error: vi.fn() } }));
 
 const PAGE_HTML = "<!doctype html><title>Orbit</title><main>the page itself</main>";
 
 /** A GET for `path` (matched as route `id`), carrying whatever cookies the browser would send. */
 function eventFor(id, path = id, cookies = {}) {
-  return {
+  return withEngine({
     route: { id },
     url: new URL(`http://orbit.invalid${path}`),
     request: new Request(`http://orbit.invalid${path}`),
@@ -48,7 +49,7 @@ function eventFor(id, path = id, cookies = {}) {
     locals: {},
     fetch: vi.fn(),
     cookies: { get: vi.fn((name) => cookies[name]), set: vi.fn(), delete: vi.fn() },
-  };
+  });
 }
 
 async function handleRoute(event) {
@@ -122,7 +123,7 @@ describe("hooks.server handle: the signed-out boundary (#789)", () => {
         cookies.get(sessionCookieName(config)) === GOOD ? session : null);
     });
 
-    it("calls readSession with event.cookies and getAuthConfig()'s answer", async () => {
+    it("calls readSession with the request's own cookies and getAuthConfig()'s answer", async () => {
       const config = { secureCookies: false };
       mocks.getAuthConfig.mockReturnValue(config);
       const event = eventFor("/settings", "/settings", { "orbit-session": "not-a-real-session" });
@@ -131,9 +132,10 @@ describe("hooks.server handle: the signed-out boundary (#789)", () => {
 
       expect(mocks.readSession).toHaveBeenCalledTimes(1);
       const [cookies, passedConfig] = mocks.readSession.mock.calls[0];
-      expect(cookies).toBe(event.cookies);
+      /* the event's jar, or the engine's own over the same Cookie header (#1326) */
+      expect(cookies.get("orbit-session")).toBe("not-a-real-session");
+      expect(cookies.get("orbit-another")).toBeUndefined();
       expect(passedConfig).toBe(config);
-      expect(event.cookies.get).toHaveBeenCalledWith("orbit-session");
     }, COLD_IMPORT_TIMEOUT_MS);
 
     it("lets a good cookie under the configured name through", async () => {

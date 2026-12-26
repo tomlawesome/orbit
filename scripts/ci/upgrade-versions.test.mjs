@@ -296,6 +296,9 @@ describe("upgradeMatrixNeeded", () => {
     "src/db/migrations/meta/_journal.json",
     "src/lib/install-orchestrator.ts",
     "src/lib/install-orchestrator/plan.ts",
+    "src/server/archive-slot.ts",
+    "src/server/http/router.ts",
+    "drizzle/0001_init.sql",
   ];
 
   it.each(hits)("is true when %s changed", (path) => {
@@ -312,6 +315,10 @@ describe("upgradeMatrixNeeded", () => {
     "launcher/pin.json",
     "src/db/schema.ts",
     ".gitlab-ci.yml",
+    "src/server.ts",
+    "web/src/server/x.ts",
+    "docs/src/server/x.md",
+    "web/drizzle/x.sql",
   ])("is false when only %s changed", (path) => {
     expect(upgradeMatrixNeeded([path])).toBe(false);
   });
@@ -426,6 +433,7 @@ describe("upgrade-versions.mjs CLI", { timeout: 60_000 }, () => {
   it.each([
     ["nothing relevant", ["docs/notes.md"]],
     ["only drizzle/", ["drizzle/0042_add.sql"]],
+    ["only src/server/", ["src/server/http/router.ts"]],
     ["the installer and the launcher pin", ["scripts/install.sh", "launcher/pin.json"]],
   ])("prints no skip flag when %s changed since the newest stable tag", (_name, after) => {
     const result = run(makeRepo({ tags: releaseTags, after }));

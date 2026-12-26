@@ -20,7 +20,7 @@ vi.mock("orbit/server/maintenance", () => ({ assertOutsideMaintenance: mocks.ass
 vi.mock("orbit/lib/env", () => ({ getAuthConfig: () => ({}) }));
 vi.mock("orbit/lib/auth/session", () => ({ requireSession: mocks.requireSession, assertCsrf: vi.fn() }));
 
-const ROUTE = "../../web/src/routes/api/admin/recovery-bundle/+server.js";
+const ROUTE = "../../src/server/http/routes/admin/recovery-bundle.ts";
 
 beforeEach(() => {
   vi.resetModules();
@@ -32,7 +32,7 @@ beforeEach(() => {
 });
 
 async function answer() {
-  // chunk-inputs: web/src/routes/api/admin/recovery-bundle/+server.js
+  // chunk-inputs: src/server/http/routes/admin/recovery-bundle.ts
   const { GET } = await import(/* @vite-ignore */ ROUTE);
   const response = await GET({ cookies: {}, request: new Request("http://localhost/api/admin/recovery-bundle") });
   return { response, body: await response.json() };

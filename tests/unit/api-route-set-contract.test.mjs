@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
@@ -22,7 +22,7 @@ import { describe, expect, it } from "vitest";
  *    them yet (the subscribe control is #763), but the back end works and the
  *    routes are not to be dropped for being unreferenced today.
  *
- * The list is all 46 families, not the 24 ported first. ADR-0012's amendment
+ * The list is every family, not the 24 ported first. ADR-0012's amendment
  * was clarified by the owner on 2026-09-03: the cut keeps what the new front
  * end NEEDS, not what it currently calls, and a working back end whose screen
  * is merely undrawn is needed -- #410 defers sixteen such surfaces to M9
@@ -35,6 +35,10 @@ import { describe, expect, it } from "vitest";
  * from any shared source, so a reviewer can read the intended surface
  * directly and a removed or renamed route fails loudly here instead of
  * silently shrinking the API.
+ *
+ * #1326: the handlers move, area by area, into the engine
+ * (src/server/http/routes, one file per route). Both folders are counted while
+ * both exist: together they must be exactly this list, with no route in both.
  */
 
 const routesRoot = new URL("../../web/src/routes/api/", import.meta.url).pathname;
@@ -89,6 +93,9 @@ const EXPECTED_ROUTES = [
   // the person reading the approval mail is not signed in, and answering does
   // not sign them in. The token in the body is its whole authorisation.
   "/api/auth/approve",
+  // #1326 slice 6: what the approval page shows. It takes the token in the body
+  // and writes nothing.
+  "/api/auth/approve/view",
   "/api/auth/availability",
   // The claim (M7, ADR-0022 §2): signed out by design, and called by the
   // door and by the e2e claim helper, never by the identity provider.
@@ -128,6 +135,9 @@ const EXPECTED_ROUTES = [
   "/api/auth/sign-in-notice",
   "/api/auth/logout",
   "/api/auth/session",
+  // #1326 slice 6: uses up the invited landing, which the session read did
+  // before.
+  "/api/auth/session/landed",
   // The OIDC step-up (M7, ADR-0023 §5): the challenge for a reader with no
   // password, called by every sensitive action's screen, never by the provider.
   "/api/auth/step-up/start",
@@ -154,6 +164,13 @@ const EXPECTED_ROUTES = [
   "/api/imap-inbox",
   "/api/imap-inbox/[receiptId]",
   "/api/imap-inbox/[receiptId]/attachments/[attachmentId]/preview",
+  // #1326 slice 6: the two public reads the pages draw from while nobody is
+  // signed in and while the key is unusable, and the two halves of an
+  // invitation link: looking at it signed out, and taking it up signed in.
+  "/api/instance/state",
+  "/api/invitations/begin",
+  "/api/invitations/redeem",
+  "/api/maintenance",
   "/api/join-requests",
   "/api/join-requests/[requestId]",
   "/api/portable-archives/[archiveId]/download",
@@ -162,6 +179,9 @@ const EXPECTED_ROUTES = [
   "/api/preferences",
   "/api/push/config",
   "/api/push/subscriptions",
+  // #1326 slice 6: every release's notes, for the About page. Unlike
+  // /api/whats-new it does not look at, or store, what the reader last saw.
+  "/api/release-notes",
   "/api/reviewed-intake/approve",
   "/api/settings/mail-relay",
   "/api/settings/mail-relay/senders",
@@ -184,8 +204,10 @@ const EXPECTED_ROUTES = [
 
 // Walks web/src/routes/api recursively and returns every +server.js file,
 // paired with the URL path SvelteKit's file-based router derives from its
-// location ([param] directories included, +server.js stripped).
+// location ([param] directories included, +server.js stripped). None once the
+// last handler has moved, and the folder is gone.
 function collectServerFiles(dir, routePrefix = "/api") {
+  if (!existsSync(dir)) return [];
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const entryPath = join(dir, entry.name);
     if (entry.isDirectory()) {
@@ -220,7 +242,22 @@ function exportedHandlers(source) {
   });
 }
 
-const routeFiles = collectServerFiles(routesRoot);
+// The engine's folder: `routes/about.ts` is /api/about, a [param] folder as in
+// Kit. Every module there is a route but a test beside one, so a helper put
+// there fails the exact list. Absent until the first handler moves.
+const engineRoot = new URL("../../src/server/http/routes/", import.meta.url).pathname;
+
+function collectEngineFiles(dir) {
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const entryPath = join(dir, entry.name);
+    if (entry.isDirectory()) return collectEngineFiles(entryPath);
+    if (!entry.name.endsWith(".ts") || entry.name.endsWith(".test.ts")) return [];
+    return [{ routePath: `/api/${relative(engineRoot, entryPath).replace(/\.ts$/, "")}`, filePath: entryPath }];
+  });
+}
+
+const routeFiles = [...collectServerFiles(routesRoot), ...collectEngineFiles(engineRoot)];
 
 // #1399 (#1316): the document-draft feature is removed. Its two routes,
 // `POST /api/documents/{id}/draft` and `POST /api/document-drafts/{draftId}/approve`,
@@ -272,7 +309,12 @@ describe("SvelteKit API route-set contract (#735)", () => {
     expect(routeFiles.length).toBeGreaterThan(20);
   });
 
-  it("has exactly the expected 83 route families -- no fewer, no more", () => {
+  it("has no route in both folders (#1326)", () => {
+    const paths = routeFiles.map((file) => file.routePath);
+    expect(paths.filter((path, at) => paths.indexOf(path) !== at)).toEqual([]);
+  });
+
+  it("has exactly the expected route families, both folders together -- no fewer, no more", () => {
     const actual = routeFiles.map((file) => file.routePath).sort();
     expect(actual).toEqual(EXPECTED_ROUTES);
   });
@@ -285,7 +327,7 @@ describe("SvelteKit API route-set contract (#735)", () => {
       expect(
         handlers.length,
         `${routePath} (${filePath}) exports no GET/POST/PUT/PATCH/DELETE handler -- ` +
-          `an empty or stub +server.js cannot satisfy the route-set contract.`,
+          `an empty or stub route file cannot satisfy the route-set contract.`,
       ).toBeGreaterThan(0);
     },
   );

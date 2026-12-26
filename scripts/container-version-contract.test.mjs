@@ -32,7 +32,7 @@ const entrypoint = readFileSync(
   "utf8",
 ).replaceAll("\r\n", "\n");
 const healthRoute = readFileSync(
-  new URL("../web/src/routes/api/health/+server.js", import.meta.url),
+  new URL("../src/server/http/routes/health.ts", import.meta.url),
   "utf8",
 );
 const bash =

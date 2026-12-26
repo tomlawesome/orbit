@@ -14,6 +14,7 @@ import { sessionCookieName, transactionCookieName } from "@/lib/auth/cookies";
 import { randomUrlSafe, sealLoginTransaction } from "@/lib/auth/crypto";
 import { hashPassword } from "@/lib/auth/password";
 import { createSession, csrfTokenForSession, readSession } from "@/lib/auth/session";
+import { VERIFICATION_MAX_CONCURRENT, VERIFICATION_MAX_QUEUED, verificationGate } from "@/lib/auth/verification-gate";
 import { getAuthConfig, resetAuthConfigForTests } from "@/lib/env";
 import { createLocalUser } from "@/server/local-credentials";
 import { ORIGIN } from "./support/auth";
@@ -258,7 +259,7 @@ afterAll(async () => {
 });
 
 describe("signing in (`/api/auth/local/login`)", () => {
-  it("tells a wrong password from a lockout, and neither from a cross-site post", async () => {
+  it("tells a failed sign-in from a busy instance, and neither from a cross-site post", async () => {
     const account = await seedUser("returning", { password: PASSWORD });
 
     await refusal(
@@ -270,9 +271,9 @@ describe("signing in (`/api/auth/local/login`)", () => {
       "credentials_invalid",
     );
 
-    /* The lockout answers the RIGHT password too, which is the point of it —
-       and it must say so, or someone who has simply waited too long between
-       attempts concludes their password has been changed under them. */
+    /* A locked account refuses the RIGHT password too, in the same words as a
+       wrong one: a word of its own would tell a stranger the address has an
+       account (ADR-0023's amendment of 2026-12-24). */
     await getDb().update(localCredentials)
       .set({ failedAttemptCount: 6, lockedUntil: new Date(Date.now() + 60_000) })
       .where(eq(localCredentials.userId, account.id));
@@ -281,9 +282,30 @@ describe("signing in (`/api/auth/local/login`)", () => {
         headers: signedOutHeaders,
         body: { email: account.email, password: PASSWORD },
       }),
-      429,
-      "too_many_attempts",
+      401,
+      "credentials_invalid",
     );
+
+    /* Too many password checks at once is the instance's trouble, not the
+       account's, so it has its own word, the same for every address. */
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const checks = Array.from({ length: VERIFICATION_MAX_CONCURRENT + VERIFICATION_MAX_QUEUED }, () => verificationGate.run(() => held));
+    try {
+      await refusal(
+        await call(signIn, "/api/auth/local/login", {
+          headers: signedOutHeaders,
+          body: { email: account.email, password: PASSWORD },
+        }),
+        429,
+        "too_many_attempts",
+      );
+    } finally {
+      release();
+      await Promise.allSettled(checks);
+    }
 
     /* A post from somewhere else is refused as a post from somewhere else.
        Flattened into `credentials_invalid` it would read to the person at the

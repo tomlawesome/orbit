@@ -7,7 +7,7 @@ import { DOCUMENTS_FIXTURE } from "../../web/src/lib/data/fixtures/workspace.js"
 
 /*
  * #1141: with ORBIT_FIXTURES=1, `GET /api/documents/<id>/preview` had no
- * fixture answer (`web/src/lib/server/api.js`'s `fixture` option), so it fell
+ * fixture answer (now an entry in web/src/lib/server/fixture-routes.js), so it fell
  * through to the real engine and 500'd. belt.js's `documentPreviewStateOf`
  * only asks the endpoint once a document's own metadata already says
  * "available" (stored, scanned clean, a supported media type) -- the honest
@@ -41,7 +41,8 @@ const MOT = DOCUMENTS_FIXTURE["i-mot"];
 
 /** The fixture route's GET, as the server runs it under ORBIT_FIXTURES=1. @param {string} href */
 async function fixtureAnswer(href) {
-  const { GET } = await import("../../web/src/routes/api/documents/[documentId]/preview/+server.js");
+  const { GET } = await import("../../src/server/http/routes/documents/[documentId]/preview.ts");
+  const { harness } = await import("../../web/src/lib/server/fixture-routes.js");
   const url = new URL(href, "http://localhost");
   const documentId = decodeURIComponent(url.pathname.split("/")[3]);
   return /** @type {any} */ (GET)({
@@ -49,7 +50,7 @@ async function fixtureAnswer(href) {
     params: { documentId },
     url,
     request: new Request(url),
-  });
+  }, (/** @type {any} */ seen) => harness({ id: "/api/documents/[documentId]/preview", method: "GET" }, seen));
 }
 
 beforeEach(() => {

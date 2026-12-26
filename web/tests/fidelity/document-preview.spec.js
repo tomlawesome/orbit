@@ -5,7 +5,7 @@ import { finiteMotionDone } from "./finite-motion.js";
 
 /*
  * #1141: with ORBIT_FIXTURES=1, `GET /api/documents/<id>/preview` had no
- * fixture answer (`web/src/lib/server/api.js`'s `fixture` option), so it
+ * fixture answer (`web/src/lib/server/fixture-routes.js`), so it
  * fell through to the real engine and 500'd. belt.js's
  * `documentPreviewStateOf` only asks the endpoint once a document's own
  * metadata already says "available" (stored, scanned clean, a supported

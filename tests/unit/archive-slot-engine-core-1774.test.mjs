@@ -9,12 +9,12 @@ import { nextTurn } from "../../scripts/test-wait.mjs";
  * archiveSlotHeld(), holdArchiveSlot ...) and re-exports/uses the core; its
  * own unit tests (archive-slot*.test.mjs) pass unchanged.
  */
-/** @type {typeof import("../../web/src/lib/server/archive-slot.js")} */
+/** @type {typeof import("../../src/server/http/archive-slot.ts")} */
 let web;
 /** @type {typeof import("../../src/server/archive-slot.ts")} */
 let core;
 beforeAll(async () => {
-  web = await import("../../web/src/lib/server/archive-slot.js");
+  web = await import("../../src/server/http/archive-slot.ts");
   core = await import("orbit/server/archive-slot");
 }, 30_000);
 

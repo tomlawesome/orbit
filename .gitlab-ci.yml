@@ -4651,6 +4651,7 @@ acceptance:
   - drizzle/**/*
   - config/**/*
   - src/db/migrations/**/*
+  - src/server/**/*
   - src/lib/install-orchestrator.ts
   - src/lib/install-orchestrator/**/*
   - launcher/pin.json

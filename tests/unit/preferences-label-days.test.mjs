@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { themePreferenceSchema } from "../../src/lib/preferences";
+import { SESSION_FIXTURE } from "../../web/src/lib/data/fixtures/workspace.js";
+import { answerWith } from "../../web/src/lib/data/answer-with.js";
 
 /*
  * #1461: `labelDays`, the per-user number of days within which a planet shows
@@ -27,7 +29,7 @@ vi.mock("orbit/server/maintenance", () => ({ assertOutsideMaintenance: mocks.ass
 vi.mock("orbit/server/key-state", () => ({ assertKeyUsable: mocks.assertKeyUsable, noteRefusedSignIn: vi.fn() }));
 vi.mock("orbit/db", () => ({ getDb: mocks.getDb }));
 
-const { PUT } = await import("../../web/src/routes/api/preferences/+server.js");
+const { PUT } = await import("../../src/server/http/routes/preferences.ts");
 const { csrfTokenForSession } = await import("orbit/lib/auth/session");
 
 const config = { appUrl: new URL("https://orbit.example"), sessionSecret: "s".repeat(48) };
@@ -148,10 +150,7 @@ describe("the preference schema", () => {
 describe("savePreferences carries labelDays", () => {
   /** @type {Array<{ url: string, init: any }>} */
   let calls;
-  const sessionAnswer = {
-    csrfToken: "csrf-fresh",
-    user: { themeId: "dawn", textSize: "standard", emailNotifications: false, pushNotifications: true, labelDays: 120 },
-  };
+  const sessionAnswer = answerWith(SESSION_FIXTURE, { csrfToken: "csrf-fresh", user: { themeId: "dawn", textSize: "standard", emailNotifications: false, pushNotifications: true, labelDays: 120 } });
 
   beforeEach(() => {
     vi.resetModules();

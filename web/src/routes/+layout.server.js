@@ -1,5 +1,7 @@
+import { building } from "$app/env";
 import { env } from "$env/dynamic/private";
-import { documentReadingEnabled } from "orbit/server/documents/tika";
+
+import { askEngine } from "$lib/server/ask-engine.js";
 
 /**
  * #475: whether this instance is running on fixtures, for EVERY route.
@@ -23,22 +25,25 @@ import { documentReadingEnabled } from "orbit/server/documents/tika";
 /*
  * #1459: whether this instance reads documents (TIKA_URL set). The Add page
  * promises extraction, and asks for it, only when it is true. Fixtures keep
- * the reading lane drawn; an unreadable configuration means nothing is read.
+ * the reading lane drawn. The hook has read the answer already, except at an
+ * address nobody serves; one that could not be read means nothing is read.
  */
-function documentReading() {
+/**
+ * @param {App.Locals} locals
+ * @param {typeof globalThis.fetch} fetch
+ */
+async function documentReading({ instance }, fetch) {
   if (env.ORBIT_FIXTURES === "1") return true;
-  try {
-    return documentReadingEnabled();
-  } catch {
-    return false;
-  }
+  if (building) return false;
+  const state = instance === undefined ? (await askEngine(fetch, "/api/instance/state")).answer : instance;
+  return state?.documentReading === true;
 }
 
 /** @type {import("./$types").LayoutServerLoad} */
-export function load({ locals }) {
+export async function load({ locals, fetch }) {
   return {
     fixtures: env.ORBIT_FIXTURES === "1",
-    documentReading: documentReading(),
+    documentReading: await documentReading(locals, fetch),
     /* #1180: the shell reads the session (theme and text size) only for a
        signed-in reader; the session route answers 401 to anyone else. */
     signedIn: Boolean(locals.session),

@@ -4,7 +4,7 @@
  * accessibility specs through `rememberWrites` (a11y-support.js).
  *
  * The fixture app answers every workspace command with the same fixture
- * workspace and keeps nothing (api/workspace/commands/+server.js), which is
+ * workspace and keeps nothing (src/server/http/dry-run.ts), which is
  * right for a screen that only reads and wrong for one whose point is what it
  * shows after a save. A test of that kind brings its own writes: this stands
  * in for the engine for that one test, in that one page. Not a fixture: it
