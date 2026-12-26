@@ -2,9 +2,10 @@ import { randomUUID } from "node:crypto";
 import { and, eq, ne, sql } from "drizzle-orm";
 import { auditLog, externalIdentities, instanceAuthority, userPreferences, users } from "@/db/schema";
 import { getDb } from "@/db";
-import { ACCOUNT_LIFECYCLE_LOCK_KEY, INSTANCE_BOOTSTRAP_LOCK_KEY } from "@/lib/auth/authority-locks";
+import { ACCOUNT_LIFECYCLE_LOCK_KEY, INSTANCE_BOOTSTRAP_LOCK_KEY, userAddressLockKey } from "@/lib/auth/authority-locks";
 import { AuthError } from "@/lib/auth/errors";
 import type { VerifiedIdentity } from "@/lib/auth/oidc";
+import { retireMailedToOldAddress } from "@/server/local-credentials/retire-mailed";
 import { recordNewAccountSeenVersion } from "@/server/whats-new";
 import { MetadataCipher, requireInstanceMetadataWriter } from "@/server/metadata/fields";
 
@@ -187,10 +188,20 @@ export async function provisionIdentity(
 
     if (decision.kind === "sign_in" && existing) {
       await transaction.execute(sql`select pg_advisory_xact_lock(hashtextextended(${ACCOUNT_LIFECYCLE_LOCK_KEY}, 0))`);
-      /* Read again under the lock unlinking takes: the sign-in is decided on
-         the link as it is now, not as it was before the wait. */
+      /* This sign-in may store another address, so it takes the lock that
+         every writer of a link or an approval takes, in the order
+         `userAddressLockKey` states (#2151). */
+      await transaction.execute(sql`select pg_advisory_xact_lock(hashtextextended(${userAddressLockKey(existing.id)}, 0))`);
+      /* Read again under both locks: the sign-in is decided on the link and
+         the address as they are now, not as they were before the wait. */
       const [current] = await transaction
-        .select({ userId: users.id, disabledAt: users.disabledAt })
+        .select({
+          userId: users.id,
+          emailEnc: users.emailEnc,
+          emailIndex: users.emailIndex,
+          emailVerified: users.emailVerified,
+          disabledAt: users.disabledAt,
+        })
         .from(externalIdentities)
         .innerJoin(users, eq(users.id, externalIdentities.userId))
         .where(and(
@@ -207,7 +218,10 @@ export async function provisionIdentity(
       const incomingTakenByAnother = (await ownerOfEmail(transaction, cipher, identity.email, existing.id)) !== undefined;
 
       const refreshed = resolveRefreshedEmail({
-        stored: { email: readEmail(cipher, existing), emailVerified: existing.emailVerified },
+        stored: {
+          email: readEmail(cipher, { id: current.userId, emailEnc: current.emailEnc }),
+          emailVerified: current.emailVerified,
+        },
         incoming: { email: identity.email, emailVerified: identity.emailVerified },
         heldByAnother: incomingTakenByAnother,
       });
@@ -217,6 +231,13 @@ export async function provisionIdentity(
           emailEnc: cipher.encryptText("users.email", existing.id, refreshed.email),
           emailIndex: cipher.emailIndex(refreshed.email),
         };
+      /* A different address, by its blind index, so new letter case is no
+         change: what was mailed to the old one stops working with this commit.
+         Before the account's row is written, because refusing a sign-in locks
+         its approval first and that row second. */
+      if (addressColumns.emailIndex !== undefined && addressColumns.emailIndex !== current.emailIndex) {
+        await retireMailedToOldAddress(transaction, existing.id, new Date());
+      }
 
       const [updated] = await transaction
         .update(users)

@@ -683,9 +683,9 @@ export function mintSetupToken(
  * `sentToAddressIndex`, when given, is the blind index of the address the
  * link was mailed to, read before the send. The link is written only if the
  * account still holds that index under the lock (optimistic concurrency,
- * #1869): an administrator who set a new address meanwhile has already
- * retired the account's links under this same lock, and a link written now
- * would be live in the OLD mailbox. The index, not the ciphertext: a
+ * #1869): whoever set a new address meanwhile, an administrator or a
+ * provider sign-in, has already retired the account's links under this same
+ * lock, and a link written now would be live in the OLD mailbox. The index, not the ciphertext: a
  * provider sign-in re-encrypts an unchanged address, which is no change. That refuses 409
  * `address_changed` and writes nothing; the mail that went carries a link
  * that never works.
@@ -773,11 +773,13 @@ async function recordSetupLinkIssued(
  * way `setup_link_issued` is recorded in the same transaction.
  *
  * Only a link that is still live is settled, and only while the account holds
- * the address the mail went to. Both are decided by the one statement that
- * writes, under the per-user lock: a new address and an administrator's link
- * retire what is live under that same lock, and a send that ends after them
- * must never bring a retired or spent link back. When the link is no longer
- * live nothing at all is written.
+ * the address the mail went to: a send that ends late must never bring a
+ * retired or spent link back. Both are decided by the one statement that
+ * writes, under the per-user lock. A new address and an administrator's link
+ * retire what is live under that same lock. Using a link does not take it: the
+ * link's own row decides that case, because this statement waits for that row
+ * and then checks it again. When the link is no longer live nothing at all is
+ * written.
  */
 export async function settleResetToken(
   userId: string,

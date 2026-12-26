@@ -269,7 +269,7 @@ are for people working on Orbit, not for running it.
 | `GET` | `/api/release-notes` | Every release this image carries, filtered by the caller's role. Records nothing, unlike `/api/whats-new`. |
 | `GET` | `/api/auth/sign-in-notice` | When a refused sign-in marked the caller's password, or null. A pure read; only a saved password clears the mark. |
 | `GET` | `/api/auth/login?returnTo=/path` | Starts OIDC sign-in and redirects to the provider (`auth_not_configured` when OIDC is off). |
-| `GET` | `/api/auth/callback` | Validates the provider response and completes sign-in, bootstrap, linking, or step-up, depending on what started the transaction. |
+| `GET` | `/api/auth/callback` | Validates the provider response and completes sign-in, bootstrap, linking, or step-up, depending on what started the transaction. A sign-in that brings a different address from the provider also retires the account's pending links and approvals (#2151). |
 | `GET` | `/api/auth/session` | Returns the current user, expiry, household context, and CSRF token. Sets no cookie. |
 | `POST` | `/api/auth/session/landed` | Clears the marker that makes the session answer say the reader has just joined, once the arrival has started the welcome. |
 | `POST` | `/api/auth/logout` | Ends the local session, then redirects to the provider's end-session page with `id_token_hint` when the session came from the provider. |
