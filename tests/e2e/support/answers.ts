@@ -1,8 +1,9 @@
 import type { Page, Request, Response } from "@playwright/test";
 
-/* How long a request may go unanswered: well inside the limit of every test
-   that asks, so the failure is this one, naming the request, and not the bare
-   test timeout. A ceiling, not a wait: an answer ends it at once. */
+/* How long a request may go unanswered: less than the limit of every test that
+   asks, so the failure is normally this one, naming the request. A test already
+   slow before it asks can still reach its own limit first. A ceiling, not a
+   wait: an answer ends it at once. */
 const UNANSWERED = 60_000;
 
 const words = (request: Request) => `${request.method()} ${new URL(request.url()).pathname}`;

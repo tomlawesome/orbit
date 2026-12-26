@@ -1352,9 +1352,12 @@ timeout on this one case rather than a global raise.
 
 ## tests/e2e/local-sign-in.spec.ts:163 "and the password signs them back in" — desktop-chromium (`smoke_local_only`)
 
-- 2026-12-22 · preview push 8064453ff · pipeline 8139 / smoke_local_only (job 97330, retried as 97560) · `#idemail` not found within the default 5 s at :172; the page still showed the "Sign in" button it draws before the server's first answer, with no error state, and the sign-in page tests after it passed. The slow step was not found. First sighting. Job 90503 (dev, pipeline 7567) failed the same way one test earlier, waiting for `#idname` at :91.
+- 2026-12-22 · preview push 8064453ff · pipeline 8139 / smoke_local_only (job 97330, retried as 97560) · `#idemail` not found within the default 5 s at :172; the page still showed the "Sign in" button it draws before the server's first answer, with no error state, and the sign-in page tests after it passed. The slow step was not found. First sighting. Job 90503 (dev, pipeline 7567) failed the same way in the test at :91, next heading.
+
+## tests/e2e/local-sign-in.spec.ts:91 "the operator claims a provider-less Orbit and becomes its administrator" — desktop-chromium (`smoke_local_only`) — #2182
+
 - 2026-12-24 · dev 7c83e2a6f · nightly pipeline 8382 / smoke_local_only (job 100606) · failed at :115 (`#claimcode`, not found within 5 s; no retries in this file). The door asks `/api/auth/availability` and then `/api/health` before it draws a card, and the container's own health probe of `/api/health` took 10.7 s while the test waited. The slow step is that health read. Fixed in this commit: the claim-card and sign-in-card waits first wait for both answers, registered before the navigation; no limit raised.
-- 2026-12-26 · dev c2282da1 · nightly pipeline 8610 / smoke_local_only (job 103249) · one test earlier, `#idname` at :91 not found within 5 s: the server handled the claim about 2 s after the test gave up. What held it is not known. Changed in this commit (#2182), not yet run on a stack: the test waits for the claim's own answer and checks it is 200, and the file keeps a trace when it fails.
+- 2026-12-26 · dev c2282da1 · nightly pipeline 8610 / smoke_local_only (job 103249) · `#idname` not found within 5 s: the server handled the claim about 2 s after the test gave up. What held it is not known. Changed in this commit (#2182), not yet run on a stack: the test waits for the claim's own answer and checks it is 200, and the file keeps a trace when it fails.
 
 ## tests/e2e/oidc-return-frames.spec.ts:136 "sign-out through the provider: the returning /logout document is staged from its first frame" — desktop-chromium — #2182
 
