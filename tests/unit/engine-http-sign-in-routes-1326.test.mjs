@@ -26,6 +26,7 @@ const mocks = vi.hoisted(() => {
     credentials: ["verifyCredential", "assertNotRefusedPassword", "completePasswordRenewal", "consumeSetupToken", "setupTokenOwner", "createLocalUser",
       "listMethods", "unlinkLocal", "unlinkIdentity", "hasLocalCredential", "setPassword", "hasAnyLocalCredential", "linkIdentity"],
     approvals: ["secondFactorConfigured", "startSignInApproval", "decideSignInApproval", "collectSignInApproval", "resendSignInApproval", "readDeniedSignInNotice"],
+    mail: ["outgoingMailReady"],
     maintenance: ["assertOutsideMaintenance"],
     boot: ["getBootPhase"],
     contact: ["readPublicContactAddress"],
@@ -48,6 +49,7 @@ vi.mock("orbit/lib/auth/password", async (original) => ({ ...(await original()),
 vi.mock("orbit/lib/auth/provider-logout", async (original) => ({ ...(await original()), ...mocks.groups.logout }));
 vi.mock("orbit/server/local-credentials", async (original) => ({ ...(await original()), ...mocks.groups.credentials }));
 vi.mock("orbit/server/sign-in-approvals", async (original) => ({ ...(await original()), ...mocks.groups.approvals }));
+vi.mock("orbit/server/invitations/send", async (original) => ({ ...(await original()), ...mocks.groups.mail }));
 vi.mock("orbit/server/maintenance", async (original) => ({ ...(await original()), ...mocks.groups.maintenance }));
 vi.mock("orbit/server/boot", async (original) => ({ ...(await original()), ...mocks.groups.boot }));
 vi.mock("orbit/server/instance-contact", async (original) => ({ ...(await original()), ...mocks.groups.contact }));
@@ -133,6 +135,8 @@ beforeEach(() => {
   mocks.collectSignInApproval.mockResolvedValue({ state: "waiting" });
   mocks.resendSignInApproval.mockResolvedValue({ state: "unknown" });
   mocks.hasAnyLocalCredential.mockResolvedValue(true);
+  // Mail is not set up here, so the reset link is not offered even though a password account exists.
+  mocks.outgoingMailReady.mockResolvedValue(false);
   mocks.readPublicContactAddress.mockResolvedValue(null);
   mocks.getBootPhase.mockReturnValue("running");
 });

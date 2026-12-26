@@ -208,8 +208,9 @@ describe("GET /api/auth/availability", () => {
  * instance, never the caller, and a read that fails answers false, in the
  * direction every other field here fails in.
  *
- * "Local accounts are off" is not tested: the design does not say what that
- * is (see the report), so no case chooses a meaning for it.
+ * "Local accounts are on" means `methods.localAccounts` is true: some account
+ * has a password (ADR-0053 section 7). So passwordReset is mail ready AND
+ * localAccounts, and false if either read fails.
  */
 describe("GET /api/auth/availability: methods.passwordReset (#2172)", () => {
   beforeEach(() => {
@@ -256,6 +257,26 @@ describe("GET /api/auth/availability: methods.passwordReset (#2172)", () => {
     expect(failing.body.methods.passwordReset).toBe(false);
     expect(working.methods.passwordReset).toBe(true);
     expect({ ...failing.body, methods: { ...failing.body.methods, passwordReset: true } }).toEqual(working);
+  });
+
+  it("is false when mail is ready but no account has a password", async () => {
+    mocks.hasAnyLocalCredential.mockResolvedValue(false);
+
+    const { status, body } = await answer();
+
+    expect(status).toBe(200);
+    expect(body.methods).toMatchObject({ localAccounts: false, passwordReset: false });
+  });
+
+  it("is false, and nothing else changes, when the localAccounts read throws while mail is ready", async () => {
+    const working = (await answer()).body;
+    mocks.hasAnyLocalCredential.mockRejectedValue(new Error("database away"));
+
+    const failing = await answer();
+
+    expect(failing.status).toBe(200);
+    expect(failing.body.methods).toMatchObject({ localAccounts: false, passwordReset: false });
+    expect({ ...failing.body, methods: { ...failing.body.methods, localAccounts: true, passwordReset: true } }).toEqual(working);
   });
 
   it("is false when the check throws without a promise too", async () => {

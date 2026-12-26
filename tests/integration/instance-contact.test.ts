@@ -267,6 +267,19 @@ describe("methods.passwordReset against PostgreSQL (#2172)", () => {
     expect(await methodsAsked()).toMatchObject({ passwordReset: false, secondFactor: false });
   }, 60_000);
 
+  it("with mail on, is false while no account has a password and true once one has", async () => {
+    mocks.createTransport.mockImplementation(() => fakeTransporter());
+    const fixture = await createIntegrationFixture("availability-reset-accounts");
+    const admin = await fixture.session("admin");
+    await getDb().delete(localCredentials);
+    await setUpSending(admin.userId);
+
+    expect(await methodsAsked()).toMatchObject({ localAccounts: false, passwordReset: false });
+
+    await withLocalAccount(fixture.users.member.id);
+    expect(await methodsAsked()).toMatchObject({ localAccounts: true, passwordReset: true });
+  }, 60_000);
+
   it("gives every caller the same answer, whatever cookie, address or query is sent", async () => {
     mocks.createTransport.mockImplementation(() => fakeTransporter());
     const fixture = await createIntegrationFixture("availability-reset-same");
