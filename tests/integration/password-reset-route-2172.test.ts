@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db";
-import { credentialSetupTokens, localCredentials, users } from "@/db/schema";
+import { credentialSetupTokens, instanceAuthority, localCredentials, users } from "@/db/schema";
 import { hashPassword } from "@/lib/auth/password";
 import { consumeSetupToken, createLocalUser } from "@/server/local-credentials";
 import { passwordResetPipeline } from "@/server/local-credentials/reset-pipeline";
@@ -16,7 +16,7 @@ import { callRoute, loadRoute, type MinimalRequestEvent } from "./support/reques
 
 /**
  * THE FORGOTTEN-PASSWORD ROUTE AND ITS PIPELINE (#2172, ADR-0053 section 2,
- * section 10, build step 4, as revised 2026-12-25).
+ * section 10, build step 4, as revised 2026-12-26).
  *
  * `POST /api/auth/local/reset` offers what was typed to the pipeline and
  * answers `202 {"accepted":true}`, the same for every input, before anything
@@ -31,8 +31,9 @@ import { callRoute, loadRoute, type MinimalRequestEvent } from "./support/reques
  * what a source's share of eight does is tried on the pipeline itself, in
  * `reset-pipeline.test.ts` and `password-reset-pipeline-2172.test.ts`.
  *
- * Whether an administrator may use this form is open with the owner, so every
- * account below is an ordinary member.
+ * An administrator's address (the flag, or the named primary) gets the same
+ * 202 as every other and no mail (§7); the equal-answer and no-mail cases below
+ * say so.
  */
 
 useCheapPasswordHashing();
@@ -176,6 +177,7 @@ afterEach(async () => {
   await releaseAll();
   harness.lookUp = null;
   harness.sender = null;
+  await getDb().delete(instanceAuthority);
 });
 
 /* ------------------------------------------------------------- the route */
@@ -209,11 +211,20 @@ function stableHeaders(response: Response): Array<[string, string]> {
 
 /* -------------------------------------------------------------- accounts */
 
-async function member(options: { disabled?: boolean } = {}): Promise<{ id: string; email: string }> {
+async function member(
+  options: { disabled?: boolean; administrator?: "flag" | "primary" } = {},
+): Promise<{ id: string; email: string }> {
   const email = `reset-${randomUUID().slice(0, 8)}@example.org`;
   const user = await createLocalUser({ email, displayName: "Reset Tester" }, { createdByUserId: adminId });
   await getDb().insert(localCredentials).values({ userId: user.id, passwordHash: await hashPassword(OLD_PASSWORD) });
   if (options.disabled) await getDb().update(users).set({ disabledAt: new Date() }).where(eq(users.id, user.id));
+  if (options.administrator === "flag") {
+    await getDb().update(users).set({ isInstanceAdmin: true }).where(eq(users.id, user.id));
+  }
+  if (options.administrator === "primary") {
+    await getDb().delete(instanceAuthority);
+    await getDb().insert(instanceAuthority).values({ primaryUserId: user.id });
+  }
   return { id: user.id, email };
 }
 
@@ -227,6 +238,8 @@ describe("the forgotten-password route", () => {
   it("answers every input with the same 202, the same headers, no cookie and no store", async () => {
     const known = await member();
     const disabled = await member({ disabled: true });
+    const flagged = await member({ administrator: "flag" });
+    const primary = await member({ administrator: "primary" });
     const bodies: Array<[string, BodyInit | undefined]> = [
       ["a known address", asJson({ email: known.email })],
       ["an address nobody has", asJson({ email: `nobody-${randomUUID().slice(0, 8)}@example.org` })],
@@ -234,6 +247,8 @@ describe("the forgotten-password route", () => {
       ["a missing address", asJson({})],
       ["a non-string address", asJson({ email: 42 })],
       ["a disabled account's address", asJson({ email: disabled.email })],
+      ["an instance administrator's address", asJson({ email: flagged.email })],
+      ["the primary administrator's address", asJson({ email: primary.email })],
       ["a body that is not JSON", "this is not json"],
       ["no body at all", undefined],
     ];
@@ -400,6 +415,28 @@ describe("the forgotten-password route", () => {
     await expect(consumeSetupToken(tokenIn(sent[0]), await hashPassword(NEW_PASSWORD)))
       .resolves.toMatchObject({ userId: who.id });
   }, 30_000);
+
+  it.each(["flag", "primary"] as const)(
+    "sends an administrator (%s) no mail and writes no row, and the answer is the one a member gets",
+    async (how) => {
+      harness.lookUp = null;
+      const administrator = await member({ administrator: how });
+      const ordinary = await member();
+
+      const forAdministrator = await post(asJson({ email: administrator.email }));
+      const forOrdinary = await post(asJson({ email: ordinary.email }));
+
+      expect(forAdministrator.status).toBe(202);
+      expect(forAdministrator.text).toBe(forOrdinary.text);
+      expect(stableHeaders(forAdministrator.response)).toEqual(stableHeaders(forOrdinary.response));
+      await until("the pipeline is empty", () => passwordResetPipeline.intake === 0 && passwordResetPipeline.sends === 0);
+      expect(sent.map((mail) => mail.to)).toEqual([ordinary.email]);
+      const rows = await getDb().select({ id: credentialSetupTokens.id })
+        .from(credentialSetupTokens).where(eq(credentialSetupTokens.userId, administrator.id));
+      expect(rows).toEqual([]);
+    },
+    30_000,
+  );
 
   it("passes the visitor's address as the source: the 9th different address from one is dropped, one from another is taken", async () => {
     holdEverything();

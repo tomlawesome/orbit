@@ -1,9 +1,10 @@
 import { createHash, randomBytes } from "node:crypto";
-import { eq } from "drizzle-orm";
-import { afterAll, describe, expect, it } from "vitest";
+import { eq, sql } from "drizzle-orm";
+import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { getDb } from "@/db";
-import { credentialSetupTokens, localCredentials, sessions, users } from "@/db/schema";
+import { credentialSetupTokens, instanceAuthority, localCredentials, sessions, users } from "@/db/schema";
 import { hashPassword } from "@/lib/auth/password";
+import { persistSetupToken, mintSetupToken, setupTokenOwner } from "@/server/local-credentials";
 import { useCheapPasswordHashing } from "./support/cheap-password-hashing";
 import { ORIGIN } from "./support/auth";
 import { cleanupIntegrationEnvironment, createIntegrationFixture } from "./support/fixtures";
@@ -17,6 +18,14 @@ import { callRoute, loadRoute } from "./support/request-event";
  * has no administrator behind it, so its row names no creator. Using any link
  * of any kind is refused for a disabled account, and a reset link is refused
  * once the account has no local password to reset.
+ *
+ * ADR-0053 build step 1, as revised 2026-12-26: a row says whether the mail
+ * for it was accepted (`send_confirmed`, true for everything written before and
+ * for every administrator's link), and a reset link no longer works for an
+ * account that has become an administrator since it was mailed, whether by
+ * `users.is_instance_admin` or by being named in `instance_authority`. The
+ * column has no entry in the schema file until it is built, so it is read with
+ * plain SQL.
  */
 
 useCheapPasswordHashing();
@@ -25,6 +34,10 @@ const { POST: consumeSetup } = await loadRoute("auth/local/setup");
 
 afterAll(async () => {
   await cleanupIntegrationEnvironment();
+});
+
+afterEach(async () => {
+  await getDb().delete(instanceAuthority);
 });
 
 const OLD_PASSWORD = "a-password-set-earlier";
@@ -51,6 +64,13 @@ async function storeLink(userId: string, purpose: Purpose): Promise<string> {
 }
 
 async function useLink(token: string): Promise<{ status: number; code: string | undefined }> {
+  const { status, code } = await useLinkFully(token);
+  return { status, code };
+}
+
+async function useLinkFully(
+  token: string,
+): Promise<{ status: number; code: string | undefined; cookie: string | null }> {
   const response = await callRoute(consumeSetup, {
     url: `${ORIGIN}/api/auth/local/setup`,
     method: "POST",
@@ -58,7 +78,7 @@ async function useLink(token: string): Promise<{ status: number; code: string | 
     body: JSON.stringify({ token, password: NEW_PASSWORD }),
   });
   const body = (await response.clone().json()) as { error?: { code?: string } };
-  return { status: response.status, code: body.error?.code };
+  return { status: response.status, code: body.error?.code, cookie: response.headers.get("set-cookie") };
 }
 
 async function storedHash(userId: string): Promise<string | undefined> {
@@ -162,3 +182,193 @@ describe("a link to reset a forgotten password (#2172)", () => {
     }
   }, 30_000);
 });
+
+async function sendConfirmed(userId: string): Promise<boolean[]> {
+  const rows = await getDb().execute(sql`
+    select send_confirmed from credential_setup_tokens where user_id = ${userId} order by created_at, id`);
+  return rows.map((row) => Boolean((row as { send_confirmed: boolean }).send_confirmed));
+}
+
+describe("whether the mail for a link was accepted (send_confirmed, ADR-0053 §3)", () => {
+  it("is true for a row written the way every row was written before, and for a reset row nobody marked", async () => {
+    const fixture = await createIntegrationFixture("reset-confirmed-default");
+    try {
+      const member = await fixture.session("member");
+      await seedLocalCredential(member.userId, OLD_PASSWORD);
+      await storeLink(member.userId, "reset");
+      await storeLink(member.userId, "recovery");
+
+      expect(await sendConfirmed(member.userId)).toEqual([true, true]);
+    } finally {
+      await fixture.cleanup();
+    }
+  }, 30_000);
+
+  it("is true for a link an administrator sends", async () => {
+    const fixture = await createIntegrationFixture("reset-confirmed-admin");
+    try {
+      const member = await fixture.session("member");
+      const admin = await fixture.session("admin");
+      await seedLocalCredential(member.userId, OLD_PASSWORD);
+
+      expect(await persistSetupToken(member.userId, mintSetupToken("recovery"), admin.userId)).toBe(true);
+
+      expect(await sendConfirmed(member.userId)).toEqual([true]);
+    } finally {
+      await fixture.cleanup();
+    }
+  }, 30_000);
+
+  it("can be false: a row can be stored unconfirmed", async () => {
+    const fixture = await createIntegrationFixture("reset-confirmed-false");
+    try {
+      const member = await fixture.session("member");
+      await seedLocalCredential(member.userId, OLD_PASSWORD);
+      await storeLink(member.userId, "reset");
+
+      await getDb().execute(sql`update credential_setup_tokens set send_confirmed = false where user_id = ${member.userId}`);
+
+      expect(await sendConfirmed(member.userId)).toEqual([false]);
+    } finally {
+      await fixture.cleanup();
+    }
+  }, 30_000);
+});
+
+describe("a reset link for an account that has become an administrator since (ADR-0053 §5, §7)", () => {
+  async function makeAdministrator(userId: string, how: "flag" | "primary"): Promise<void> {
+    if (how === "flag") {
+      await getDb().update(users).set({ isInstanceAdmin: true }).where(eq(users.id, userId));
+    } else {
+      await getDb().delete(instanceAuthority);
+      await getDb().insert(instanceAuthority).values({ primaryUserId: userId });
+    }
+  }
+
+  it.each(["flag", "primary"] as const)(
+    "is refused as setup_token_invalid when made an administrator by %s, with the password, the sessions and the link untouched and no cookie",
+    async (how) => {
+      const fixture = await createIntegrationFixture(`reset-made-admin-${how}`);
+      try {
+        const member = await fixture.session("member");
+        await seedLocalCredential(member.userId, OLD_PASSWORD);
+        const token = await storeLink(member.userId, "reset");
+        await makeAdministrator(member.userId, how);
+        const hashBefore = await storedHash(member.userId);
+        const sessionsBefore = await sessionCount(member.userId);
+        expect(sessionsBefore).toBeGreaterThan(0);
+
+        const answer = await useLinkFully(token);
+
+        expect(answer).toEqual({ status: 400, code: "setup_token_invalid", cookie: null });
+        expect(await storedHash(member.userId)).toBe(hashBefore);
+        expect(await consumedAt(member.userId)).toBeNull();
+        expect(await sessionCount(member.userId)).toBe(sessionsBefore);
+      } finally {
+        await fixture.cleanup();
+      }
+    },
+    30_000,
+  );
+
+  it.each(["flag", "primary"] as const)(
+    "is refused by the read-only check the page opens with when made an administrator by %s, and the link is not spent",
+    async (how) => {
+      const fixture = await createIntegrationFixture(`reset-owner-admin-${how}`);
+      try {
+        const member = await fixture.session("member");
+        await seedLocalCredential(member.userId, OLD_PASSWORD);
+        const token = await storeLink(member.userId, "reset");
+        await expect(setupTokenOwner(token)).resolves.toBe(member.userId);
+
+        await makeAdministrator(member.userId, how);
+
+        await expect(setupTokenOwner(token)).rejects.toMatchObject({ code: "setup_token_invalid" });
+        expect(await consumedAt(member.userId)).toBeNull();
+      } finally {
+        await fixture.cleanup();
+      }
+    },
+    30_000,
+  );
+
+  it.each(["flag", "primary"] as const)(
+    "does not stop a recovery link for an administrator made by %s: it sets the password as before",
+    async (how) => {
+      const fixture = await createIntegrationFixture(`reset-admin-recovery-${how}`);
+      try {
+        const member = await fixture.session("member");
+        await seedLocalCredential(member.userId, OLD_PASSWORD);
+        await makeAdministrator(member.userId, how);
+        const hashBefore = await storedHash(member.userId);
+        const token = await storeLink(member.userId, "recovery");
+
+        await expect(setupTokenOwner(token)).resolves.toBe(member.userId);
+        const answer = await useLink(token);
+
+        expect(answer.status).toBe(200);
+        expect(await storedHash(member.userId)).not.toBe(hashBefore);
+        expect(await consumedAt(member.userId)).not.toBeNull();
+      } finally {
+        await fixture.cleanup();
+      }
+    },
+    30_000,
+  );
+
+  it("does not stop a setup link for an administrator either", async () => {
+    const fixture = await createIntegrationFixture("reset-admin-setup");
+    try {
+      const member = await fixture.session("member");
+      await makeAdministrator(member.userId, "flag");
+      const token = await storeLink(member.userId, "setup");
+
+      await expect(setupTokenOwner(token)).resolves.toBe(member.userId);
+    } finally {
+      await fixture.cleanup();
+    }
+  }, 30_000);
+
+  it.each(["flag", "primary"] as const)(
+    "works again with a fresh reset link once administration (%s) is taken away: 200",
+    async (how) => {
+      const fixture = await createIntegrationFixture(`reset-admin-removed-${how}`);
+      try {
+        const member = await fixture.session("member");
+        await seedLocalCredential(member.userId, OLD_PASSWORD);
+        await makeAdministrator(member.userId, how);
+        const refused = await storeLink(member.userId, "reset");
+        expect((await useLink(refused)).code).toBe("setup_token_invalid");
+
+        if (how === "flag") await getDb().update(users).set({ isInstanceAdmin: false }).where(eq(users.id, member.userId));
+        else await getDb().delete(instanceAuthority);
+        const hashBefore = await storedHash(member.userId);
+        const fresh = await storeLink(member.userId, "reset");
+        const answer = await useLinkFully(fresh);
+
+        expect(answer.status).toBe(200);
+        expect(await storedHash(member.userId)).not.toBe(hashBefore);
+        expect(answer.cookie).not.toBeNull();
+      } finally {
+        await fixture.cleanup();
+      }
+    },
+    30_000,
+  );
+
+  it("does not stretch to the owner of a household who is not an administrator: the link works", async () => {
+    const fixture = await createIntegrationFixture("reset-household-owner");
+    try {
+      const owner = await fixture.session("owner");
+      const [flags] = await getDb().select({ admin: users.isInstanceAdmin }).from(users).where(eq(users.id, owner.userId));
+      expect(flags.admin).toBe(false);
+      await seedLocalCredential(owner.userId, OLD_PASSWORD);
+      const token = await storeLink(owner.userId, "reset");
+
+      expect((await useLink(token)).status).toBe(200);
+    } finally {
+      await fixture.cleanup();
+    }
+  }, 30_000);
+});
+

@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db";
 import { credentialSetupTokens, localCredentials } from "@/db/schema";
+import { userAddressLockKey } from "@/lib/auth/authority-locks";
 import { hashPassword } from "@/lib/auth/password";
 import { resetLoggerForTests } from "@/lib/logger";
 import { consumeSetupToken, createLocalUser, findAccountByEmail } from "@/server/local-credentials";
@@ -15,7 +16,7 @@ import { cleanupIntegrationEnvironment, createIntegrationFixture } from "./suppo
 
 /**
  * THE PIPELINE ON A REAL DATABASE, WITHOUT THE ROUTE (#2172, ADR-0053 section
- * 2, section 4, section 9, build steps 3 and 4, as revised 2026-12-25).
+ * 2, section 4, section 9, build steps 3 and 4, as revised 2026-12-26).
  *
  * The unit file `reset-pipeline.test.ts` tries the intake, the share and the
  * order with stubs. What needs the real lookup and the real send stage lives
@@ -24,8 +25,11 @@ import { cleanupIntegrationEnvironment, createIntegrationFixture } from "./suppo
  * and shutdown with a send in progress. The mailer is the test's and the only
  * clock is the one the test moves by hand.
  *
- * Whether an administrator may use this form is open with the owner, so every
- * account below is an ordinary member.
+ * The mailer is handed a second argument, `{ signal }`, which the 60-second
+ * cut-off fires (the ADR says "a signal", not what shape it takes; the builder
+ * may change it in `captureMailer`). `stop()` only empties what waits: it does
+ * not wait for a send and does not touch one, and a send's row is already
+ * written when its mail leaves, so there is nothing for it to write.
  */
 
 useCheapPasswordHashing();
@@ -124,19 +128,30 @@ const idle = (pipeline: { intake: number; sends: number }) => pipeline.intake ==
 
 /**
  * Captures every mail. `behaviour` says what a send then does: answer at once,
- * go silent after the data (the cut-off comes from the clock), or refuse.
+ * go silent after the data (the cut-off comes from the clock), refuse (a
+ * failure that is known), or never greet (a failure Orbit cannot place).
  */
-function captureMailer(behaviour: (to: string) => "answer" | "silent" | "refuse" = () => "answer") {
+function captureMailer(behaviour: (to: string) => "answer" | "silent" | "refuse" | "never-greets" = () => "answer") {
   const sent: SmtpNotification[] = [];
+  const signals: Array<AbortSignal | undefined> = [];
   return {
     sent,
+    signals,
+    /** Sends whose signal has not fired: connections that are still open. */
+    get open(): number {
+      return signals.filter((signal) => signal && !signal.aborted).length;
+    },
     mailer: {
-      async sendEmail(notification: SmtpNotification) {
+      async sendEmail(notification: SmtpNotification, options?: { signal?: AbortSignal }) {
         sent.push(notification);
+        signals.push(options?.signal);
         const what = behaviour(notification.to);
         if (what === "silent") await new Promise<never>(() => {});
         if (what === "refuse") {
           throw Object.assign(new Error("mailbox unavailable"), { responseCode: 550, code: "EENVELOPE" });
+        }
+        if (what === "never-greets") {
+          throw Object.assign(new Error("Greeting never received"), { code: "ETIMEDOUT", command: "CONN" });
         }
       },
     },
@@ -172,26 +187,74 @@ async function linkWorks(token: string): Promise<boolean> {
   }
 }
 
+/** Sessions of this database that are queued behind a lock. */
+async function lockWaiters(): Promise<number> {
+  const rows = await getDb().execute(sql`
+    select count(*)::int as waiting from pg_stat_activity
+    where wait_event_type = 'Lock' and datname = current_database()`);
+  return Number((rows[0] as { waiting: number }).waiting);
+}
+
+/** Holds the per-user lock a link's write waits for, in another connection, until `release()`. */
+function holdUserLock(userId: string) {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  let taken!: () => void;
+  const lockTaken = new Promise<void>((resolve) => { taken = resolve; });
+  const done = getDb().transaction(async (transaction) => {
+    await transaction.execute(sql`select pg_advisory_xact_lock(hashtextextended(${userAddressLockKey(userId)}, 0))`);
+    taken();
+    await held;
+  });
+  return { taken: lockTaken, release, done };
+}
+
 const madeUp = () => `nobody-${randomUUID().slice(0, 12)}@example.org`;
 
 /* ---------------------------------------------------------------- cases */
 
 describe("made-up addresses while the mail is slow", () => {
-  it("are looked up and finished with while two sends hang, and a third member's text is looked up behind them", async () => {
-    const [x, y, z] = [await member(), await member(), await member()];
-    const mail = captureMailer(() => "silent");
+  it("cannot shut a member out: from one source, one member then 64 made-up addresses, and from another source another member is mailed while the first send is pending", async () => {
+    const a = await member();
+    const b = await member();
+    const mail = captureMailer((to) => (to === a.email ? "silent" : "answer"));
     const pipeline = pipelineOf({ mailer: mail.mailer });
-    pipeline.offer(x.email, "source-s");
-    pipeline.offer(y.email, "source-s");
+    pipeline.offer(a.email, "source-s");
+    await until("A's send is stuck in the mail", () => mail.sent.length === 1);
+
+    for (let index = 0; index < 64; index += 1) pipeline.offer(madeUp(), "source-s");
+    pipeline.offer(b.email, "source-t");
+
+    await until("B's mail has gone while A's is still pending", () => mail.sent.some((one) => one.to === b.email));
+    await until("everything accepted is looked up", () => pipeline.intake === 0);
+    expect(mail.sent.map((one) => one.to)).toEqual([a.email, b.email]);
+    expect(await rowCount(b.id)).toBe(1);
+    expect(await linkWorks(mail.tokenFor(b.email))).toBe(true);
+    // Only source S, over its share of 8, lost anything.
+    expect(linesWith("queue_full").length).toBeGreaterThan(0);
+  }, 30_000);
+
+  it("are all looked up while two sends hang: 50 unknown addresses, and the intake is empty", async () => {
+    const [x, y] = [await member(), await member()];
+    const mail = captureMailer(() => "silent");
+    const looked: string[] = [];
+    const pipeline = pipelineOf({
+      mailer: mail.mailer,
+      lookUp: async (typed) => {
+        looked.push(typed);
+        const account = await findAccountByEmail(typed);
+        return account ? { userId: account.userId } : null;
+      },
+    });
+    pipeline.offer(x.email, null);
+    pipeline.offer(y.email, null);
     await until("both sends are stuck in the mail", () => mail.sent.length === 2);
 
-    pipeline.offer(z.email, "source-t");
-    for (let index = 0; index < SHARE; index += 1) pipeline.offer(madeUp(), "source-t");
+    for (let index = 0; index < 50; index += 1) pipeline.offer(madeUp(), null);
 
-    await until("every text is looked up although the mail has not answered", () => pipeline.intake === 0);
-    expect(pipeline.sends).toBe(3);
+    await until("all 52 texts are looked up although two sends have not answered", () => looked.length === 52 && pipeline.intake === 0);
+    expect(pipeline.sends).toBe(2);
     expect(mail.sent).toHaveLength(2);
-    expect(linesWith("not_eligible").length).toBeGreaterThan(0);
   }, 30_000);
 
   it("log not_eligible and no address", async () => {
@@ -268,33 +331,112 @@ describe("one address asked for again and again, with the mail down", () => {
   }, 60_000);
 });
 
+describe("one address asked for again and again, with a mail server that never greets", () => {
+  it("reaches the mailer for that address once in 3 minutes, as the unconfirmed row holds the account, and still mails the next member", async () => {
+    const a = await member();
+    const b = await member();
+    const mail = captureMailer((to) => (to === a.email ? "never-greets" : "answer"));
+    const pipeline = pipelineOf({ mailer: mail.mailer });
+
+    for (let step = 0; step <= 36; step += 1) {
+      clock.advance(5_000);
+      pipeline.offer(a.email, "source-s");
+      if (step === 18) pipeline.offer(b.email, "source-t");
+      await until(`step ${step} is worked through`, () => idle(pipeline));
+    }
+
+    expect(mail.sent.filter((one) => one.to === a.email)).toHaveLength(1);
+    expect(mail.sent.filter((one) => one.to === b.email)).toHaveLength(1);
+    expect(await rowCount(a.id)).toBe(1);
+    expect(await rowCount(b.id)).toBe(1);
+    expect(linesWith("send_unconfirmed").length).toBeGreaterThan(0);
+  }, 60_000);
+});
+
 describe("two sends at a time", () => {
-  it("works the two oldest accounts first, cuts each off at 60 seconds, and then takes the third", async () => {
-    const [x, y, z] = [await member(), await member(), await member()];
+  it("works the two oldest accounts first, cuts each off at 60 seconds with its signal, and then takes the next two, and then the last", async () => {
+    const accounts = [await member(), await member(), await member(), await member()];
+    const last = await member();
     const mail = captureMailer(() => "silent");
     const pipeline = pipelineOf({ mailer: mail.mailer });
 
-    pipeline.offer(x.email, "source-s");
-    pipeline.offer(y.email, "source-s");
-    pipeline.offer(z.email, "source-s");
+    for (const who of [...accounts, last]) pipeline.offer(who.email, null);
     await until("two mails have gone", () => mail.sent.length === 2);
-    await until("all three texts are looked up", () => pipeline.intake === 0);
+    await until("all five texts are looked up", () => pipeline.intake === 0);
     await nextTurn();
 
-    expect(mail.sent.map((one) => one.to)).toEqual([x.email, y.email]);
-    expect(pipeline.sends).toBe(3);
+    expect(mail.sent.map((one) => one.to)).toEqual([accounts[0].email, accounts[1].email]);
+    expect(pipeline.sends).toBe(5);
+    expect(mail.open).toBe(2);
 
     clock.advance(SEND_LIMIT_MS);
-    await until("the third mail has gone", () => mail.sent.length === 3);
-    expect(mail.sent[2].to).toBe(z.email);
-    expect(await rowCount(x.id)).toBe(1);
-    expect(await rowCount(y.id)).toBe(1);
+    await until("the next two mails have gone", () => mail.sent.length === 4);
+    expect(mail.sent.slice(2).map((one) => one.to)).toEqual([accounts[2].email, accounts[3].email]);
+    // The first two sends were cut off and their connections told to close; the next two are open.
+    expect(mail.signals.slice(0, 2).every((signal) => signal?.aborted === true)).toBe(true);
+    expect(mail.signals.slice(2).every((signal) => signal?.aborted === false)).toBe(true);
+    expect(mail.open).toBe(2);
+    expect(mail.sent).toHaveLength(4);
+
+    clock.advance(SEND_LIMIT_MS);
+    await until("the fifth mail has gone", () => mail.sent.length === 5);
+    expect(mail.sent[4].to).toBe(last.email);
+    expect(mail.signals.slice(0, 4).every((signal) => signal?.aborted === true)).toBe(true);
 
     clock.advance(SEND_LIMIT_MS);
     await until("the send stage is empty", () => idle(pipeline));
-    expect(await rowCount(z.id)).toBe(1);
-    for (const who of [x, y, z]) expect(await linkWorks(mail.tokenFor(who.email))).toBe(true);
+    expect(mail.open).toBe(0);
+    for (const who of [...accounts, last]) {
+      expect(await rowCount(who.id)).toBe(1);
+      expect(await linkWorks(mail.tokenFor(who.email))).toBe(true);
+    }
   }, 60_000);
+
+  it("never has more than 2 connections open in 10 minutes of the sender's clock, with accounts handed over all the while", async () => {
+    const accounts: Array<{ id: string; email: string }> = [];
+    for (let index = 0; index < 24; index += 1) accounts.push(await member());
+    const mail = captureMailer(() => "silent");
+    const pipeline = pipelineOf({ mailer: mail.mailer });
+    let mostOpen = 0;
+
+    for (let minute = 0; minute < 10; minute += 1) {
+      for (const who of accounts) pipeline.offer(who.email, null);
+      await until(`two more mails have gone in minute ${minute}`, () => {
+        mostOpen = Math.max(mostOpen, mail.open);
+        return mail.sent.length >= 2 * (minute + 1) && pipeline.intake === 0;
+      });
+      expect(mail.open).toBe(2);
+      clock.advance(SEND_LIMIT_MS);
+      mostOpen = Math.max(mostOpen, mail.open);
+    }
+
+    expect(mostOpen).toBe(2);
+    expect(mail.sent.length).toBeGreaterThanOrEqual(20);
+    expect(mail.signals.filter((signal) => signal?.aborted).length).toBeGreaterThanOrEqual(18);
+  }, 120_000);
+
+  it("lets the next accounts start when two turns are stuck on the database: each is given up after 5 seconds, database_slow is logged and the third account is mailed", async () => {
+    const [a, b, c] = [await member(), await member(), await member()];
+    const mail = captureMailer();
+    const pipeline = pipelineOf({ mailer: mail.mailer });
+    const locks = [holdUserLock(a.id), holdUserLock(b.id)];
+    try {
+      await Promise.all(locks.map((lock) => lock.taken));
+      for (const who of [a, b, c]) pipeline.offer(who.email, null);
+      await until("both writes are waiting on their locks", async () => (await lockWaiters()) >= 2);
+      await until("the third account is looked up and waits", () => pipeline.intake === 0 && pipeline.sends === 3);
+      expect(mail.sent).toEqual([]);
+
+      clock.advance(5_000);
+
+      await until("the third account's mail has gone", () => mail.sent.length === 1);
+      expect(mail.sent[0].to).toBe(c.email);
+      expect(linesWith("database_slow").length).toBeGreaterThan(0);
+    } finally {
+      for (const lock of locks) lock.release();
+      for (const lock of locks) await lock.done;
+    }
+  }, 30_000);
 });
 
 describe("without a mailer", () => {
@@ -321,7 +463,7 @@ describe("without a mailer", () => {
 });
 
 describe("stopping while a send is in progress", () => {
-  it("writes the rows at once, drops the rest with one dropped_at_shutdown line, and discards a later text", async () => {
+  it("resolves at once without touching the send, drops the rest with one dropped_at_shutdown line, discards a later text, and leaves the sends' rows and tokens working", async () => {
     const [x, y, z] = [await member(), await member(), await member()];
     const mail = captureMailer(() => "silent");
     let holdLookup = false;
@@ -347,17 +489,25 @@ describe("stopping while a send is in progress", () => {
     resetLoggerForTests();
     logged = [];
 
-    // The lookup in progress is cut off at once; stop() does not wait for it, or for a send.
-    await pipeline.stop();
+    // No clock is moved and no send ends: stop() must not be waiting for either.
+    let resolved = false;
+    const stopping = pipeline.stop().then(() => { resolved = true; });
+    await until("stop() has resolved", () => resolved);
+    await stopping;
 
+    expect(mail.sent).toHaveLength(2);
+    expect(mail.signals.every((signal) => signal?.aborted === false)).toBe(true);
+    // The two sends are still in progress: stop() waited for neither and cut neither.
+    await nextTurn();
+    expect(pipeline.sends).toBe(2);
+    expect(linesWith("dropped_at_shutdown")).toHaveLength(1);
+    expect(linesWith("mail_not_configured")).toEqual([]);
+    // The rows were written before the mails left, so stop() has none to write.
     expect(await rowCount(x.id)).toBe(1);
     expect(await rowCount(y.id)).toBe(1);
     expect(await rowCount(z.id)).toBe(0);
     expect(await linkWorks(mail.tokenFor(x.email))).toBe(true);
     expect(await linkWorks(mail.tokenFor(y.email))).toBe(true);
-    expect(mail.sent).toHaveLength(2);
-    expect(linesWith("dropped_at_shutdown")).toHaveLength(1);
-    expect(linesWith("mail_not_configured")).toEqual([]);
 
     const lookedBefore = looked.length;
     pipeline.offer(madeUp(), "source-u");
@@ -365,4 +515,21 @@ describe("stopping while a send is in progress", () => {
     expect(looked).toHaveLength(lookedBefore);
     expect(pipeline.intake).toBe(0);
   }, 60_000);
+
+  it("is called again with no effect: still one dropped_at_shutdown line", async () => {
+    const who = await member();
+    const mail = captureMailer(() => "silent");
+    const pipeline = pipelineOf({ mailer: mail.mailer });
+    pipeline.offer(who.email, null);
+    await until("the send is in progress", () => mail.sent.length === 1);
+    pipeline.offer(madeUp(), null);
+    resetLoggerForTests();
+    logged = [];
+
+    await pipeline.stop();
+    await pipeline.stop();
+
+    expect(linesWith("dropped_at_shutdown").length).toBeLessThanOrEqual(1);
+    expect(await rowCount(who.id)).toBe(1);
+  }, 30_000);
 });
