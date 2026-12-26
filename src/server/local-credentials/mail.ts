@@ -18,7 +18,7 @@
 
 import { firstName, formatInvitationDate, hostOf, householdLine, isMailLink, renderMail } from "@/server/invitations/mail";
 import { formatApprovalMoment } from "@/server/sign-in-approvals/mail";
-import type { IssuedSetupTokenPurpose } from "@/server/local-credentials";
+import type { IssuedSetupTokenPurpose, WayBack } from "@/server/local-credentials";
 
 export interface SetupMailContext {
   /** The recipient's chosen display name; only its first word is used. */
@@ -223,9 +223,19 @@ export interface PasswordChangedMailContext {
   displayName: string;
   /** The instance's own `APP_URL`, for the host line; unreadable leaves it out. */
   appUrl?: string;
-  /** Whether the account is an administrator, who cannot reset by mail (`mayResetByMail`). */
-  administrator: boolean;
+  /** Which way back works for this account (`wayBackFor`). */
+  wayBack: WayBack;
 }
+
+/** What the notice tells somebody to do whose password was changed by another (ADR-0053 §8). */
+const WAY_BACK_LINES: Record<WayBack, string[]> = {
+  sign_in_page: [
+    "Was that not you? Reset your password from the sign-in page now, then tell",
+    "your administrator.",
+  ],
+  another_administrator: ["Was that not you? Ask another administrator for a new link now."],
+  server: ["Was that not you? Make a recovery link on the server now."],
+};
 
 /**
  * The notice that a link replaced an account's password (#2172, ADR-0053 §8).
@@ -242,15 +252,7 @@ export function renderPasswordChangedMail(context: PasswordChangedMailContext): 
     "The device that changed it is still signed in. Every other one has been",
     "signed out.",
   ];
-  const unexpected = context.administrator
-    ? [
-      "Was that not you? Ask another administrator for a new link now. If there is",
-      "nobody to ask, make a recovery link on the server.",
-    ]
-    : [
-      "Was that not you? Reset your password from the sign-in page now, then tell",
-      "your administrator.",
-    ];
+  const unexpected = WAY_BACK_LINES[context.wayBack];
 
   const text = [
     `Hello ${given},`, "", changed, "", ...signedOut, "", ...unexpected, "", householdLine(host), "",

@@ -6,7 +6,9 @@ import { assertPasswordBounds, hashNewPassword } from "@/lib/auth/password";
 import { assertSameOrigin, createSession, deleteSessionToken } from "@/lib/auth/session";
 import { getAuthConfig } from "@/lib/env";
 import { assertNotRefusedPassword, consumeSetupToken, setupTokenOwner } from "@/server/local-credentials";
+import { announcePasswordChange } from "@/server/local-credentials/password-changed-notice";
 import { readLenientJson } from "@/server/http/body";
+import type { ApiEvent } from "@/server/http/types";
 import { api } from "@/server/http/wrap";
 
 /**
@@ -26,6 +28,9 @@ import { api } from "@/server/http/wrap";
  * change follows, because setting a new password after losing the old one is
  * a password change. A `setup` token has no prior credential and ordinarily
  * no prior session to revoke.
+ *
+ * A replaced password is told to the account by mail, after this answers and
+ * whatever it answers (ADR-0053 §8).
  */
 export const POST = api(
   async (event) => {
@@ -51,32 +56,45 @@ export const POST = api(
 
     const consumed = await consumeSetupToken(token, passwordHash);
 
-    /* Kills whatever session THIS browser held, which may belong to a
-       different account than the one the token names; `consumeSetupToken`
-       already revoked every session the token's own owner held. */
-    await deleteSessionToken(event.cookies.get(sessionCookieName(config)));
-    let session;
     try {
-      session = await createSession(consumed.userId, config, event.request.headers.get("user-agent"));
-    } catch (error) {
-      /* The password is saved, and the mark it cleared is already back: a
-         refusal landed in between (#1881). As every sign-in route does, the
-         answer is the change-password hold, never a raw 403 (errors.ts). */
-      if (error instanceof PasswordChangeRequiredError) {
-        const hold = await issuePasswordChangeHold(event.cookies, error, config);
-        return new Response(
-          JSON.stringify({ state: "password_change_required", refusedAt: hold.refusedAt }),
-          { status: 200, headers: { "content-type": "application/json", "cache-control": "no-store" } },
-        );
-      }
-      throw error;
+      return await signInOwner(event, config, consumed.userId);
+    } finally {
+      if (consumed.replaced && consumed.purpose !== "setup") announcePasswordChange(consumed.userId);
     }
-    setSessionCookie(event.cookies, session.token, config);
-
-    return new Response(
-      JSON.stringify({ authenticated: true }),
-      { status: 200, headers: { "content-type": "application/json", "cache-control": "no-store" } },
-    );
   },
   { errorResponse: authErrorResponse },
 );
+
+/** Signs the browser in as the account whose password the link has just set. */
+async function signInOwner(
+  event: ApiEvent,
+  config: ReturnType<typeof getAuthConfig>,
+  userId: string,
+): Promise<Response> {
+  /* Kills whatever session THIS browser held, which may belong to a
+     different account than the one the token names; `consumeSetupToken`
+     already revoked every session the token's own owner held. */
+  await deleteSessionToken(event.cookies.get(sessionCookieName(config)));
+  let session;
+  try {
+    session = await createSession(userId, config, event.request.headers.get("user-agent"));
+  } catch (error) {
+    /* The password is saved, and the mark it cleared is already back: a
+       refusal landed in between (#1881). As every sign-in route does, the
+       answer is the change-password hold, never a raw 403 (errors.ts). */
+    if (error instanceof PasswordChangeRequiredError) {
+      const hold = await issuePasswordChangeHold(event.cookies, error, config);
+      return new Response(
+        JSON.stringify({ state: "password_change_required", refusedAt: hold.refusedAt }),
+        { status: 200, headers: { "content-type": "application/json", "cache-control": "no-store" } },
+      );
+    }
+    throw error;
+  }
+  setSessionCookie(event.cookies, session.token, config);
+
+  return new Response(
+    JSON.stringify({ authenticated: true }),
+    { status: 200, headers: { "content-type": "application/json", "cache-control": "no-store" } },
+  );
+}

@@ -826,22 +826,42 @@ export async function discardUnsentResetToken(tokenHash: string): Promise<void> 
 }
 
 /**
- * Whether this account may set a new password through a mailed reset link
- * (ADR-0053 §7). An administrator may not: a mailbox alone must not be enough
- * to take over the instance. Both places that say who administers it are read
+ * How an account whose password is lost gets in again: the reset form on the
+ * sign-in page, a link from another administrator, or, for the primary
+ * administrator, to whom no other can send one, a link made on the server.
+ */
+export type WayBack = "sign_in_page" | "another_administrator" | "server";
+
+/**
+ * Which way back works for this account (ADR-0053 §7, §8), null when there is
+ * no such account. Both places that say who administers the instance are read
  * directly, disabled or not. Owning a household is not administering it.
  */
-export async function mayResetByMail(
+export async function wayBackFor(
   userId: string,
   executor: ReturnType<typeof getDb> | Executor = getDb(),
-): Promise<boolean> {
+): Promise<WayBack | null> {
   const [user] = await executor
     .select({ isInstanceAdmin: users.isInstanceAdmin, primaryUserId: instanceAuthority.primaryUserId })
     .from(users)
     .leftJoin(instanceAuthority, eq(instanceAuthority.primaryUserId, users.id))
     .where(eq(users.id, userId))
     .limit(1);
-  return user !== undefined && !user.isInstanceAdmin && user.primaryUserId === null;
+  if (!user) return null;
+  if (user.primaryUserId !== null) return "server";
+  return user.isInstanceAdmin ? "another_administrator" : "sign_in_page";
+}
+
+/**
+ * Whether this account may set a new password through a mailed reset link
+ * (ADR-0053 §7). An administrator may not: a mailbox alone must not be enough
+ * to take over the instance.
+ */
+export async function mayResetByMail(
+  userId: string,
+  executor: ReturnType<typeof getDb> | Executor = getDb(),
+): Promise<boolean> {
+  return await wayBackFor(userId, executor) === "sign_in_page";
 }
 
 /**

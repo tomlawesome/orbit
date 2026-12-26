@@ -146,10 +146,27 @@ export function waitAtMost<T>(
 class DatabaseSlowError extends Error {}
 
 /** One database step, given up after its limit. A write given up may still land, and is let. */
-async function databaseStep<T>(clock: ResetClock, step: Promise<T>): Promise<T> {
+export async function databaseStep<T>(clock: ResetClock, step: Promise<T>): Promise<T> {
   const answer = await waitAtMost(clock, DATABASE_STEP_LIMIT_MS, step).result;
   if (answer === CUT_OFF) throw new DatabaseSlowError();
   return answer;
+}
+
+/** One send, given up at its limit with its connection closed. */
+export async function sendWithinLimit(
+  clock: ResetClock,
+  to: string,
+  mail: Parameters<typeof sendBoundedMail>[1],
+  mailer?: SetupMailer | null,
+): Promise<Awaited<ReturnType<typeof sendBoundedMail>> | typeof CUT_OFF> {
+  const cutOff = new AbortController();
+  const delivery = await waitAtMost(
+    clock,
+    SEND_LIMIT_MS,
+    sendBoundedMail(to, mail, mailer, new Date(), cutOff.signal),
+  ).result;
+  if (delivery === CUT_OFF) cutOff.abort();
+  return delivery;
 }
 
 /**
@@ -243,21 +260,12 @@ export function createPasswordResetSender(options: PasswordResetSenderOptions = 
     return pausedUntil.has(userId);
   }
 
-  /** The send, given up at its limit with its connection closed. */
   async function send(
     recipient: AddressedRecipient,
     mail: ReturnType<typeof renderResetMail>,
   ): Promise<"accepted" | "failed" | "unknown"> {
-    const cutOff = new AbortController();
-    const delivery = await waitAtMost(
-      clock,
-      SEND_LIMIT_MS,
-      sendBoundedMail(recipient.email, mail, mailer, new Date(), cutOff.signal),
-    ).result;
-    if (delivery === CUT_OFF) {
-      cutOff.abort();
-      return "unknown";
-    }
+    const delivery = await sendWithinLimit(clock, recipient.email, mail, mailer);
+    if (delivery === CUT_OFF) return "unknown";
     if (!delivery.maybeDelivered) return "failed";
     return delivery.sentAt ? "accepted" : "unknown";
   }
