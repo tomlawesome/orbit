@@ -139,12 +139,13 @@ Only the owner changes these settings. The rest is in
   `node scripts/ci/chunks-inputs.mjs`, and committing both files.
 - Coverage files are kept 30 days. Each coverage chunk has `max_record_age_days:
   28` in `ci/chunks-manifest.yml` (a whole number from 1 to 29): a record older
-  than that is not trusted, so the chunk runs again before its files expire, and
-  two days are left for a late pipeline. A new coverage chunk needs the key;
-  `node scripts/ci/chunks-jobs.mjs --check` refuses one without it. When a
-  skipped chunk's file has gone anyway, play that chunk's manual job in the
-  pipeline's child pipeline, then retry `fast_coverage`; its message names the
-  chunk. The job is the one in the plan row's `job_id`.
+  than that is not trusted, so the chunk runs again before its files expire.
+  A new coverage chunk needs the key; `node scripts/ci/chunks-jobs.mjs --check`
+  refuses one without it. `fast_coverage` plans again, so it fails, naming the
+  chunk, if a record passes 28 days while the pipeline runs, or if a skipped
+  chunk's file has gone anyway. Then play that chunk's manual job in the
+  pipeline's child pipeline and retry `fast_coverage`. The job with the files is
+  the one in the plan row's `job_id`.
 - The integration and docker chunks know no lane or risk class: they run
   wherever their inputs changed, batch merge requests and the nightly included.
 - The chunks start right after the plan and do not wait for `classify` or
