@@ -263,7 +263,7 @@ describe("the sign-in routes while the encryption key is unusable (#1405), throu
     expect(await locked.json()).toEqual({
       configured: true,
       claimed: true,
-      methods: { local: true, oidc: true, localAccounts: true, secondFactor: true },
+      methods: { local: true, oidc: true, localAccounts: true, secondFactor: true, passwordReset: false },
       phase: "running",
       encryptionKey: "unusable",
       contactAddress: null,

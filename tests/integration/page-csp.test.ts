@@ -39,6 +39,9 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { until } from "../../scripts/test-wait.mjs";
+import { getDb } from "@/db";
+import { credentialSetupTokens } from "@/db/schema";
+import { createIntegrationFixture } from "./support/fixtures";
 
 const repo = fileURLToPath(new URL("../../", import.meta.url));
 const shimSource = join(repo, "scripts", "web-server.mjs");
@@ -337,6 +340,40 @@ describe("every response carries X-Frame-Options: DENY (#1411)", () => {
     const answer = await get("/api/health");
     expect(answer.status).toBe(200);
     expect(answer.headers["x-frame-options"]).toBe("DENY");
+  });
+});
+
+/* -------------------------------------------------- the link page's referrer policy */
+
+/* #2172, ADR-0053 section 5: a page that holds a one-use secret in its address
+   must not hand that address to whatever it links to or loads. `/setup/<token>`
+   is rendered per request; it answers the header for a link that works and
+   for one that does not, so the header says nothing about which it was.
+   The link is written straight to the table, and the app, a separate process
+   on the same database, reads it from there. */
+describe("the link page answers Referrer-Policy: no-referrer (#2172)", () => {
+  it("for a link that does not exist", async () => {
+    const answer = await page(`/setup/${randomUUID()}${randomUUID()}`);
+    expect(answer.status).toBe(200);
+    expect(answer.headers["referrer-policy"]).toBe("no-referrer");
+  });
+
+  it("for a live link", async () => {
+    const fixture = await createIntegrationFixture("page-referrer-live");
+    const token = `${randomUUID()}${randomUUID()}`.replaceAll("-", "");
+    await getDb().insert(credentialSetupTokens).values({
+      userId: fixture.users.member.id,
+      tokenHash: createHash("sha256").update(token, "utf8").digest("hex"),
+      purpose: "reset",
+      expiresAt: new Date(Date.now() + 3_600_000),
+      createdByUserId: null,
+    });
+
+    const answer = await page(`/setup/${token}`);
+
+    expect(answer.status).toBe(200);
+    expect(answer.headers["referrer-policy"]).toBe("no-referrer");
+    await fixture.cleanup();
   });
 });
 
