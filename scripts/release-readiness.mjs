@@ -1315,8 +1315,11 @@ export function realLookups({ repoDir, target, remote: requestedRemote, sharedCh
     if (tip !== "" && !gitSucceeds(repoDir, ["cat-file", "-e", `${tip}^{commit}`])) {
       throw new Error(`cannot tell whether ${branch} still holds ${commit}: its tip ${tip} is not in this clone; run git fetch ${remote} ${branch} first`);
     }
-    if (tip === "" || !gitSucceeds(repoDir, ["merge-base", "--is-ancestor", commit, tip])) {
-      throw new Error(`${remote} has ${tip === "" ? "no branch" : "a branch"} ${branch} ${tip === "" ? "to hold" : "that does not hold"} the image's commit ${commit}, and promote_stable refuses without it: restore the branch at that commit with git push -o ci.skip ${remote} ${commit}:refs/heads/${branch}`);
+    if (tip === "") {
+      throw new Error(`${remote} has no branch ${branch} to hold the image's commit ${commit}, and promote_stable refuses without it: restore the branch at that commit with git push -o ci.skip ${remote} ${commit}:refs/heads/${branch}`);
+    }
+    if (!gitSucceeds(repoDir, ["merge-base", "--is-ancestor", commit, tip])) {
+      throw new Error(`${remote} has a branch ${branch} that does not hold the image's commit ${commit}, and promote_stable refuses without it: push a new hotfix commit and merge it into preview again`);
     }
   };
 

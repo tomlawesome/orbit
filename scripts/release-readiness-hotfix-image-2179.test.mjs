@@ -569,12 +569,16 @@ describe("evidenceAgeDays asks the remote for the source branch when the tested 
     const message = await refusedWith(w, f);
     expect(message).toContain(BRANCH);
     expect(message).toMatch(/restore/iu);
+    expect(message).toContain(`git push -o ci.skip origin ${f.tip}:refs/heads/${BRANCH}`);
   }, TIMEOUT);
 
   it("refuses a branch at a commit that does not have the tested commit", async () => {
     const { w, f } = setup();
     w.pushBranch(BRANCH, f.base);
-    expect(await refusedWith(w, f)).toContain(BRANCH);
+    const message = await refusedWith(w, f);
+    expect(message).toContain(BRANCH);
+    // Git refuses that push while the branch exists.
+    expect(message).not.toMatch(/restore|git push/iu);
   }, TIMEOUT);
 
   it("never passes a branch whose tip this clone does not have", async () => {

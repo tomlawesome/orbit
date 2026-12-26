@@ -1409,8 +1409,10 @@ release_readiness:
     - *docker_cli
     - |
       set -eu
+      # The hotfix branches too: the check looks for a hotfix image's commit on its branch (#2179).
       git fetch --quiet --tags origin \
-        "+refs/heads/${CI_MERGE_REQUEST_TARGET_BRANCH_NAME}:refs/remotes/origin/${CI_MERGE_REQUEST_TARGET_BRANCH_NAME}"
+        "+refs/heads/${CI_MERGE_REQUEST_TARGET_BRANCH_NAME}:refs/remotes/origin/${CI_MERGE_REQUEST_TARGET_BRANCH_NAME}" \
+        "+refs/heads/hotfix/*:refs/remotes/origin/hotfix/*"
       node scripts/release-readiness.mjs --target "$CI_MERGE_REQUEST_TARGET_BRANCH_NAME" --remote origin
 
 # The shared check of the signed release record (#2160), beside
