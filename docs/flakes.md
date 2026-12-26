@@ -1224,6 +1224,7 @@ timeout on this one case rather than a global raise.
 ## scripts/install.rollback.test.mjs "install.sh: application readiness probe > answers ready, from orbit with exit 0"
 
 - 2026-12-06 · !1565 534eda54a · pipeline 6590 / fast 1/2 (job 79214) · failed at 3528 ms (siblings ~160 ms); file and install.sh identical on dev and batch-b; passes locally. First sighting.
+- 2026-12-25 · !1666 5fba5d864 · pipeline 8607 / test:node:install-undo (job 103188) · failed at 3307 ms; passes locally on the same commit. Second sighting.
 
 ## scripts/install.backups.test.mjs "a slow but healthy compose down (4 s) is not a timeout"
 
