@@ -1,0 +1,37 @@
+import type { Page, Request, Response } from "@playwright/test";
+
+/* How long a request may go unanswered: well inside the limit of every test
+   that asks, so the failure is this one, naming the request, and not the bare
+   test timeout. A ceiling, not a wait: an answer ends it at once. */
+const UNANSWERED = 60_000;
+
+const words = (request: Request) => `${request.method()} ${new URL(request.url()).pathname}`;
+
+/**
+ * The answer to the next `name` request ("GET /api/workspace") the page
+ * makes, checked to be a success (#2182). Call it BEFORE the act that causes
+ * the request, await it after, then look for what the answer draws: a slow
+ * server then costs time, not the expectation's own limit.
+ *
+ * Only a request made after the call counts, so an earlier document's answer
+ * still on its way is not taken for this one.
+ */
+export function answerTo(page: Page, name: string): Promise<Response> {
+  const asked = new Set<Request>();
+  const note = (request: Request) => {
+    if (words(request) === name) asked.add(request);
+  };
+  page.on("request", note);
+  const answer = page.waitForResponse((response) => asked.has(response.request()), { timeout: UNANSWERED })
+    .catch((cause: Error) => {
+      throw new Error(`${name}: ${asked.size ? "asked, but no answer came" : "the page never asked"}: ${cause.message}`, { cause });
+    })
+    .then((response) => {
+      if (!response.ok()) throw new Error(`${name} answered HTTP ${response.status()}, not a success`);
+      return response;
+    })
+    .finally(() => page.off("request", note));
+  /* A step that fails before the caller awaits this reports its own error. */
+  answer.catch(() => {});
+  return answer;
+}

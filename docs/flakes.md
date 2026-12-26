@@ -926,7 +926,8 @@ timeout on this one case rather than a global raise.
 
 ## web/tests/fidelity/pocket-home-drawers.spec.js:280 "the north star rests in the dial's corner, floats once the dial has scrolled off, and comes back"
 
-- 2026-11-28 · dev 69668406 (the !1516 merge; no product code) · nightly pipeline 5714 / screens_chromium (job 69750) · `expect(Math.round(box.y + box.height)).toBe(664 - 20)` at :297: expected 644, received 645, a one-pixel rounding miss, with host load about 10-35; the retried job 69880 passed, and so did pipeline 5718 on the same commit. First sighting.
+- 2026-11-28 · dev 69668406 (the !1516 merge; no product code) · nightly pipeline 5714 / screens_chromium (job 69750) · `expect(Math.round(box.y + box.height)).toBe(664 - 20)` at :297: expected 644, received 645, with host load about 10-35; the retried job 69880 passed, and so did pipeline 5718 on the same commit. First sighting. Not a rounding miss, as this line first said: see the next one.
+- 2026-12-26 · dev c2282da1 · nightly pipeline 8610 / screens_chromium (job 103240) · the same line: expected 644, received 646. Second sighting. The cause of both: the star slides up 8 px over 200 ms as it floats (`p-north-in`, `web/src/lib/pocket/NorthStar.svelte`), `data-station="afloat"` is set as the slide starts, and the test measured at once, so it could read up to 8 px low. Fixed in this commit (#2182): the test waits for the slide to end; the expected 644 is unchanged.
 
 ## web/tests/rig/settings-sign-out.spec.js:107 "settings: sign out of every device plays the goodbye and leaves through the provider" — rig-webkit-phone
 
@@ -1041,6 +1042,7 @@ timeout on this one case rather than a global raise.
 - 2026-11-28 · dev 69afd2fcb · nightly pipeline 5817 / smoke (job 70994, retried as job 71162, green) · flaky: `.card` never became visible within 5000ms; passed on the in-job retry (the administration screen). First sighting.
 - 2026-12-23 · local, test/2131 ports on 76666015b · one run of 36 at load average about 17 · another step: the household's label was not on the newcomer's sky within 5000ms. The page's own read of `/api/workspace` took 5.9 s and the label is drawn from its answer; it then appears without a reload. Fixed in this commit: the test waits for home to say it is drawn, and for the second read after asking to join.
 - 2026-12-24 · dev 7c83e2a6f · nightly pipeline 8382 / smoke (job 100603) · failed both attempts at the administration step: the People heading was not there within 5000ms. The trace shows the screen's reads starting at 04:57:37.2 and the last, the household's members, answering at 04:57:42.9, on a loaded runner; the section is drawn from all of them. Fixed in this commit: the test waits for that last read.
+- 2026-12-26 · dev c2282da1 · nightly pipeline 8610 / smoke (job 103246) · `.joinreq` on the owner's household screen not there within 5000ms; passed on the in-job retry, whose trace has answers taking up to 4.4 s. Changed in this commit (#2182), not yet run on a stack: every step waits for the reads that draw it, registered before the act that causes them, and checks they succeeded.
 
 ## web/tests/rig/v19-feedback-recovery.spec.js:309 "a save on /create that cannot reach Orbit is announced, and the act can be repeated by keyboard" — rig-webkit-desktop
 
@@ -1352,6 +1354,12 @@ timeout on this one case rather than a global raise.
 
 - 2026-12-22 · preview push 8064453ff · pipeline 8139 / smoke_local_only (job 97330, retried as 97560) · `#idemail` not found within the default 5 s at :172; the page still showed the "Sign in" button it draws before the server's first answer, with no error state, and the sign-in page tests after it passed. The slow step was not found. First sighting. Job 90503 (dev, pipeline 7567) failed the same way one test earlier, waiting for `#idname` at :91.
 - 2026-12-24 · dev 7c83e2a6f · nightly pipeline 8382 / smoke_local_only (job 100606) · failed at :115 (`#claimcode`, not found within 5 s; no retries in this file). The door asks `/api/auth/availability` and then `/api/health` before it draws a card, and the container's own health probe of `/api/health` took 10.7 s while the test waited. The slow step is that health read. Fixed in this commit: the claim-card and sign-in-card waits first wait for both answers, registered before the navigation; no limit raised.
+- 2026-12-26 · dev c2282da1 · nightly pipeline 8610 / smoke_local_only (job 103249) · one test earlier, `#idname` at :91 not found within 5 s: the server handled the claim about 2 s after the test gave up. What held it is not known. Changed in this commit (#2182), not yet run on a stack: the test waits for the claim's own answer and checks it is 200, and the file keeps a trace when it fails.
+
+## tests/e2e/oidc-return-frames.spec.ts:136 "sign-out through the provider: the returning /logout document is staged from its first frame" — desktop-chromium — #2182
+
+- 2026-12-15 · dev · nightly / smoke (jobs 90119 and 90500) · `data-home-ready` not set within 5000ms, after the reload and on the first `/home`; both passed on the in-job retry. First and second sightings.
+- 2026-12-26 · dev c2282da1 · nightly pipeline 8610 / smoke (job 103246) · the same on the first `/home`, both attempts. The test opened `/home` again before the landing had finished, and the marker waits for home's read of `/api/workspace`, which had no answer after 5 s; why is not known. Third sighting. Changed in this commit (#2182), not yet run on a stack: the landing finishes first, and each visit waits for that read's answer and checks it succeeded, so a slow run names the request.
 
 ## scripts/test-backend-shard-1933.test.mjs "shard 1/5 runs the node --test guards", 10 s setup limit (host)
 
