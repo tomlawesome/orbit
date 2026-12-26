@@ -146,7 +146,8 @@ stay green throughout.
 > because the hook puts nothing about the reader on `locals` at `/`, and its
 > load still returns only `fixtures`. A reader carrying the invited-landing
 > cookie is served the door, so the arrival still plays once. The hook only
-> checks that cookie is there and leaves clearing it to the session route.
+> checks that cookie is there and never clears it: since #1326 the arrival does,
+> with `POST /api/auth/session/landed` ([ADR-0035](0035-engine-serves-its-own-api.md), B).
 > Arrival.svelte's `decide()` stays as the fallback. `/login` and `/logout`
 > are still prerendered and still read no session.
 

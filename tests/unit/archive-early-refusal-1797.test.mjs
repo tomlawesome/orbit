@@ -88,7 +88,6 @@ vi.mock("orbit/server/portable-archive-repository", async (importOriginal) => {
   };
 });
 
-const PREVIEW = "/api/portable-archives/preview";
 const IMPORT = "/api/portable-archives/import";
 const EXPORT = "/api/households/[householdId]/portable-archives";
 
@@ -109,8 +108,6 @@ const ENVIRONMENT = ["DOCUMENTS_ROOT", "DOCUMENTS_QUARANTINE_ROOT", "DOCUMENT_KE
 let handle;
 /** @type {any} */
 let slot;
-/** @type {Record<string, (event: unknown) => Promise<Response>>} */
-let posts;
 /** @type {typeof import("orbit/lib/app-error").AppError} */
 let AppError;
 /** @type {() => number} */
@@ -176,13 +173,12 @@ beforeAll(async () => {
   process.env.DOCUMENT_KEK = "00".repeat(32);
   (await import("orbit/server/documents/config")).resetDocumentConfigForTests();
   ({ handle } = await import("../../web/src/hooks.server.js"));
-  slot = await import("../../web/src/lib/server/archive-slot.js");
+  await import("orbit/server/http/mount");
+  slot = await import("../../src/server/http/archive-slot.ts");
   ({ AppError } = await import("orbit/lib/app-error"));
-  posts = {
-    [PREVIEW]: (await import("../../web/src/routes/api/portable-archives/preview/+server.js")).POST,
-    [IMPORT]: (await import("../../web/src/routes/api/portable-archives/import/+server.js")).POST,
-    [EXPORT]: (await import("../../web/src/routes/api/households/[householdId]/portable-archives/+server.js")).POST,
-  };
+  // The routes the engine loads on demand, loaded here so no test waits on a cold import.
+  await import("../../src/server/http/routes/portable-archives/import.ts");
+  await import("../../src/server/http/routes/households/[householdId]/portable-archives.ts");
 }, COLD_IMPORT_TIMEOUT_MS);
 
 afterAll(async () => {
@@ -292,7 +288,7 @@ function eventFor(route, who, household, body, contentType, headers = {}) {
     route: { id: route },
     url: new URL(`http://orbit.invalid${path}`),
     params: { householdId: household },
-    request: new Request(`http://orbit.invalid${path}`, { method: "POST", headers: { "content-type": contentType, ...headers }, body, duplex: "half" }),
+    request: new Request(`http://orbit.invalid${path}`, { method: "POST", headers: { "content-type": contentType, cookie: `orbit-session=${who}`, ...headers }, body, duplex: "half" }),
     isDataRequest: false,
     locals: {},
     fetch: vi.fn(),
@@ -300,10 +296,13 @@ function eventFor(route, who, household, body, contentType, headers = {}) {
   };
 }
 
-/** The pipeline as production runs it: hooks `handle`, then the route as `resolve`. */
+/** Kit is not asked for an archive route: the engine answers it (#1326). */
+const notKit = () => { throw new Error("the engine answers this path, not Kit"); };
+
+/** The pipeline as production runs it: hooks `handle`, and behind it the engine's own route. */
 function run(route, who, household, body, contentType, headers) {
   const event = eventFor(route, who, household, body, contentType, headers);
-  return handle({ event, resolve: (resolved) => posts[route](resolved) });
+  return handle({ event, resolve: notKit });
 }
 
 /** Whole, valid request bytes for `route` in `household`, and where the file part's content starts. */

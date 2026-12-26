@@ -11,7 +11,7 @@
    * THE CALLBACK'S OWN DOOR (#1056, design/v19/auth-error/round-1/, direction
    * B "the held dawn, refused", owner-ratified 2026-09-19).
    *
-   * `web/src/routes/api/auth/callback/+server.js`'s `callbackFailure` sends
+   * `src/server/http/routes/auth/callback.ts`'s `callbackFailure` sends
    * every failed OIDC callback here as `/auth/error?code=…`; before this
    * route existed that redirect 404'd to the gravity well, so a refused
    * sign-in read as a lost page (#1056's own comments, checked live

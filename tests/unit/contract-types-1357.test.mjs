@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
+import { engineTypePaths } from "../support/engine-type-paths.mjs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 /*
@@ -10,9 +11,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
  * (src/lib/workspace.contract.test.ts) does not:
  *   1. the contract file exists and compiles to nothing;
  *   2. it writes no answer shape out by hand;
- *   3. no browser code takes a type from an engine path but the contract file;
+ *   3. no web/src code takes a type from an engine path but the contract file (none exempt);
  *   4. the type check really refuses a broken fixture;
- *   5. the four settings answers written inside routes carry a date.
+ *   5. the four canned settings answers (fixture-routes.js) carry a date.
  */
 
 const REPO = fileURLToPath(new URL("../..", import.meta.url));
@@ -147,61 +148,13 @@ describe("src/lib/contract.ts (#1357)", () => {
 
 /* ---- 3: no browser type from an engine path but the contract ---- */
 
-const EXEMPT = [join(WEB_SRC, "hooks.server.js"), join(WEB_SRC, "lib/server") + "/", join(WEB_SRC, "routes/api") + "/"];
-const isExempt = (file) => EXEMPT.some((entry) => (entry.endsWith("/") ? file.startsWith(entry) : file === entry));
-
-/**
- * The `orbit/...` paths a file takes TYPES from (anything but the contract
- * file): TypeScript `import type` (whole or all-`type` specifiers), `export
- * type ... from`, `import("orbit/...")` types in code or JSDoc (typedefs,
- * @type, casts), and the JSDoc `@import` tag. A run-time `await import(...)`
- * or an `import x from` is not a type and is not reported. A `.svelte` file
- * is read through its `<script>` blocks, and its markup for JSDoc casts.
- */
-function engineTypePaths(text, fileName) {
-  const scripts = fileName.endsWith(".svelte")
-    ? [...text.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g)].map((match) => ({ code: match[2], ts: /lang\s*=\s*["']ts["']/.test(match[1]) }))
-    : [{ code: text, ts: fileName.endsWith(".ts") }];
-  const found = [];
-  const note = (specifier) => {
-    if (typeof specifier === "string" && specifier.startsWith("orbit/") && specifier !== CONTRACT_MODULE) found.push(specifier);
-  };
-  const allTypeSpecifiers = (clause) => {
-    if (!clause) return false;
-    if (clause.isTypeOnly) return true;
-    const named = clause.namedBindings;
-    return !clause.name && !!named && ts.isNamedImports(named) && named.elements.length > 0 && named.elements.every((one) => one.isTypeOnly);
-  };
-  if (fileName.endsWith(".svelte")) {
-    /* Markup holds no parseable script, but it can hold a JSDoc cast. Read only
-       the JSDoc comments outside the script blocks for import("orbit/...") types. */
-    const markup = text.replace(/<script\b[^>]*>[\s\S]*?<\/script>/g, "");
-    for (const comment of markup.matchAll(/\/\*\*[\s\S]*?\*\//g)) {
-      for (const match of comment[0].matchAll(/\bimport\(\s*(["'])([^"']*)\1\s*\)/g)) note(match[2]);
-    }
-  }
-  for (const script of scripts) {
-    const sourceFile = parse(script.code, fileName, script.ts ? ts.ScriptKind.TS : ts.ScriptKind.JS);
-    const visit = (node) => {
-      if (ts.isImportDeclaration(node) && allTypeSpecifiers(node.importClause)) note(node.moduleSpecifier.text);
-      else if (ts.isExportDeclaration(node) && node.isTypeOnly && node.moduleSpecifier) note(node.moduleSpecifier.text);
-      else if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument) && ts.isStringLiteral(node.argument.literal)) note(node.argument.literal.text);
-      else if (ts.isJSDocImportTag?.(node)) note(node.moduleSpecifier.text);
-      ts.forEachChild(node, visit);
-      for (const block of node.jsDoc ?? []) visit(block);
-    };
-    visit(sourceFile);
-  }
-  return found;
-}
-
 /**
  * The cheap test before parsing: every spelling the scanner catches writes the
- * specifier "orbit/..." as one literal, so a file without that text cannot name
+ * specifier ("orbit/...", "@/..." or a path through "src/") as one literal, so a file without that text cannot name
  * an engine path and is not parsed. (A specifier built from escapes or pieces
  * is not caught by the scanner either.)
  */
-const mayNameEnginePath = (/** @type {string} */ text) => text.includes("orbit/");
+const mayNameEnginePath = (/** @type {string} */ text) => /orbit\/|@\/|src\//.test(text);
 
 function* walk(directory) {
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
@@ -215,10 +168,9 @@ function* walk(directory) {
 }
 
 describe("no type under web/src comes from an engine path but the contract (#1357)", () => {
-  it("holds for every .js, .ts and .svelte file outside hooks.server.js, lib/server/ and routes/api/", () => {
+  it("holds for every .js, .ts and .svelte file (none exempt)", () => {
     const problems = [];
     for (const file of walk(WEB_SRC)) {
-      if (isExempt(file)) continue;
       const text = readFileSync(file, "utf8");
       if (!mayNameEnginePath(text)) continue;
       const paths = engineTypePaths(text, file);
@@ -240,6 +192,8 @@ describe("no type under web/src comes from an engine path but the contract (#135
       ["a cast in Svelte markup, single quotes", "<script>let a;</script>\n<p>{f(/** @type {import('orbit/server/rows').Row} */ (a))}</p>", "a.svelte"],
       ["a cast in Svelte markup, double quotes", '<script>let a;</script>\n<p>{f(/** @type {import("orbit/server/rows").Row} */ (a))}</p>', "a.svelte"],
       ["an {@const} with a cast in Svelte markup", '<script>let a;</script>\n{@const row = /** @type {import("orbit/server/rows").Row} */ (a)}\n<p>{row}</p>', "a.svelte"],
+      ["a type from the root alias", 'import type { Row } from "@/server/rows";\nexport const x: Row | null = null;', "a.ts"],
+      ["a type from a path out of web/", '/** @type {import("../../../../src/server/rows").Row} */\nexport const x = {};', "web/src/routes/home/a.js"],
       ["a Svelte lang=ts block", '<script lang="ts">\n  import type { Row } from "orbit/server/rows";\n  let row: Row;\n</script>', "a.svelte"],
     ];
     it.each(CAUGHT)("catches %s", (_label, text, name) => {
@@ -418,11 +372,12 @@ vi.mock("orbit/server/archive-retention", async (importOriginal) => ({
 }));
 
 const routes = {
-  contact: await import("../../web/src/routes/api/admin/contact/+server.js"),
-  "upload-limit": await import("../../web/src/routes/api/admin/upload-limit/+server.js"),
-  "mail-limit": await import("../../web/src/routes/api/admin/mail-limit/+server.js"),
-  "archive-storage": await import("../../web/src/routes/api/admin/archive-storage/+server.js"),
+  contact: await import("../../src/server/http/routes/admin/contact.ts"),
+  "upload-limit": await import("../../src/server/http/routes/admin/upload-limit.ts"),
+  "mail-limit": await import("../../src/server/http/routes/admin/mail-limit.ts"),
+  "archive-storage": await import("../../src/server/http/routes/admin/archive-storage.ts"),
 };
+const { harness } = await import("../../web/src/lib/server/fixture-routes.js");
 const answerKey = { contact: "contact", "upload-limit": "uploadLimit", "mail-limit": "mailLimit", "archive-storage": "archiveStorage" };
 
 describe("the settings answers inside routes send a date for updatedAt, as the engine always does (#1357)", () => {
@@ -430,7 +385,7 @@ describe("the settings answers inside routes send a date for updatedAt, as the e
 
   it.each(Object.keys(routes))("/api/admin/%s, in fixture mode", async (name) => {
     vi.stubEnv("ORBIT_FIXTURES", "1");
-    const response = await routes[name].GET({ cookies: {}, request: new Request(`https://orbit.example/api/admin/${name}`) });
+    const response = await routes[name].GET({ cookies: {}, request: new Request(`https://orbit.example/api/admin/${name}`) }, (seen) => harness({ id: `/api/admin/${name}`, method: "GET" }, seen));
     expect(response.status).toBe(200);
     const { updatedAt } = (await response.json())[answerKey[name]];
     expect(typeof updatedAt, "updatedAt must be an ISO date string, not null").toBe("string");

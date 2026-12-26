@@ -113,7 +113,7 @@ describe("the section update takes a colour", () => {
     const dry = await send(owner, { ...replaceWith(fixture, { colour: "vehicles" }), dryRun: true });
     expect(dry.status).toBe(200);
     expect(await storedColour(fixture)).toBeNull();
-    // The route's contract (commands/+server.js `verdict`): a dry run is always a 200, a refusal in its body.
+    // The route's contract (src/server/http/dry-run.ts `verdict`): a dry run is always a 200, a refusal in its body.
     const bad = await send(owner, { ...replaceWith(fixture, { colour: "sage" }), dryRun: true });
     expect(bad.status).toBe(200);
     const { refusal } = await bad.json() as { refusal: { code: string } };

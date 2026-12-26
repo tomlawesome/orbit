@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 
 import { APP, door, onPhone, signedIn } from "./a11y-support.js";
 import { installClock, playWhile, waitFor } from "./clock-support.js";
+import { AVAILABILITY_FIXTURES, HEALTH_FIXTURES, SIGNED_OUT_FIXTURE } from "../../src/lib/data/fixtures/sign-in.js";
 
 /** Each test signs in on a clocked page and then reaches the renew card, longer than the rig's RIG_TEST_MS on a loaded runner. */
 const RENEW_TEST_MS = 90_000;
@@ -56,6 +57,7 @@ async function reachTheRenewCard(page) {
     status: 200,
     contentType: "application/json",
     body: JSON.stringify({
+      // own-answer: what the login route answers, not a session
       authenticated: false,
       pending: {
         expiresAt: new Date(Date.now() + 600_000).toISOString(),
@@ -139,6 +141,7 @@ test("a marked password's approved sign-in lands on the renew card, which saves 
   const posted = [];
   await page.route("**/api/auth/local/login/new-password", async (route) => {
     posted.push(route.request().postDataJSON());
+    // own-answer: what the new-password route answers, not a session
     await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ authenticated: true }) });
   });
   await page.fill("#idagain", NEW_PASSWORD);
@@ -194,11 +197,11 @@ test("a lapsed hold turns the card into its lapsed state, with the way back to s
  * @param {Page} page
  */
 async function signedOutDoor(page) {
-  await page.route("**/api/health", (route) => route.fulfill({ json: { status: "ready" } }));
+  await page.route("**/api/health", (route) => route.fulfill({ json: HEALTH_FIXTURES.ready }));
   await page.route("**/api/auth/availability", (route) => route.fulfill({
-    json: { configured: true, phase: "running", contactAddress: null, claimed: true, methods: { local: true, oidc: false, localAccounts: true } },
+    json: AVAILABILITY_FIXTURES.local,
   }));
-  await page.route("**/api/auth/session", (route) => route.fulfill({ status: 401, json: { error: "unauthenticated" } }));
+  await page.route("**/api/auth/session", (route) => route.fulfill({ status: 401, json: SIGNED_OUT_FIXTURE }));
 }
 
 /* THE RACE ANSWERS (#1881 fix review). A password saved through a setup link,

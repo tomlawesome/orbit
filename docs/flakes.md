@@ -1303,9 +1303,10 @@ timeout on this one case rather than a global raise.
 
 - 2026-12-12 · !1599 fix/2107-audit-h b756d8a99 · pipeline 7341 / fast 2/5 (job 87118) · `a rollback completed event: expected -1 to be greater than 24` (no rollback-completed event) on a loaded runner (the shard took 933 s); the change touches neither install.sh nor this test. The file passed on this host on the same tree (exit 0). First sighting.
 
-## tests/integration/document-upload-stream.test.ts "one upload in a warmed process raises its peak memory by less than the document's base64 size (#1567) > holds under ceil(size / 3) * 4 bytes for a warm upload"
+## tests/integration/document-upload-stream.test.ts "one upload in a warmed process raises its peak memory by less than the document's base64 size (#1567) > holds under ceil(size / 3) * 4 bytes for a warm upload": the PDF, the progressive 40 Mpx JPEG padded to the size limit, and "holds the unpadded progressive 40 Mpx JPEG's first and warm growth"
 
 - 2026-12-12 · !1591 batch-a 3863688298 · pipeline 7300 / integration 2/5 · the upload was refused (`document.inspection state=blocked reason=processing_interrupted`, after 5018 ms: "The file couldn't be uploaded") on a loaded runner. The same file passed at 3863688298 run alone on this host (scripts/test-integration.mjs, exit 0). First sighting.
+- 2026-12-23 · !1648 e10dc237d · pipeline 8271 / test:integration:documents (job 98964, retried as 99024, passed) · the padded and the unpadded JPEG tests failed: the upload was refused with `structure_check_unavailable`, "The file couldn't be uploaded", on a loaded runner. Second sighting.
 
 ## scripts/install.update-resume-consent-2034.test.mjs "a resumed run on a terminal asks once, after the two lines (#2034, point 2.3)": "ORBIT_FINISH_ROLLBACK=yes with a terminal" and "ORBIT_CONFIGURE_PROMPTS=machine with a terminal"
 
@@ -1356,6 +1357,14 @@ timeout on this one case rather than a global raise.
 
 - 2026-12-22 · 3230e00fd (#2128 step 3) · local, 78 files with `--maxWorkers=3`, load average up to 30 · `Hook timed out in 10000ms`; no assertion failed. Passed alone straight after on the same commit. First sighting.
 
+## tests/unit/whats-new-routes.test.mjs "GET /api/whats-new > answers the engine's { version, releases }, no-store, for the session's own user and the running version" (host)
+
+- 2026-12-23 · e6a0832de (#1326) · local, full coverage run, load average about 50 · failed after 1.8 s, not a timeout; the run was killed at its two-hour limit before it printed the error, so the cause is unknown. Passed alone, six times with coverage, and in a full run of the unit tests on 65c5506cd. First sighting. Probable cause, found on 2026-12-24 in document-preview-page-route, which failed in 3 of 5 runs: several first imports started at once, before Vitest had registered the mocks. This file had the same shape and was changed with it; delete this heading if it stays quiet.
+
+## src/server/mail-in/imap-worker-fetch-now-1651.test.ts "one check at a time across fetch now and the timer (#1651 review 1) > answers already_running, and runs no second cycle, when fetch now is pressed during a worker tick"
+
+- 2026-12-24 · local, feat/api-1326-s4 on f57824d35 · part 4 of 10 of the unit tests, beside another local test run, load average about 35 · `Hook timed out in 10000ms` while the worker was first imported, then `Cannot read properties of undefined`; the file passed in an earlier run of the same part and alone. First sighting.
+
 ## tests/unit/admin-fixture-screen-unchanged.test.mjs "keeps the photographed rows, and the canned answers draw no alert"
 
 - 2026-12-23 · 4c41fcdef and the #1357 change on top of it · local, the file run alone, load average 44-46 · timed out at 5 s once in two runs without the change and in both with it; 4.7 s when it passed. Its first case loads the screen's code inside the case. First sighting.
@@ -1404,3 +1413,8 @@ timeout on this one case rather than a global raise.
 ## scripts/clamav-first-update.test.mjs "ClamAV first signature update before clamd starts (#1295) > still downloads the main database with no time limit, after the bounded update, when only a daily file is present"
 
 - 2026-12-24 · !1655 feat/v0314 f479133e3 · pipeline 8359 / test:node:scripts (job 100298, retried as job 100538) · for `daily.cld`, the second stand-in download logged its start and never its end, so clamd's stand-in never started. The log shows about 7 s around this test where its neighbours took under 1 s, which fits the helper's own 6 s limit ending the script on a loaded runner; not proven, since the test does not print how the script ended. The change touches neither the file nor the entrypoint. First sighting.
+
+## tests/unit/archive-slot-upload-spool-1792.test.mjs "L8: the hooks' stall watch covers the spool > a signed-in preview whose body stops for 31 s in the file part answers 408, and the slot was never held"
+
+- 2026-12-24 · a09554f28 · local unit run on a busy host · `Test timed out in 30000ms`; the file passed when run again alone. First sighting.
+- 2026-12-24 · 375577cbe · local unit run on a busy host (load about 40) · the same timeout; the file passed when run again alone.

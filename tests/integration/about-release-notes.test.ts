@@ -1,5 +1,5 @@
 import { eq } from "drizzle-orm";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db";
 import { userPreferences } from "@/db/schema";
 import { readReleaseNotes, readWhatsNew } from "@/server/whats-new";
@@ -7,7 +7,9 @@ import type { ReleaseNotes } from "@/release-notes";
 import {
   cleanupIntegrationEnvironment,
   createIntegrationFixture,
+  type IntegrationSession,
 } from "./support/fixtures";
+import { callRouteForSession, loadRoute } from "./support/request-event";
 
 /**
  * The About page's release-notes read against PostgreSQL (#1713). Beside
@@ -150,5 +152,70 @@ describe("PostgreSQL release-notes read for the About page (#1713)", () => {
     expect(answer.releases).not.toEqual(
       (await readReleaseNotes(userId, { runningVersion: "v0.3.7", notes: releaseNotes })).releases,
     );
+  });
+});
+
+/* #1326 slice 6a: the same read over HTTP, with the bundled notes. The
+   refusals are in tests/unit/engine-http-arrival-routes-1326.test.mjs. The
+   route is loaded inside each test, so a missing one fails its own tests only. */
+describe("GET /api/release-notes (#1326)", () => {
+  /* Newer than any bundled release: the first of them is the running one or older. */
+  const RUNNING = "v99.0.0";
+  afterEach(() => { vi.unstubAllEnvs(); });
+
+  const askNotes = async (session: IntegrationSession) => {
+    vi.stubEnv("ORBIT_VERSION", RUNNING);
+    const { GET } = await loadRoute("release-notes");
+    const response = await callRouteForSession(GET, session, { url: "http://127.0.0.1:3000/api/release-notes" });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    return await response.json() as { version: string; releases: { version: string; forAdministrators?: unknown[] }[] };
+  };
+  const preferences = async () => getDb().select().from(userPreferences).orderBy(userPreferences.userId);
+
+  it("answers a member every release with something for them, whatever they last saw, and no administrators' line", async () => {
+    const fixture = await createIntegrationFixture("rn-route-member");
+    const session = await fixture.session("member");
+    const { releaseNotes } = await import("@/release-notes");
+    const theirs = releaseNotes.filter((one) => one.forEveryone.length > 0);
+    const administratorsLines = releaseNotes.flatMap((one) => one.forAdministrators.map(({ text }) => text));
+    expect(theirs.length, "the bundle has something to answer").toBeGreaterThan(0);
+    expect(administratorsLines.length, "the bundle has something to hold back").toBeGreaterThan(0);
+
+    for (const seen of ["v0.0.0", RUNNING, null]) {
+      await setStored(session.userId, seen);
+      const answer = await askNotes(session);
+      expect(answer.version).toBe(RUNNING);
+      expect(versionsOf(answer).sort(), String(seen)).toEqual(theirs.map((one) => one.version).sort());
+      for (const release of answer.releases) expect(release).not.toHaveProperty("forAdministrators");
+      for (const line of administratorsLines) expect(JSON.stringify(answer)).not.toContain(JSON.stringify(line));
+    }
+  });
+
+  it("answers an administrator both parts", async () => {
+    const fixture = await createIntegrationFixture("rn-route-admin");
+    const session = await fixture.session("admin");
+    const { releaseNotes } = await import("@/release-notes");
+    const lines = (releases: { forAdministrators?: unknown[] }[]) => releases.flatMap((one) => one.forAdministrators ?? []).length;
+    const answer = await askNotes(session);
+    expect(lines(answer.releases)).toBe(lines(releaseNotes));
+    expect(lines(answer.releases)).toBeGreaterThan(0);
+  });
+
+  it.each(["with no stored version", "with no row at all"])("writes no row for a member %s", async (which) => {
+    const fixture = await createIntegrationFixture("rn-route-writes-nothing");
+    const session = await fixture.session("member");
+    if (which === "with no row at all") await getDb().delete(userPreferences).where(eq(userPreferences.userId, session.userId));
+    else await setStored(session.userId, null);
+    const before = await preferences();
+    expect(before.filter((row) => row.userId === session.userId)).toHaveLength(which === "with no row at all" ? 0 : 1);
+    expect(await stored(session.userId)).toBeNull();
+
+    expect((await askNotes(session)).releases.length).toBeGreaterThan(0);
+
+    expect(await preferences()).toEqual(before);
+    /* The set-up is one a writing read would have written to: the what's-new read stores the version. */
+    await readWhatsNew(session.userId, { runningVersion: RUNNING });
+    expect(await stored(session.userId)).toBe(RUNNING);
   });
 });

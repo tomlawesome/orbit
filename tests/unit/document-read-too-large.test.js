@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SESSION_FIXTURE } from "../../web/src/lib/data/fixtures/workspace.js";
+import { answerWith } from "../../web/src/lib/data/answer-with.js";
 
 /*
  * #1284: a document refused as too large (HTTP 413) used to read "Orbit could
@@ -14,7 +16,7 @@ const file = () => new File([new Uint8Array([37, 80, 68, 70])], "big policy.pdf"
 function stubFetch(answer) {
   vi.stubGlobal("fetch", vi.fn(async (url, init) => {
     if (String(url).includes("/api/auth/session")) {
-      return new Response(JSON.stringify({ user: { id: "u1" }, csrfToken: "t" }), { status: 200 });
+      return new Response(JSON.stringify(answerWith(SESSION_FIXTURE, { csrfToken: "t" })), { status: 200 });
     }
     if (init?.method === "POST") return answer();
     throw new Error(`unexpected fetch: ${String(url)}`);

@@ -35,7 +35,7 @@ vi.mock("orbit/lib/auth/crypto", async (importOriginal) => ({
 vi.mock("orbit/lib/auth/cookies", () => ({ setTransactionCookie: mocks.setTransactionCookie }));
 vi.mock("orbit/server/key-state", () => ({ assertKeyUsable: mocks.assertKeyUsable, noteRefusedSignIn: mocks.noteRefusedSignIn }));
 
-const { GET } = await import("../../web/src/routes/api/auth/login/+server.js");
+const { GET } = await import("../../src/server/http/routes/auth/login.ts");
 const { KeyUnavailableError } = await import("orbit/lib/errors");
 
 const config = { appUrl: new URL("https://orbit.example"), oidc: { issuer: "https://idp.example" } };

@@ -54,9 +54,9 @@ households, owner and member memberships, sections, items and visible
 document metadata. Sessions are created through the production session code,
 and tests use the production cookie name and the production CSRF check (the
 check that a request came from Orbit's own pages, not another site). Route
-tests call the real SvelteKit route handlers with a `RequestEvent`
-(`tests/integration/support/request-event.ts`), not a development server or a
-mocked authorisation boundary.
+tests call the engine's real route handlers (`src/server/http/routes/`) with a
+request event (`tests/integration/support/request-event.ts`), not a development
+server or a mocked authorisation boundary.
 
 The first examples cover a saved `household.update` workspace change, CSRF
 rejection before anything changes, and household-scoped document listing with

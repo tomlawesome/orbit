@@ -22,7 +22,7 @@ import { workspaceSchema } from "./workspace";
  *    real value is missing from that type (the web type check cannot see an
  *    extra field that arrives through a spread, a variable or a .map()).
  *
- * A fixture that is no route's answer, or a sign-in answer (#2145), is skipped
+ * A fixture that is no route's answer is skipped
  * by name (`it.skip`) with its reason, so the gap is visible in the report. A
  * new fixture export that is in neither list fails the last test here.
  */
@@ -290,10 +290,13 @@ const CONTRACTS: Record<string, Contract> = {
     },
   },
 
-  /* Sign-in answers: #2145 (v0.3.15), after #1326. */
-  "workspace.SESSION_FIXTURE": noSchema("a sign-in answer (GET /api/auth/session): #2145, after #1326"),
-  "admin.SIGN_IN_METHODS_FIXTURES": noSchema("a sign-in answer (GET /api/auth/methods): #2145, after #1326"),
-  "admin.SETUP_LINK_FIXTURES": noSchema("a sign-in answer (POST /api/admin/users/{userId}/setup-link): #2145, after #1326"),
+  /* Sign-in answers (#2145): each held to its route's type from the contract file. */
+  "workspace.SESSION_FIXTURE": declaredOnly,
+  "admin.SIGN_IN_METHODS_FIXTURES": declaredOnly,
+  "admin.SETUP_LINK_FIXTURES": declaredOnly,
+  "sign-in.SIGNED_OUT_FIXTURE": declaredOnly,
+  "sign-in.AVAILABILITY_FIXTURES": declaredOnly,
+  "sign-in.HEALTH_FIXTURES": declaredOnly,
 
   /* Routes whose answer is a TypeScript type of the engine: declared from the contract. */
   "workspace.DOCUMENTS_FIXTURE": declaredOnly,

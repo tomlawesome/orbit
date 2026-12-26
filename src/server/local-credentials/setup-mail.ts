@@ -28,7 +28,7 @@
 
 import { eq } from "drizzle-orm";
 import { getDb } from "@/db";
-import { auditLog, localCredentials, users } from "@/db/schema";
+import { auditLog, instanceAuthority, localCredentials, users } from "@/db/schema";
 import { AppError } from "@/lib/app-error";
 import {
   absoluteAppLink,
@@ -246,6 +246,9 @@ export async function createLocalUserAndSendSetupLink(
  * it, so this is `recovery` and ADR-0022 §5's ratified five minutes applies —
  * an administrator doing that is doing it with the person in front of them.
  * Either way the earlier link dies as this one is issued.
+ *
+ * Nobody else can send one to the primary administrator, whose way back in is
+ * the recovery link on the deployment host (ADR-0022 §5).
  */
 export async function sendSetupLink(
   actorUserId: string,
@@ -253,6 +256,17 @@ export async function sendSetupLink(
   options: SendSetupLinkOptions = {},
 ): Promise<SetupLinkDelivery> {
   const { recipient, addressState, hasCredential } = await readRecipient(userId);
+  const [authority] = await getDb()
+    .select({ primaryUserId: instanceAuthority.primaryUserId })
+    .from(instanceAuthority)
+    .limit(1);
+  if (actorUserId !== userId && authority?.primaryUserId === userId) {
+    throw new AppError(
+      "primary_administrator_protected",
+      "Only the primary administrator can send a setup link to their own account. Their way back in is the recovery link on the deployment host.",
+      409,
+    );
+  }
   return issueAndSend(recipient, hasCredential ? "recovery" : "setup", actorUserId, options, addressState);
 }
 

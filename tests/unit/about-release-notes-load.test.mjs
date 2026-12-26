@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { withEngine } from "../support/shell-fetch.mjs";
 
 /*
  * #1713: the About page's own server load hands the page its "Release notes"
@@ -14,8 +15,13 @@ const mocks = vi.hoisted(() => ({
   dismissWhatsNew: vi.fn(),
   recordNewAccountSeenVersion: vi.fn(),
   prebuiltLibraries: vi.fn(),
+  readSession: vi.fn(),
 }));
 
+/* The reader the hook found is the one the browser's cookie names, so the API finds the same (#1326). */
+vi.mock("orbit/lib/auth/session", async () => (await import("../support/shell-fetch.mjs")).sessionModule(mocks.readSession));
+vi.mock("orbit/lib/env", () => ({ getAuthConfig: () => ({ secureCookies: false }) }));
+vi.mock("orbit/server/maintenance", () => ({ assertOutsideMaintenance: async () => {} }));
 vi.mock("orbit/server/whats-new", () => ({
   readReleaseNotes: mocks.readReleaseNotes,
   readWhatsNew: mocks.readWhatsNew,
@@ -32,7 +38,8 @@ const ANSWER = {
 
 /** A SvelteKit server-load event; `session` is what hooks.server put on locals. */
 function event(session = { id: "session-1", user: { id: "user-1", isInstanceAdmin: false } }) {
-  return {
+  mocks.readSession.mockResolvedValue(session);
+  return withEngine({
     locals: session ? { session } : {},
     url: new URL("http://localhost/about"),
     params: {},
@@ -44,7 +51,7 @@ function event(session = { id: "session-1", user: { id: "user-1", isInstanceAdmi
     setHeaders: () => {},
     parent: async () => ({}),
     isDataRequest: false,
-  };
+  });
 }
 
 async function load(e = event()) {

@@ -137,6 +137,7 @@ export const ADMIN_RECOVERY_BUNDLE_FIXTURE = {
  * shows a reader who has both methods, `/settings?signin=nopassword` the
  * OIDC-only reader whose password row reads "not set".
  */
+/** @type {Record<string, import("orbit/lib/contract").SignInMethodsAnswer>} */
 export const SIGN_IN_METHODS_FIXTURES = {
   both: {
     local: { set: true, changedAt: "2026-08-24T09:12:00.000Z" },
@@ -174,6 +175,7 @@ export const SIGN_IN_METHODS_FIXTURES = {
  * the account created and the row offering Retry (ADR-0023 §3) —
  * `/administration?localuser=failed` renders it.
  */
+/** @type {Record<string, import("orbit/lib/contract").SetupLinkAnswer>} */
 export const SETUP_LINK_FIXTURES = {
   sent: {
     sentTo: "newcomer@harlow.example",

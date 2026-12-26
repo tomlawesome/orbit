@@ -116,7 +116,8 @@ linked case.
 `POST /api/auth/local/login { email, password }` answers only
 `credentials_invalid` (unknown email, wrong password, disabled account, no
 credential — all the same status and body, timed alike through the decoy
-hash) or `too_many_attempts`. Backoff is per credential and persisted:
+hash) or `too_many_attempts` (since the amendment of 2026-12-24, only from
+the gate, never for a locked account). Backoff is per credential and persisted:
 5 free attempts, then `locked_until` doubling from 1 s to a 15 minute
 ceiling; cleared on success; never permanent. The in-process verification
 gate (ADR-0021 §4) sits in front. A successful local sign-in replaces the
@@ -247,5 +248,17 @@ payloads carry ids, booleans and counts only. New `operationalReasons`:
 - The three-valued `registration_policy` and `local_sign_in_enabled` columns
   in the 2026-08-16 plan note are dropped (no column, no toggle).
 - The plan note's route table was written for the Next `src/app/api` tree,
-  which #735 replaced with SvelteKit routes under `web/src/routes/api`; the
+  which #735 replaced with SvelteKit routes under `web/src/routes/api` (now
+  `src/server/http/routes`, ADR-0035); the
   slice plan carries the current paths.
+
+## Amendment (2026-12-24): a locked account answers like any other failure
+
+Section 4 let a sign-in answer `too_many_attempts` while an account was locked.
+Only an account that exists can be locked, so that answer broke the rule that
+every failure is one word, one status and one cost. A sign-in to a locked
+account now spends the decoy hash and answers `credentials_invalid`, for the
+right password too, and changes nothing on the account. `too_many_attempts` at
+sign-in comes from the verification gate alone, which does not depend on the
+address. A signed-in user confirming an action is still told that their own
+password is locked. The schedule is unchanged.

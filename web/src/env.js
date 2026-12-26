@@ -16,8 +16,6 @@ const optional = (value) => value;
 export const variables = defineEnvVars({
   /** "1" turns on the fixture harness (no database, no session cookie). */
   ORBIT_FIXTURES: { schema: optional },
-  /** Per-read stall limit for an archive upload body, in milliseconds. */
-  ORBIT_ARCHIVE_BODY_STALL_MS: { schema: optional },
   /** The port the server listens on; the start-up warm-up dials it (#1575). */
   PORT: { schema: optional },
   /** The address the server listens on; the warm-up dials loopback for a wildcard. */

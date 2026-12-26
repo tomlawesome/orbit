@@ -35,7 +35,8 @@
  * `item.upsert` and `sections.replace` are kept; the cookie holds a few items
  * and drops the oldest past its size.
  *
- * Fixture routes only: every caller runs behind `fixturesRequested()`.
+ * Fixture routes only: every caller is an entry of fixture-routes.js, which
+ * hooks.server.js hands to the engine only when `ORBIT_FIXTURES` is "1".
  */
 import { parseWorkspaceCommand } from "orbit/lib/workspace";
 
@@ -71,7 +72,7 @@ const SECTIONS_MAX_CHARS = 2400;
 /** The sky scenes, each the arrival fixture that draws it. */
 const SKIES = /** @type {const} */ ({ "empty-sky": "newcomer", "full-sky": "crowded", "overfull-sky": "overfull" });
 
-/** @typedef {import("@sveltejs/kit").Cookies} Cookies */
+/** @typedef {import("orbit/lib/contract").ApiCookies} Cookies  the engine's jar; SvelteKit's fits it too */
 
 /**
  * Whether this browser asked for `scene`.

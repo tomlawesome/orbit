@@ -7,6 +7,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 
 import { svelteCompile } from "../support/svelte-compiled.mjs";
 import { anyUnsaved } from "../../web/src/lib/unsaved.js";
+import { SESSION_FIXTURE } from "../../web/src/lib/data/fixtures/workspace.js";
+import { answerWith } from "../../web/src/lib/data/answer-with.js";
 /* One shared registry instance for the test and the compiled pocket (a plain import would load it twice, #1879 W-S1). */
 vi.mock("../../web/src/lib/unsaved.js", async (orig) => await orig());
 
@@ -110,7 +112,7 @@ function stubFetch() {
   pending = { stage: null, read: null };
   vi.stubGlobal("fetch", vi.fn(async (url, init) => {
     const href = String(url);
-    if (href.includes("/api/auth/session")) return json({ user: { id: "u1" }, csrfToken: "t1" });
+    if (href.includes("/api/auth/session")) return json(answerWith(SESSION_FIXTURE, { csrfToken: "t1" }));
     if (href.endsWith("/api/workspace") && !init?.method) return json({ workspace });
     if (href.includes("/api/workspace/commands") && init?.method === "POST") {
       const body = JSON.parse(String(init.body));

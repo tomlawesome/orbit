@@ -5,7 +5,7 @@ const boundedRuntimeSources = [
   /* The SvelteKit port of the callback route (#735). Its Next predecessor,
      `src/app/api/auth/callback/route.ts`, went with the cut; the contract is
      about the runtime path, not the framework, so it follows the route. */
-  "../../web/src/routes/api/auth/callback/+server.js",
+  "../server/http/routes/auth/callback.ts",
   "../db/index.ts",
   "../db/migrate.ts",
   "../lib/app-error.ts",

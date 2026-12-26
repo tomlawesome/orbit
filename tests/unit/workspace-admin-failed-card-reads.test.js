@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { holds, until } from "../../scripts/test-wait.mjs";
+import { SESSION_FIXTURE } from "../../web/src/lib/data/fixtures/workspace.js";
+import { answerWith } from "../../web/src/lib/data/answer-with.js";
 
 /*
  * #1443: the upload limit, document jobs, key rotation, metadata health and
@@ -46,7 +48,7 @@ function stubFetch({ live, modes = {} }) {
   vi.stubGlobal("fetch", vi.fn(async (url) => {
     const href = String(url);
     if (href.includes("/api/auth/session")) {
-      return new Response(JSON.stringify({ user: { id: "u1" }, csrfToken: "t" }), { status: 200 });
+      return new Response(JSON.stringify(answerWith(SESSION_FIXTURE, { csrfToken: "t" })), { status: 200 });
     }
     if (href.includes("/api/workspace")) return answer("ok", { workspace });
     if (href.includes("/api/admin/upload-limit")) return answer(modes.uploadLimit, { uploadLimit: UPLOAD_LIMIT });
@@ -169,6 +171,7 @@ describe("R6-FR3 (#1604): an older slow admin session read never replaces a newe
       if (href.includes("/api/auth/session")) {
         sessionCalls += 1;
         if (sessionCalls === 1) return new Promise((resolve) => { releaseOld = resolve; });
+        // own-answer: the newer session answer, which is answered first
         return new Response(JSON.stringify({ user: { id: "newer" }, csrfToken: "t-new" }), { status: 200 });
       }
       if (href.includes("/api/workspace")) {
@@ -184,6 +187,7 @@ describe("R6-FR3 (#1604): an older slow admin session read never replaces a newe
     /* A newer read (a sign-in change elsewhere on the page) answers first. */
     expect((await readSession({ refresh: true })).user.id).toBe("newer");
 
+    // own-answer: the older session answer, which lands late
     releaseOld(new Response(JSON.stringify({ user: { id: "older" }, csrfToken: "t-old" }), { status: 200 }));
     await screen;
 

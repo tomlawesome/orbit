@@ -1,7 +1,7 @@
 import { and, eq } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
 import { getDb } from "@/db";
-import { auditLog, householdInvitations, memberships, sessions } from "@/db/schema";
+import { auditLog, householdInvitations, instanceMaintenance, maintenanceUpdates, maintenanceWindows, memberships, sessions } from "@/db/schema";
 import {
   MAX_OPEN_INVITATIONS,
   inspectInvitation,
@@ -11,6 +11,7 @@ import {
   withdrawHouseholdInvitation,
 } from "@/server/invitations";
 import { invitationTokenDigest } from "@/server/invitations/token";
+import { openMaintenanceWindow, readMaintenanceState } from "@/server/maintenance";
 import type { SmtpNotification } from "@/server/notification-worker";
 import {
   cleanupIntegrationEnvironment,
@@ -18,7 +19,7 @@ import {
   type IntegrationFixture,
   type IntegrationSession,
 } from "./support/fixtures";
-import { callRouteForSession, loadRoute } from "./support/request-event";
+import { callRoute, callRouteForSession, loadRoute } from "./support/request-event";
 
 const { GET: readInvitations, POST: sendInvitation, DELETE: withdrawInvitation } = await loadRoute(
   "households/[householdId]/invitations",
@@ -403,4 +404,160 @@ describe("the audit trail", () => {
       await fixture.cleanup();
     }
   }, 30_000);
+});
+
+/*
+ * #1326 slice 6a: the two routes the invitation page will ask instead of the
+ * engine. What a stand-in cannot show is here: the rows. The refusals, the
+ * envelopes and every state's cookies are in
+ * tests/unit/engine-http-arrival-routes-1326.test.mjs. The routes are loaded
+ * inside each test, so a missing one fails its own tests only.
+ */
+describe("the invitation routes (#1326)", () => {
+  const BEGIN_URL = "http://127.0.0.1:3000/api/invitations/begin";
+  const REDEEM_URL = "http://127.0.0.1:3000/api/invitations/redeem";
+  const FORGET = "orbit-invite=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax";
+  const LANDED = "orbit-invited=1; Max-Age=120; Path=/; HttpOnly; SameSite=Lax";
+
+  const redeemAs = async (session: IntegrationSession, token: string) => callRouteForSession(
+    (await loadRoute("invitations/redeem")).POST, session,
+    { url: REDEEM_URL, method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token }) },
+  );
+
+  /** An open invitation to the outsider's own address, and everything a redemption could change. */
+  async function invited(label: string) {
+    const fixture = await createIntegrationFixture(label);
+    const owner = await fixture.session("owner");
+    const capture = captureMailer();
+    await sendHouseholdInvitation(owner.userId, fixture.household.id, fixture.users.outsider.email, { mailer: capture.mailer });
+    const invitee = await fixture.session("outsider");
+    const rows = async () => ({
+      invitations: await getDb().select().from(householdInvitations).where(eq(householdInvitations.householdId, fixture.household.id)),
+      memberships: await getDb().select().from(memberships).where(eq(memberships.userId, invitee.userId)),
+      active: (await getDb().select({ id: sessions.activeHouseholdId }).from(sessions).where(eq(sessions.id, invitee.sessionId)))[0]?.id ?? null,
+    });
+    return { fixture, token: capture.lastToken(), invitee, rows };
+  }
+
+  it("begin tells the state and who invited, remembers the token, and changes no row", async () => {
+    const { fixture, token, rows } = await invited("invitation-route-begin");
+    try {
+      const { POST: begin } = await loadRoute("invitations/begin");
+      const before = await rows();
+      const today = await inspectInvitation(token);
+      expect(today.state).toBe("open");
+
+      const response = await callRoute(begin, {
+        url: BEGIN_URL,
+        method: "POST",
+        headers: { "content-type": "application/json", origin: "http://127.0.0.1:3000", "sec-fetch-site": "same-origin" },
+        body: JSON.stringify({ token }),
+      });
+
+      expect(response.status).toBe(200);
+      const text = await response.text();
+      expect(JSON.parse(text)).toEqual({ state: "open", inviterName: today.inviterName });
+      expect(text).not.toContain(fixture.household.name);
+      expect(response.headers.getSetCookie()).toEqual([`orbit-invite=${token}; Max-Age=3600; Path=/; HttpOnly; SameSite=Lax`]);
+      expect(await rows()).toEqual(before);
+    } finally {
+      await fixture.cleanup();
+    }
+  }, 30_000);
+
+  it("redeem joins the caller once, on their own session, and says used the second time", async () => {
+    const { fixture, token, invitee, rows } = await invited("invitation-route-redeem");
+    try {
+      const joined = await redeemAs(invitee, token);
+      expect(joined.status).toBe(200);
+      const text = await joined.text();
+      expect(JSON.parse(text)).toMatchObject({ state: "joined" });
+      expect(Object.keys(JSON.parse(text) as object).sort()).toEqual(["inviterName", "state"]);
+      expect(text).not.toContain(fixture.household.name);
+      expect(text).not.toContain(fixture.household.id);
+      expect(joined.headers.getSetCookie()).toEqual([FORGET, LANDED]);
+      const after = await rows();
+      expect(after.memberships).toMatchObject([{ householdId: fixture.household.id, role: "member" }]);
+      expect(after.active).toBe(fixture.household.id);
+
+      const again = await redeemAs(invitee, token);
+      expect(again.status).toBe(200);
+      expect(await again.json()).toMatchObject({ state: "used" });
+      expect(again.headers.getSetCookie()).toEqual([FORGET]);
+      expect(await rows()).toEqual(after);
+    } finally {
+      await fixture.cleanup();
+    }
+  }, 30_000);
+
+  it("adds nobody whose address is not the invited one, and leaves the invitation open", async () => {
+    const { fixture, token, rows } = await invited("invitation-route-mismatch");
+    try {
+      const stranger = await fixture.session("secondOwner");
+      const before = await rows();
+      const response = await redeemAs(stranger, token);
+      expect(response.status).toBe(200);
+      const text = await response.text();
+      expect(JSON.parse(text)).toMatchObject({ state: "mismatch" });
+      expect(text).not.toContain(fixture.household.name);
+      expect(response.headers.getSetCookie()).toEqual([FORGET]);
+      expect(await rows()).toEqual(before);
+      expect(await getDb().select().from(memberships)
+        .where(and(eq(memberships.householdId, fixture.household.id), eq(memberships.userId, stranger.userId)))).toEqual([]);
+      expect((await inspectInvitation(token)).state).toBe("open");
+    } finally {
+      await fixture.cleanup();
+    }
+  }, 30_000);
+
+  it("two redemptions at once make one membership: one joins, the other finds it used", async () => {
+    const { fixture, token, invitee, rows } = await invited("invitation-route-race");
+    try {
+      const answers = await Promise.all([redeemAs(invitee, token), redeemAs(invitee, token)]);
+      expect(answers.map(({ status }) => status)).toEqual([200, 200]);
+      const states = await Promise.all(answers.map(async (one) => (await one.json() as { state: string }).state));
+      expect(states.sort()).toEqual(["joined", "used"]);
+      expect((await rows()).memberships).toHaveLength(1);
+    } finally {
+      await fixture.cleanup();
+    }
+  }, 30_000);
+
+  it.each([
+    ["without a session", 401],
+    ["without the CSRF token", 403],
+    ["during maintenance", 503],
+  ] as const)("a redeem %s is refused, redeems nothing and touches no cookie; the same call then joins", async (how, status) => {
+    const { fixture, token, invitee, rows } = await invited("invitation-route-refused");
+    try {
+      const { POST: redeem } = await loadRoute("invitations/redeem");
+      const before = await rows();
+      const headers: Record<string, string> = { ...invitee.headers, "content-type": "application/json" };
+      /* The remembered invitation is there to lose. */
+      headers.cookie = `${how === "without a session" ? "" : `${invitee.headers.cookie}; `}orbit-invite=${token}`;
+      if (how === "without the CSRF token") delete headers["x-csrf-token"];
+      if (how === "during maintenance") {
+        await openMaintenanceWindow(fixture.users.admin.id, (await readMaintenanceState()).version, { body: "Planned upgrade underway.", expectedEndAt: null });
+      }
+
+      const refused = await callRoute(redeem, { url: REDEEM_URL, method: "POST", headers, body: JSON.stringify({ token }) });
+
+      expect(refused.status).toBe(status);
+      expect(refused.headers.getSetCookie()).toEqual([]);
+      expect(await rows()).toEqual(before);
+
+      await closeWindows();
+      expect(await (await redeemAs(invitee, token)).json()).toMatchObject({ state: "joined" });
+    } finally {
+      await closeWindows();
+      await fixture.cleanup();
+    }
+  }, 30_000);
+
+  /** The singleton as migration 0028 seeds it, as maintenance-guard.test.ts puts it back. */
+  async function closeWindows() {
+    await getDb().update(instanceMaintenance).set({ active: false, currentWindowId: null, expectedEndAt: null, version: 1, updatedAt: new Date() });
+    await getDb().delete(maintenanceUpdates);
+    await getDb().delete(maintenanceWindows);
+  }
 });

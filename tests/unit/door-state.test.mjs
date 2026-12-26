@@ -240,8 +240,9 @@ describe("the open door's three faces", () => {
   it("falls back to the ratified door for a body it cannot read", () => {
     /* An unreadable answer is not evidence of anything, so it lands on the
        screen every reader already knows rather than on a new one. This is
-       also what keeps every existing fidelity baseline standing: the gate's
-       own stub answers `configured`/`phase` and no methods at all. */
+       also why the fidelity gate's default answer, a whole provider one, may
+       stand for the short one it replaced: the door reads both the same. */
+    // own-answer: malformed bodies, which the door must survive
     for (const body of [null, undefined, "claimed", {}, { configured: true, phase: "running" },
       { claimed: true }, { claimed: true, methods: null }, { claimed: true, methods: { oidc: "true" } }]) {
       expect(doorModeOf(body)).toEqual({ mode: MIXED, localAccounts: false, oidc: true });

@@ -50,20 +50,21 @@ export function readInvitationCookie(cookies: CookieReader, config: AuthConfig):
 }
 
 /**
- * THE INVITED LANDING (#871) — one shot, carried across the redirect a
+ * THE INVITED LANDING (#871) — a marker carried across the redirect a
  * redemption ends with.
  *
  * `redeemInvitation` sets the session's active household directly, so by the
  * time `/invite/[token]` redirects to `/` the session already answers "which
  * household" the way it would for a member of ten years — there is nothing
  * left there to tell an invited reader's FIRST landing apart from their
- * hundredth. This cookie is that difference: `/invite/[token]/+page.server.js`
- * sets it in the same response as the redirect, and `GET /api/auth/session`
- * reads it and clears it in the same breath, exactly the rule
- * `$lib/flight/arrival.js`'s `consumeLaunch` already keeps for the launch
- * marker — a refresh of `/`, a bookmark, a Back, all find it already gone,
- * so the arrival plays once, not on every later visit to a household this
- * reader now simply belongs to.
+ * hundredth. This cookie is that difference: `POST /api/invitations/redeem`
+ * sets it, the page passes it on with the redirect, and `GET /api/auth/session`
+ * reports it on every read while it is there, changing nothing (#1326,
+ * ADR-0035 B). The arrival clears it, with `POST /api/auth/session/landed`,
+ * once it has started the welcome, so another tab's read cannot use the
+ * welcome up, and a refresh of `/`, a bookmark or a Back afterwards does not
+ * play it again. If that call fails the welcome can play again until the
+ * marker expires.
  *
  * Two minutes is generous for a redirect and a page load, and nowhere near
  * long enough to matter if a reader's tab sits open unattended.
@@ -85,18 +86,17 @@ export function setInvitedLandingCookie(cookies: CookieSink, config: AuthConfig)
   });
 }
 
-/** Read once, gone in the same breath — see the note above. */
-export function readAndClearInvitedLandingCookie(cookies: CookieSink, config: AuthConfig): boolean {
-  const name = invitedLandingCookieName(config);
-  const present = Boolean(cookies.get(name));
-  if (present) {
-    cookies.set(name, "", {
-      httpOnly: true,
-      secure: config.secureCookies,
-      sameSite: "lax",
-      path: "/",
-      maxAge: 0,
-    });
-  }
-  return present;
+/** Whether the marker is there. Reads only: see the note above. */
+export function readInvitedLandingCookie(cookies: CookieReader, config: AuthConfig): boolean {
+  return Boolean(cookies.get(invitedLandingCookieName(config)));
+}
+
+export function clearInvitedLandingCookie(cookies: CookieSink, config: AuthConfig): void {
+  cookies.set(invitedLandingCookieName(config), "", {
+    httpOnly: true,
+    secure: config.secureCookies,
+    sameSite: "lax",
+    path: "/",
+    maxAge: 0,
+  });
 }
