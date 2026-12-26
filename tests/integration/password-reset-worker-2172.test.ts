@@ -1178,7 +1178,8 @@ describe("a send nobody can place: neither known to have gone nor to have failed
       expect(everything).not.toContain(secret.toLowerCase());
     }
     expect(everything).not.toMatch(/\b\d{1,3}(\.\d{1,3}){3}\b/u);
-    expect(everything).not.toMatch(/[0-9a-f]{0,4}:[0-9a-f]{0,4}:[0-9a-f:]+/u);
+    /* An IPv6 address has at least seven colons, or "::"; the log's own time (20:41:14) has two. */
+    expect(everything).not.toMatch(/(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}|[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,7}::?[0-9a-f]{0,4}(?![0-9a-z:])/u);
   }, 30_000);
 });
 

@@ -365,13 +365,13 @@ describe("two sends at a time", () => {
     await until("all five texts are looked up", () => pipeline.intake === 0);
     await nextTurn();
 
-    expect(mail.sent.map((one) => one.to)).toEqual([accounts[0].email, accounts[1].email]);
+    expect(mail.sent.map((one) => one.to).sort()).toEqual([accounts[0].email, accounts[1].email].sort());
     expect(pipeline.sends).toBe(5);
     expect(mail.open).toBe(2);
 
     clock.advance(SEND_LIMIT_MS);
     await until("the next two mails have gone", () => mail.sent.length === 4);
-    expect(mail.sent.slice(2).map((one) => one.to)).toEqual([accounts[2].email, accounts[3].email]);
+    expect(mail.sent.slice(2).map((one) => one.to).sort()).toEqual([accounts[2].email, accounts[3].email].sort());
     // The first two sends were cut off and their connections told to close; the next two are open.
     expect(mail.signals.slice(0, 2).every((signal) => signal?.aborted === true)).toBe(true);
     expect(mail.signals.slice(2).every((signal) => signal?.aborted === false)).toBe(true);

@@ -150,13 +150,13 @@ describe("the password changed mail (ADR-0053 §8, reworded 2026-12-26)", () => 
     );
     expect(html).toContain("from the sign-in page");
     expect(text).not.toMatch(/another administrator/iu);
-    expect(text).not.toMatch(/recovery command/iu);
+    expect(text).not.toMatch(/recovery link on the server/iu);
   });
 
-  it("ends, for an administrator, without the sign-in page: another administrator, or the recovery command", () => {
+  it("ends, for an administrator, without the sign-in page: another administrator, or a recovery link made on the server", () => {
     const { text, html } = renderPasswordChangedMail(ADMINISTRATOR);
     expect(flat(text)).toContain(
-      "Was that not you? Ask another administrator for a new link now, or use the recovery command on the server.",
+      "Was that not you? Ask another administrator for a new link now. If there is nobody to ask, make a recovery link on the server.",
     );
     for (const part of [text, html]) {
       expect(part).not.toMatch(/sign-in page/iu);
