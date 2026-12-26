@@ -18,7 +18,9 @@ import {
   createLocalUser,
   mintSetupToken,
   persistSetupToken,
+  setupTokenOwner,
 } from "@/server/local-credentials";
+import { setUserAddress } from "@/server/local-credentials/address";
 import { createPasswordResetSender, type PasswordResetOutcome, type ResetClock } from "@/server/local-credentials/reset-request";
 import type { SmtpNotification } from "@/server/notification-worker";
 import { nextTurn, until } from "../../scripts/test-wait.mjs";
@@ -822,6 +824,82 @@ describe("an address changed while the reset mail is being sent", () => {
     expect(outcome).toBe("not_eligible");
     expect(lines).toHaveLength(1);
     expect(lines[0]).toMatch(word("not_eligible"));
+  }, 30_000);
+});
+
+describe("a link retired while its mail is on its way is not brought back by the mark (ADR-0053 §2 step 4)", () => {
+  const retired = (row: { expiresAt: Date; consumedAt?: Date | null }) => row.expiresAt.getTime() <= Date.now();
+
+  it("changing the address mid-send, then the server accepts: not_eligible, the row stays expired, the token is refused, and no reset audit row", async () => {
+    const who = await member();
+    let token = "";
+    const sender = createPasswordResetSender({
+      mailer: {
+        async sendEmail(notification: SmtpNotification) {
+          token = tokenIn(notification);
+          await setUserAddress(adminId, who.id, `moved-${randomUUID().slice(0, 8)}@example.org`, { mailer: null });
+        },
+      },
+    });
+
+    const { outcome, lines } = await ask(sender, who.id);
+
+    expect(outcome).toBe("not_eligible");
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatch(word("not_eligible"));
+    const rows = await resetRows(who.id);
+    expect(rows).toHaveLength(1);
+    expect(retired(rows[0])).toBe(true);
+    expect(await confirmedFlags(who.id)).toEqual([false]);
+    await expect(setupTokenOwner(token)).rejects.toMatchObject({ code: "setup_token_invalid" });
+    expect(await linkWorks(token)).toBe(false);
+    expect((await linkAudit(who.id)).filter((row) => row.action === "setup_link_issued")).toEqual([]);
+  }, 30_000);
+
+  it("an administrator's recovery link written mid-send, then the server accepts: link_live, the recovery link works, the reset token does not, no reset audit row", async () => {
+    const who = await member();
+    const recovery = mintSetupToken("recovery");
+    let token = "";
+    const sender = createPasswordResetSender({
+      mailer: {
+        async sendEmail(notification: SmtpNotification) {
+          token = tokenIn(notification);
+          await persistSetupToken(who.id, recovery, adminId);
+        },
+      },
+    });
+
+    const { outcome } = await ask(sender, who.id);
+
+    expect(outcome).toBe("link_live");
+    const rows = await resetRows(who.id);
+    expect(rows.every(retired)).toBe(true);
+    expect(await confirmedFlags(who.id)).toEqual([false]);
+    const issued = (await linkAudit(who.id)).filter((row) => row.action === "setup_link_issued");
+    expect(issued.filter((row) => (row.changes as { purpose?: string }).purpose === "reset")).toEqual([]);
+    expect(await linkWorks(token)).toBe(false);
+    expect(await linkWorks(recovery.token)).toBe(true);
+  }, 30_000);
+
+  it("the reset link used mid-send, then the server accepts: the row stays consumed and a second use is refused", async () => {
+    const who = await member();
+    let token = "";
+    const sender = createPasswordResetSender({
+      mailer: {
+        async sendEmail(notification: SmtpNotification) {
+          token = tokenIn(notification);
+          await consumeSetupToken(token, await hashPassword(NEW_PASSWORD));
+        },
+      },
+    });
+
+    await expect(sender.handle(who.id)).resolves.toBeTypeOf("string");
+
+    const [row] = await getDb().select({ consumedAt: credentialSetupTokens.consumedAt })
+      .from(credentialSetupTokens).where(eq(credentialSetupTokens.userId, who.id));
+    expect(row.consumedAt).not.toBeNull();
+    expect(await linkWorks(token)).toBe(false);
+    expect(await confirmedFlags(who.id)).toEqual([false]);
   }, 30_000);
 });
 
