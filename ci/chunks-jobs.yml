@@ -1338,6 +1338,8 @@ chunks:kit:
       tests/integration/local-setup-tokens.test.ts
       tests/integration/local-sign-in.test.ts
       tests/integration/password-change-cancels-approvals-1898.test.ts
+      tests/integration/password-changed-mail-2172.test.ts
+      tests/integration/password-reset-end-to-end-2172.test.ts
       tests/integration/password-reset-pipeline-2172.test.ts
       tests/integration/password-reset-route-2172.test.ts
       tests/integration/password-reset-storage-2172.test.ts
