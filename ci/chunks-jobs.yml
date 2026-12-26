@@ -22,7 +22,7 @@ include:
   # The chunks tool's jobs (`chunks:kit`, `.chunk`). .gitlab-ci.yml includes the
   # same file; `chunks-jobs.mjs --check` fails when the two commits differ.
   - project: ai/agent-infra
-    ref: 7392eef3ae8e613e642aa42b60f7de07bfbb7a74
+    ref: c89ae490e70c1bcece719aefd8714dbdbdfeb9aa
     file: scripts/chunks/ci-template.yml
 
 stages:

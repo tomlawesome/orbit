@@ -59,7 +59,7 @@ A file too many only costs a rerun.
 8. **Everything that waits for the tests waits for `fast_coverage`.** It needs
    `chunks:run`, then makes a plan of its own, in which every coverage chunk
    must be green, and fetches each chunk's coverage file from the job the plan
-   names, whichever pipeline that ran in. So the coverage floors are measured
+   names in the row's `job_id`, whichever pipeline that ran in. So the coverage floors are measured
    on the whole suite in every pipeline. A coverage chunk may not be `always`
    or `release: false`: the second plan could not call it green.
 9. **A full run once a week.** A schedule with `CHUNKS_RUN_ALL` = `1` runs every
@@ -137,9 +137,14 @@ Only the owner changes these settings. The rest is in
   tests out is the way to narrow them, not shortening the list.
 - Adding a test file means running `node scripts/ci/chunks-jobs.mjs`, then
   `node scripts/ci/chunks-inputs.mjs`, and committing both files.
-- Coverage files are kept 30 days. When a skipped chunk's file has gone, play
-  that chunk's manual job in the pipeline's child pipeline, then retry
-  `fast_coverage`; its message names the chunk.
+- Coverage files are kept 30 days. Each coverage chunk has `max_record_age_days:
+  28` in `ci/chunks-manifest.yml` (a whole number from 1 to 29): a record older
+  than that is not trusted, so the chunk runs again before its files expire, and
+  two days are left for a late pipeline. A new coverage chunk needs the key;
+  `node scripts/ci/chunks-jobs.mjs --check` refuses one without it. When a
+  skipped chunk's file has gone anyway, play that chunk's manual job in the
+  pipeline's child pipeline, then retry `fast_coverage`; its message names the
+  chunk. The job is the one in the plan row's `job_id`.
 - The integration and docker chunks know no lane or risk class: they run
   wherever their inputs changed, batch merge requests and the nightly included.
 - The chunks start right after the plan and do not wait for `classify` or

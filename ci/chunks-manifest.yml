@@ -516,6 +516,7 @@ chunks:
     tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils, python]
     release: true
     always: false
+    max_record_age_days: 28
   # 12 files; each covers every tracked file (`// chunk-inputs: **`), so this chunk runs
   # on every change and the others keep a real list
   "test:node:whole-tree":
@@ -539,6 +540,7 @@ chunks:
     tools: [bash, git, image, node, pkg:jq]
     release: true
     always: false
+    max_record_age_days: 28
   # 5 files, wall not measured (fast_docker today: 15 min timeout), 5 file(s) unmeasured
   "test:node:docker":
     tests:
@@ -910,6 +912,7 @@ chunks:
     tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils]
     release: true
     always: false
+    max_record_age_days: 28
   # 12 files, ~7.1 min wall
   "test:node:install-setup":
     tests:
@@ -1112,6 +1115,7 @@ chunks:
     tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils]
     release: true
     always: false
+    max_record_age_days: 28
   # 10 files, ~9.2 min wall (7 files measured ~6.3 min; 3 moved in from install-update-prepare, ai/orbit#2177)
   "test:node:install-undo":
     tests:
@@ -1260,6 +1264,7 @@ chunks:
     tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils]
     release: true
     always: false
+    max_record_age_days: 28
   # 11 files, ~9.3 min wall (14 files measured ~12.5 min; 3 moved to install-undo, ai/orbit#2177)
   "test:node:install-update-prepare":
     tests:
@@ -1461,6 +1466,7 @@ chunks:
     tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils]
     release: true
     always: false
+    max_record_age_days: 28
   # 1 files, ~12.7 min wall
   "test:node:install-update-finish-rollback":
     tests:
@@ -1638,6 +1644,7 @@ chunks:
     tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils]
     release: true
     always: false
+    max_record_age_days: 28
   # 15 files, ~9.1 min wall
   "test:node:install-update-recover":
     tests:
@@ -1793,6 +1800,7 @@ chunks:
     tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils]
     release: true
     always: false
+    max_record_age_days: 28
   # 1 files, ~10.8 min wall
   "test:node:install-update-resume":
     tests:
@@ -1978,6 +1986,7 @@ chunks:
     tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils]
     release: true
     always: false
+    max_record_age_days: 28
   # 2 files, ~7.4 min wall predicted (one file, 13.2 min, before #2177)
   "test:node:install-update-resume-consent":
     tests:
@@ -2158,6 +2167,7 @@ chunks:
     tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils]
     release: true
     always: false
+    max_record_age_days: 28
   # 1 files, ~11.0 min wall
   "test:node:install-update-rollback":
     tests:
@@ -3089,6 +3099,7 @@ chunks:
     tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils]
     release: true
     always: false
+    max_record_age_days: 28
   # 33 files, ~8.4 min wall
   "test:node:repair-steps":
     tests:
@@ -3424,6 +3435,7 @@ chunks:
     tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils]
     release: true
     always: false
+    max_record_age_days: 28
   # 9 files, ~7.3 min wall
   "test:node:repair-owner":
     tests:
@@ -3621,6 +3633,7 @@ chunks:
     tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils]
     release: true
     always: false
+    max_record_age_days: 28
   # 5 files, ~9.1 min wall
   "test:node:repair-retire":
     tests:
@@ -3811,6 +3824,7 @@ chunks:
     tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils]
     release: true
     always: false
+    max_record_age_days: 28
   # 1 files, ~10.7 min wall
   "test:node:repair-main":
     tests:
@@ -3987,6 +4001,7 @@ chunks:
     tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils]
     release: true
     always: false
+    max_record_age_days: 28
   # 122 files, ~6.0 min wall
   "test:node:lib-cli":
     tests:
@@ -4613,6 +4628,7 @@ chunks:
     tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils]
     release: true
     always: false
+    max_record_age_days: 28
   # 167 files, ~8.3 min wall
   "test:node:server":
     tests:
@@ -4679,6 +4695,7 @@ chunks:
     tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils]
     release: true
     always: false
+    max_record_age_days: 28
   # 33 files, ~6.2 min wall
   "test:integration:workspace":
     tests:
@@ -7434,3 +7451,4 @@ chunks:
     tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils]
     release: true
     always: false
+    max_record_age_days: 28
