@@ -1,6 +1,6 @@
 /**
  * THE MAILS ABOUT A LOCAL PASSWORD AND ITS ADDRESS, AND NOTHING ELSE (#911,
- * ADR-0023 §3; #2172, ADR-0053 §3 and §8).
+ * ADR-0023 §3; #2172, ADR-0053 §1 and §8).
  *
  * The link an administrator issues is emailed to the address the account is
  * registered with and is never shown to the administrator (owner ruling,
@@ -177,28 +177,30 @@ function lifetimeWords(milliseconds: number): string {
 }
 
 /**
- * The mail a forgotten-password request sends (#2172, ADR-0053). Anybody who
- * types the address can cause it, so it says that, says that nothing has
- * changed yet, and speaks for nobody else: no administrator sent it.
+ * The mail a forgotten-password request sends (#2172, ADR-0053 §1). Anybody who
+ * types the address can cause it, so it says so, and it speaks for nobody
+ * else: no administrator sent it.
  */
 export function renderResetMail(context: ResetMailContext): SetupMail {
   const given = firstName(context.displayName);
   const host = hostOf(context.link);
-  const lifetime = lifetimeWords(context.expiresInMs);
   const subject = "Reset your Orbit password";
-  const asked = "You, or somebody who typed your address, asked to reset your Orbit password.";
-  const choose = "If it was you, choose a new password";
-  const unasked = "If that was not you, do nothing: your password has not changed.";
+  const asked = [
+    "Somebody asked to reset your Orbit password, most likely you. Choose a new",
+    "one and you are back in.",
+  ];
+  const lasts = `The link works once, and for ${lifetimeWords(context.expiresInMs)} only.`;
+  const unasked = "Not you? There is nothing to do - your password stays as it is.";
 
   const text = [
     `Hello ${given},`,
     "",
-    asked,
-    `${choose}:`,
+    ...asked,
     "",
     `  ${context.link}`,
     "",
-    `The link works once, for ${lifetime}.`,
+    lasts,
+    "",
     unasked,
     "",
     householdLine(host),
@@ -207,11 +209,11 @@ export function renderResetMail(context: ResetMailContext): SetupMail {
 
   return renderMail({
     subject,
-    preheader: "Choose a new password, or do nothing if you did not ask.",
+    preheader: "Here is your link to choose a new password.",
     headline: subject,
-    body: [`Hello ${given},`, asked, `${choose}.`],
+    body: [`Hello ${given},`, asked.join(" ")],
     ...(isMailLink(context.link) ? { button: { label: "choose a new password", href: context.link } } : {}),
-    footer: [`The button works once, for ${lifetime}.`, unasked, householdLine(host)],
+    footer: [lasts, unasked, householdLine(host)],
     text,
   });
 }
@@ -221,6 +223,8 @@ export interface PasswordChangedMailContext {
   displayName: string;
   /** The instance's own `APP_URL`, for the host line; unreadable leaves it out. */
   appUrl?: string;
+  /** Whether the account is an administrator, who cannot reset by mail (`mayResetByMail`). */
+  administrator: boolean;
 }
 
 /**
@@ -233,21 +237,29 @@ export function renderPasswordChangedMail(context: PasswordChangedMailContext): 
   const host = hostOf(context.appUrl ?? "");
   const where = host ? ` at ${host}` : "";
   const subject = "Your Orbit password was changed";
-  const lines = [
-    `The password for your Orbit account${where} was changed.`,
-    "Only the device that set the new password is signed in now. Every other one was signed out.",
+  const changed = `Your Orbit password${where} has just been changed.`;
+  const signedOut = [
+    "The device that changed it is still signed in. Every other one has been",
+    "signed out.",
   ];
-  const unexpected = [
-    "If this was not you, reset your password again from the sign-in page,",
-    "and tell whoever runs this Orbit.",
-  ];
+  const unexpected = context.administrator
+    ? [
+      "Was that not you? Ask another administrator for a new link now, or use the",
+      "recovery command on the server.",
+    ]
+    : [
+      "Was that not you? Reset your password from the sign-in page now, then tell",
+      "your administrator.",
+    ];
 
-  const text = [`Hello ${given},`, "", ...lines, "", ...unexpected, "", householdLine(host), ""].join("\n");
+  const text = [
+    `Hello ${given},`, "", changed, "", ...signedOut, "", ...unexpected, "", householdLine(host), "",
+  ].join("\n");
   return renderMail({
     subject,
-    preheader: "Every other device was signed out.",
+    preheader: "If that was you, there is nothing to do.",
     headline: subject,
-    body: [`Hello ${given},`, ...lines],
+    body: [`Hello ${given},`, changed, signedOut.join(" ")],
     footer: [unexpected.join(" "), householdLine(host)],
     text,
   });
