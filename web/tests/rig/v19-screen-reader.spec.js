@@ -4,6 +4,7 @@ import { expect, test } from "@playwright/test";
 
 import { gotoCreate } from "../../../tests/e2e/support/keyboard";
 import { APP, door, onPhone, RIG_EXPECT_MS, settle, signedIn } from "./a11y-support.js";
+import { SIGNED_OUT_FIXTURE } from "../../src/lib/data/fixtures/sign-in.js";
 
 /** How long sign-out may take to reach /logout; value unchanged by #2039, its own reason not recorded. */
 const LOGOUT_ARRIVES_MS = 30_000;
@@ -322,7 +323,7 @@ test.describe("#496 screen-reader walkthrough of the core journeys", () => {
       return route.fulfill({ json: { redirectTo: null } });
     });
     await page.route("**/api/auth/session", (route) =>
-      revoked ? route.fulfill({ status: 401, json: { error: "unauthenticated" } }) : route.fallback());
+      revoked ? route.fulfill({ status: 401, json: SIGNED_OUT_FIXTURE }) : route.fallback());
     await signedIn("/settings", "rest")(page);
     if (onPhone(testInfo)) {
       /* #1120: on a phone the sub-screen chrome's orb opens the hatch, and its

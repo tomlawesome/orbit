@@ -6,6 +6,8 @@ import { pathToFileURL } from "node:url";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { svelteCompile } from "../support/svelte-compiled.mjs";
+import { SESSION_FIXTURE } from "../../web/src/lib/data/fixtures/workspace.js";
+import { answerWith } from "../../web/src/lib/data/answer-with.js";
 
 /*
  * #1396, owner decision 7a (note 46142): while a receipt has a pending
@@ -61,7 +63,7 @@ let readOverride = null;
 function stubFetch() {
   vi.stubGlobal("fetch", vi.fn(async (/** @type {string} */ url, /** @type {RequestInit} */ init) => {
     const href = String(url);
-    if (href.includes("/api/auth/session")) return json({ user: { id: "u1" }, csrfToken: "t1" });
+    if (href.includes("/api/auth/session")) return json(answerWith(SESSION_FIXTURE, { csrfToken: "t1" }));
     if (href.includes("/api/imap-inbox/r-1") && (!init?.method || init.method === "GET")) {
       if (readOverride) return readOverride(init);
       if (readFails) return json({ error: { code: "unavailable", message: "not today" } }, 503);

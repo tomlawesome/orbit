@@ -1,17 +1,35 @@
 import { authErrorResponse } from "@/lib/auth/http";
-import { csrfTokenForSession, readSession } from "@/lib/auth/session";
+import { csrfTokenForSession, readSession, type AuthenticatedSession } from "@/lib/auth/session";
+import type { SessionAnswer, SignedOutAnswer } from "@/server/http/types";
 import { getAuthConfig } from "@/lib/env";
 import { documentHouseholdQuotaBytes, documentRetentionDays } from "@/server/documents/config";
 import { listVisibleHouseholds } from "@/server/join-requests";
-import { readAndClearInvitedLandingCookie } from "@/server/invitations/cookie";
+import { readInvitedLandingCookie } from "@/server/invitations/cookie";
 import {
   ARCHIVE_PASSPHRASE_MAX,
   ARCHIVE_PASSPHRASE_MIN,
   maxArchiveFileBytes,
 } from "@/server/portable-archive-limits";
 import { RECEIPT_RETENTION_MS, RECOVERY_WINDOW_MS, wholeDays } from "@/server/retention-windows";
+import { hasOnwardHousehold } from "@/server/workspace-repository";
 import { json } from "@/server/http/json";
 import { api } from "@/server/http/wrap";
+
+/**
+ * Whether this session has a household to go to: its active one, with no
+ * query, or else any that `hasOnwardHousehold` finds. A failed read answers
+ * null, "not known", and the rest of the session answer stands. It must not
+ * answer false: a page would send a member of a household to `/`, and the
+ * arrival there would send them straight back.
+ */
+async function belongsSomewhere(session: AuthenticatedSession): Promise<boolean | null> {
+  if (session.activeHouseholdId) return true;
+  try {
+    return await hasOnwardHousehold(session.user.id, session.user.isInstanceAdmin);
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Who the caller is, and the token their writes must carry (#735 port).
@@ -32,30 +50,33 @@ import { api } from "@/server/http/wrap";
  * these rather than holding copies. `documentDays` is read per request, so it
  * follows the operator's `DOCUMENT_RETENTION_DAYS`.
  *
- * `justJoined` and `visibleHouseholds` (#871) answer for the one reader whose
- * FIRST look at this endpoint follows redeeming an invitation:
- * `readAndClearInvitedLandingCookie` is true at most once per redemption (see
- * its own note), so the extra `listVisibleHouseholds` read — the same query
- * the newcomer's own count runs off, per `#453`'s labelled sky — only ever
- * happens on that one call, never on the ordinary session check every other
- * page makes. Neither field is present at all otherwise, so this answers
- * everyone else exactly as it always has.
+ * `justJoined` and `visibleHouseholds` (#871) answer for a reader who has just
+ * redeemed an invitation: they are here on every read while the
+ * invited-landing cookie is, and absent otherwise. The extra
+ * `listVisibleHouseholds` read (the query the newcomer's own count runs off,
+ * per #453's labelled sky) happens only then. This read never sets or clears a
+ * cookie (#1326, ADR-0035 B); `POST /api/auth/session/landed` clears that one.
+ *
+ * `hasHousehold` is always here: whether this reader has a household to go to,
+ * which `activeHouseholdId` alone cannot say, or null when that is not known
+ * (see `belongsSomewhere`).
  */
 export const GET = api(
   async (event) => {
     const config = getAuthConfig();
     const session = await readSession(event.cookies, config);
     if (!session) {
-      return json({ authenticated: false }, { status: 401, headers: { "cache-control": "no-store" } });
+      return json({ authenticated: false } satisfies SignedOutAnswer, { status: 401, headers: { "cache-control": "no-store" } });
     }
     const justJoined = session.activeHouseholdId
-      ? readAndClearInvitedLandingCookie(event.cookies, config)
+      ? readInvitedLandingCookie(event.cookies, config)
       : false;
     return json(
       {
         authenticated: true,
         user: session.user,
         activeHouseholdId: session.activeHouseholdId,
+        hasHousehold: await belongsSomewhere(session),
         expiresAt: session.expiresAt.toISOString(),
         csrfToken: csrfTokenForSession(session, config),
         limits: {
@@ -71,7 +92,7 @@ export const GET = api(
         ...(justJoined
           ? { justJoined: true, visibleHouseholds: await listVisibleHouseholds(session.user.id) }
           : {}),
-      },
+      } satisfies SessionAnswer,
       { headers: { "cache-control": "no-store" } },
     );
   },

@@ -9,6 +9,8 @@ import { landOnSettings, settingsAnswer, showOnly } from "./support/settings-rel
 import { RELAY_FIXTURE } from "../../web/src/lib/data/fixtures/relay.js";
 import { svelteCompile } from "../support/svelte-compiled.mjs";
 import { nextTurn } from "../../scripts/test-wait.mjs";
+import { SESSION_FIXTURE } from "../../web/src/lib/data/fixtures/workspace.js";
+import { answerWith } from "../../web/src/lib/data/answer-with.js";
 
 /*
  * #1991 (ruling, note 72611): what the relay's five error lines say. Orbit
@@ -153,7 +155,7 @@ function stubServer() {
   vi.stubGlobal("fetch", vi.fn(async (url, init) => {
     const href = String(url);
     const method = init?.method ?? "GET";
-    if (href.includes("/api/auth/session")) return json({ user: { id: "u1" }, csrfToken: "t1" });
+    if (href.includes("/api/auth/session")) return json(answerWith(SESSION_FIXTURE, { csrfToken: "t1" }));
     const screen = settingsAnswer(href, { receipts: [] });
     if (screen) return screen;
     if (href.endsWith("/api/settings/mail-relay") && method === "GET") return json(server.relay);

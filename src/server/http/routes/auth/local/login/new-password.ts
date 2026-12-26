@@ -1,12 +1,12 @@
 import { sessionCookieName, setSessionCookie } from "@/lib/auth/cookies";
 import { AuthError, PasswordChangeRequiredError } from "@/lib/auth/errors";
 import { authErrorResponse } from "@/lib/auth/http";
-import { checkPasswordBounds, hashPassword, MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from "@/lib/auth/password";
+import { assertPasswordBounds, hashNewPassword } from "@/lib/auth/password";
 import { clearPasswordChangeCookie, issuePasswordChangeHold, openPasswordChangeHold } from "@/lib/auth/password-change-hold";
 import { assertSameOrigin, createSession, deleteSessionToken } from "@/lib/auth/session";
-import { VerificationGateRefusedError } from "@/lib/auth/verification-gate";
 import { getAuthConfig } from "@/lib/env";
 import { assertNotRefusedPassword, completePasswordRenewal } from "@/server/local-credentials";
+import { readLenientJson } from "@/server/http/body";
 import { api } from "@/server/http/wrap";
 
 function answer(payload: Record<string, unknown>) {
@@ -45,13 +45,7 @@ export const POST = api(
 
     const hold = await openPasswordChangeHold(event.cookies, config);
 
-    let body: Record<string, unknown> = {};
-    try {
-      const parsed = await event.request.json();
-      if (parsed && typeof parsed === "object") body = parsed as Record<string, unknown>;
-    } catch {
-      // A malformed body is answered by the field checks below.
-    }
+    const body = await readLenientJson(event.request);
     const field = (name: string) => (typeof body[name] === "string" ? String(body[name]) : "");
     const password = field("password");
     const passwordAgain = field("passwordAgain");
@@ -59,27 +53,10 @@ export const POST = api(
     if (password !== passwordAgain || passwordAgain.length === 0) {
       throw new AuthError("password_mismatch", "The two passwords are not the same", 400);
     }
-    const rejection = checkPasswordBounds(password);
-    if (rejection) {
-      throw new AuthError(
-        "password_rejected",
-        rejection === "too_short"
-          ? `Use a password of at least ${MIN_PASSWORD_LENGTH} characters`
-          : `Use a password of at most ${MAX_PASSWORD_LENGTH} characters`,
-        400,
-      );
-    }
+    assertPasswordBounds(password);
     await assertNotRefusedPassword(hold.userId, password);
 
-    let passwordHash;
-    try {
-      passwordHash = await hashPassword(password);
-    } catch (error) {
-      if (error instanceof VerificationGateRefusedError) {
-        throw new AuthError("too_many_attempts", "Too many attempts at once; try again shortly", 429);
-      }
-      throw error;
-    }
+    const passwordHash = await hashNewPassword(password);
 
     await completePasswordRenewal(hold.userId, hold.requiredAt, passwordHash, password);
 

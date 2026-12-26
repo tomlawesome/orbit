@@ -4,6 +4,7 @@ import { requireRecentAuthentication } from "@/lib/auth/recent-auth";
 import { sendSetupLink } from "@/server/local-credentials/setup-mail";
 import { requireInstanceAdministrator } from "@/server/authorization";
 import { json } from "@/server/http/json";
+import type { SetupLinkAnswer } from "@/server/http/types";
 import { write } from "@/server/http/wrap";
 
 const bodySchema = z.object({
@@ -47,7 +48,7 @@ export const POST = write(async (event, session) => {
   });
 
   return json(
-    { sentTo, expiresAt: expiresAt.toISOString(), sendError },
+    { sentTo, expiresAt: expiresAt.toISOString(), sendError } satisfies SetupLinkAnswer,
     { headers: { "cache-control": "no-store" } },
   );
 });

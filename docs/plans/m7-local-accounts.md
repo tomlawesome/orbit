@@ -427,7 +427,7 @@ Slice 5 lands the callback's kind switch; 7 and 10 add branches to it.
   transaction fields), `src/server/http/routes/auth/step-up/start.ts`,
   `callback.ts` (step-up branch), `src/server/admin-repository.ts`
   (`transferPrimaryAdministrator` takes the proof; constant removed),
-  `web/src/routes/api/admin/primary/+server.js`, `tests/oidc/server.mjs`
+  the primary transfer's route (since removed, #1403), `tests/oidc/server.mjs`
   (honour `max_age=0` and emit `auth_time`; a switch to emit a stale one).
 - **Done when:** a local user's action with a wrong or missing
   `currentPassword` is `recent_authentication_required`; an OIDC user's

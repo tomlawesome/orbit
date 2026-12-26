@@ -2,11 +2,11 @@ import { sessionCookieName, setSessionCookie } from "@/lib/auth/cookies";
 import { AuthError, PasswordChangeRequiredError } from "@/lib/auth/errors";
 import { authErrorResponse } from "@/lib/auth/http";
 import { issuePasswordChangeHold } from "@/lib/auth/password-change-hold";
-import { checkPasswordBounds, hashPassword, MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from "@/lib/auth/password";
+import { assertPasswordBounds, hashNewPassword } from "@/lib/auth/password";
 import { assertSameOrigin, createSession, deleteSessionToken } from "@/lib/auth/session";
-import { VerificationGateRefusedError } from "@/lib/auth/verification-gate";
 import { getAuthConfig } from "@/lib/env";
 import { assertNotRefusedPassword, consumeSetupToken, setupTokenOwner } from "@/server/local-credentials";
+import { readLenientJson } from "@/server/http/body";
 import { api } from "@/server/http/wrap";
 
 /**
@@ -31,13 +31,7 @@ export const POST = api(
     const config = getAuthConfig();
     assertSameOrigin(event.request.headers, config);
 
-    let body: Record<string, unknown> = {};
-    try {
-      const parsed = await event.request.json();
-      if (parsed && typeof parsed === "object") body = parsed as Record<string, unknown>;
-    } catch {
-      // A malformed body is answered by the field checks below.
-    }
+    const body = await readLenientJson(event.request);
     const field = (name: string) => (typeof body[name] === "string" ? String(body[name]) : "");
     const token = field("token");
     const password = field("password");
@@ -45,31 +39,14 @@ export const POST = api(
     if (token.length === 0) {
       throw new AuthError("setup_token_invalid", "This setup link is no longer valid", 400);
     }
-    const rejection = checkPasswordBounds(password);
-    if (rejection) {
-      throw new AuthError(
-        "password_rejected",
-        rejection === "too_short"
-          ? `Use a password of at least ${MIN_PASSWORD_LENGTH} characters`
-          : `Use a password of at most ${MAX_PASSWORD_LENGTH} characters`,
-        400,
-      );
-    }
+    assertPasswordBounds(password);
 
     /* A recovery link is one of the ways out of a refused sign-in's mark
        (#1881), and the new password it sets must not be the refused one. An
        unknown or spent token is refused here, before anything is hashed. */
     await assertNotRefusedPassword(await setupTokenOwner(token), password);
 
-    let passwordHash;
-    try {
-      passwordHash = await hashPassword(password);
-    } catch (error) {
-      if (error instanceof VerificationGateRefusedError) {
-        throw new AuthError("too_many_attempts", "Too many attempts at once; try again shortly", 429);
-      }
-      throw error;
-    }
+    const passwordHash = await hashNewPassword(password);
 
     const consumed = await consumeSetupToken(token, passwordHash);
 

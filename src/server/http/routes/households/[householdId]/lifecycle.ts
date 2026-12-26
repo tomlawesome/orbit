@@ -1,12 +1,13 @@
 import { z } from "zod";
+import { HOUSEHOLD_NAME_LIMIT } from "@/server/admin-repository";
 import { hardDeleteHousehold, requestHouseholdDeletion, restoreHousehold } from "@/server/household-lifecycle";
 import { json } from "@/server/http/json";
 import { write } from "@/server/http/wrap";
 
 const bodySchema = z.discriminatedUnion("action", [
-  z.object({ action: z.literal("delete"), confirmation: z.string().min(1).max(60) }),
+  z.object({ action: z.literal("delete"), confirmation: z.string().min(1).max(HOUSEHOLD_NAME_LIMIT) }),
   z.object({ action: z.literal("restore") }),
-  z.object({ action: z.literal("hard_delete"), confirmation: z.string().min(1).max(60) }),
+  z.object({ action: z.literal("hard_delete"), confirmation: z.string().min(1).max(HOUSEHOLD_NAME_LIMIT) }),
 ]);
 
 /** A household's deletion, restoration and permanent removal, all one

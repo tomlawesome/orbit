@@ -1364,12 +1364,14 @@ chunks:kit:
       tests/integration/migrations.test.ts
       tests/integration/page-csp.test.ts
       tests/integration/postgres-harness.test.ts
+      tests/integration/preferences-cancels-queued-1364.test.ts
       tests/integration/preferences-recovery-bundle-dismissal-1508.test.ts
       tests/integration/schema-baseline.test.ts
       tests/integration/section-colour-migration.test.ts
       tests/integration/section-colour.test.ts
       tests/integration/sender-unsigned-migration.test.ts
       tests/integration/server-api-lows-g4.test.ts
+      tests/integration/shell-cookies-1326.test.ts
       tests/integration/sky-driver-migration.test.ts
       tests/integration/support/migration-fixture.test.ts
       tests/integration/update-preflight-settle-1932.test.ts
@@ -1612,6 +1614,7 @@ chunks:kit:
       tests/unit/administration-systems-2131.test.mjs
       tests/unit/administration-words-v038.test.mjs
       tests/unit/adr-0022-claim-position.test.mjs
+      tests/unit/answer-with-2145.test.mjs
       tests/unit/api-fixture-routes-1326.test.mjs
       tests/unit/api-key-gate-coverage.test.mjs
       tests/unit/api-key-gate.test.mjs
@@ -1643,6 +1646,7 @@ chunks:kit:
       tests/unit/archive-v2-stall.test.mjs
       tests/unit/arm-single-source.test.mjs
       tests/unit/arm.test.mjs
+      tests/unit/arrival-invited-landed-1326.test.mjs
       tests/unit/auth-approve-route.test.mjs
       tests/unit/auth-callback-invited-hold-1901.test.mjs
       tests/unit/auth-callback-session-order.test.mjs
@@ -1704,6 +1708,7 @@ chunks:kit:
       tests/unit/encryption-at-rest-doc.test.mjs
       tests/unit/engine-browser-parity.test.mjs
       tests/unit/engine-http-archive-watchdog-1326.test.mjs
+      tests/unit/engine-http-arrival-routes-1326.test.mjs
       tests/unit/engine-http-cookies.test.mjs
       tests/unit/engine-http-mount.test.mjs
       tests/unit/engine-http-route-table-1326.test.mjs
@@ -1862,6 +1867,8 @@ chunks:kit:
       tests/unit/ring-tones-ink-mid.test.mjs
       tests/unit/rotate-relay-reconciled-1810.test.js
       tests/unit/rotate-wording-1879.test.mjs
+      tests/unit/route-dupes-1364.test.mjs
+      tests/unit/route-shared-functions-1364.test.mjs
       tests/unit/scan-refusal-timeout-1810.test.ts
       tests/unit/section-colour-editor.test.mjs
       tests/unit/section-colours.test.mjs
@@ -1883,6 +1890,10 @@ chunks:kit:
       tests/unit/settings-sign-out.test.mjs
       tests/unit/settings-text-size-tab-stop.test.mjs
       tests/unit/settings-waiting-counts-held-mail-1810.test.js
+      tests/unit/shell-boundary-1326.test.mjs
+      tests/unit/shell-gates-1326.test.mjs
+      tests/unit/shell-loads-1326.test.mjs
+      tests/unit/sign-in-answers-2145.test.mjs
       tests/unit/sign-in-saved-card-1901.test.mjs
       tests/unit/sign-in-without-key-removed.test.mjs
       tests/unit/sign-out-descent-home-ready-2006.test.mjs

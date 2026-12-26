@@ -32,7 +32,7 @@ Each step makes the steps after it cheaper or safer:
    in that order because mail is what the owner's live install hit most
    (re-planned 2026-11-03).
 
-v0.4.0 (Gauntlet as the sign-in backend, #1194) comes after the v0.3.x line.
+v0.4.0 (authenticator apps and passkeys, #1675) comes after the v0.3.x line.
 
 ## v0.3.1 — Known fixes, and proof of the upgrade path
 
@@ -191,4 +191,6 @@ removed the cost-estimate mark from items, which no engine route sent.
 
 Milestone: [v0.4](https://gitlab.tomlawson.io/ai/orbit/-/milestones/11)
 
-#1194: review using Gauntlet as Orbit's authentication backend.
+#1675: authenticator apps and passkeys, so an instance with no outgoing mail
+has a second factor. Orbit keeps its own sign-in code and builds these to
+Gauntlet's rules (owner, 2026-12-24, #1194).

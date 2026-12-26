@@ -114,9 +114,9 @@ throws `MODULE_NOT_FOUND` only in the built image — the worst place to find
 out. The contract test in `scripts/engine-runtime-deps-contract.test.mjs`
 catches the omission at commit time instead.
 
-**The route set is enumerated, not inferred.** `web/src/routes/api/`
-(now `src/server/http/routes/`, ADR-0035) answers 48 route families today (`tests/unit/api-route-set-contract.test.mjs` lists
-them literally), not the 24 first scoped when this packaging shape was
+**The route set is enumerated, not inferred.** The route list is
+`src/server/http/routes.ts` (ADR-0035). It answers 92 route families today
+(`tests/unit/api-route-set-contract.test.mjs` lists them literally), not the 24 first scoped when this packaging shape was
 proposed — the wider list is ADR-0012's own amendment: the cut ports what the
 new front end *needs*, not only what it currently calls. The test exists so a
 route removed by accident during any future refactor fails loudly here,

@@ -354,8 +354,9 @@ async function itemDocuments(event) {
 
 /**
  * By route id, then by method. A route answers from the fixture or from the
- * engine, never half of each. Five writes have one (the workspace's commands,
- * the preferences, and the three that take a file before its item exists),
+ * engine, never half of each. Six writes have one (the workspace's commands,
+ * the preferences, the invited landing, which stores nothing anywhere, and the
+ * three that take a file before its item exists),
  * and none stores anything: only a browser that asked for keep-saves has its
  * save held, in its own cookie. No other write has one: the gate reads a screen, it never
  * saves it, and a proxy that pretended to write would make the gate agree
@@ -387,6 +388,7 @@ export const fixtureRoutes = {
   "/api/admin/upload-limit": { GET: uploadLimit },
   "/api/admin/users": { GET: () => json(ADMIN_USERS_FIXTURE, NO_STORE) },
   "/api/auth/session": { GET: session },
+  "/api/auth/session/landed": { POST: () => new Response(null, { status: 204, ...NO_STORE }) },
   /* Two rows, one of them current: enough for the fidelity gate and a
      fixture-mode dev server to render a real list rather than an empty one. */
   "/api/auth/sessions": {

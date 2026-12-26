@@ -6,6 +6,8 @@ import { pathToFileURL } from "node:url";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { svelteCompile } from "../support/svelte-compiled.mjs";
+import { SESSION_FIXTURE } from "../../web/src/lib/data/fixtures/workspace.js";
+import { answerWith } from "../../web/src/lib/data/answer-with.js";
 
 /*
  * #1389 (the gap #1316 left), owner decision 7a on #1316: "Review & amend" on
@@ -64,7 +66,7 @@ function remindersAnswer() {
 function stubFetch() {
   vi.stubGlobal("fetch", vi.fn(async (url, init) => {
     const href = String(url);
-    if (href.includes("/api/auth/session")) return json({ user: { id: "u1" }, csrfToken: "t1" });
+    if (href.includes("/api/auth/session")) return json(answerWith(SESSION_FIXTURE, { csrfToken: "t1" }));
     if (href.includes("/api/settings/reminders") && (!init?.method || init.method === "GET")) return remindersAnswer();
     if (href.endsWith("/api/workspace") && !init?.method) return json({ workspace });
     /* The sheet holds its button to the engine's dry run: accepted whatever it is asked. */

@@ -7,7 +7,6 @@
  * canned answers in web/src/lib/data/fixtures/ take their engine types from
  * here and from no other engine file.
  */
-import type { AuthenticatedSession as EngineSession } from "@/lib/auth/session";
 import type { WhatsNewAnswer as EngineWhatsNewAnswer } from "@/lib/whats-new";
 import type { HouseholdWorkspace, ItemActivity as EngineItemActivity, WorkspaceState } from "@/lib/workspace";
 import type { AboutFacts as EngineAboutFacts } from "@/server/about";
@@ -19,7 +18,7 @@ import type { DocumentHealth as EngineDocumentHealth } from "@/server/document-h
 import type { AlreadyHeld as EngineAlreadyHeld, DocumentSummary as EngineDocumentSummary, ItemDocumentSummary as EngineItemDocumentSummary } from "@/server/document-repository";
 import type { KekRotationStatus } from "@/server/documents/rotation-status";
 import type { requestHouseholdDeletion } from "@/server/household-lifecycle";
-import type { ApiCookies as EngineApiCookies, ApiEvent as EngineApiEvent, ApiHarness as EngineApiHarness } from "@/server/http/types";
+import type { ApiCookies as EngineApiCookies, ApiEvent as EngineApiEvent, ApiHarness as EngineApiHarness, ApprovalView as EngineApprovalView, AvailabilityAnswer as EngineAvailabilityAnswer, HealthAnswer as EngineHealthAnswer, InstanceState as EngineInstanceState, InvitationAnswer as EngineInvitationAnswer, MaintenanceNotice as EngineMaintenanceNotice, SessionAnswer as EngineSessionAnswer, SetupLinkAnswer as EngineSetupLinkAnswer, SignedOutAnswer as EngineSignedOutAnswer, SignInMethodsAnswer as EngineSignInMethodsAnswer } from "@/server/http/types";
 import type { InstanceContactSettings } from "@/server/instance-contact";
 import type { HouseholdInvitation } from "@/server/invitations";
 import type { ItemDocumentInspectionResult } from "@/server/item-document-inspection";
@@ -175,10 +174,28 @@ export type ProviderLinks = Wire<ProviderLinksPreview>;
 /** `POST /api/admin/provider-links/remove`. */
 export type ProviderRemoval = Wire<ProviderLinkRemoval>;
 
-/* ---- On the web server only ---- */
+/* ---- What the page gates and the pages ask the engine (#1326) ---- */
 
-/** The signed-in session a page's load holds. It never crosses as JSON, so it keeps its Dates. */
-export type AuthenticatedSession = EngineSession;
+/** `GET /api/auth/session`, signed in. It holds the CSRF token, so no page is ever handed it whole. */
+export type SessionAnswer = EngineSessionAnswer;
+/** `GET /api/auth/session`, signed out (401). */
+export type SignedOutAnswer = EngineSignedOutAnswer;
+/** `GET /api/auth/availability`. */
+export type AvailabilityAnswer = EngineAvailabilityAnswer;
+/** `GET /api/health`. */
+export type HealthAnswer = EngineHealthAnswer;
+/** `GET /api/auth/methods`. */
+export type SignInMethodsAnswer = Wire<EngineSignInMethodsAnswer>;
+/** `POST /api/admin/users/{userId}/setup-link`. */
+export type SetupLinkAnswer = EngineSetupLinkAnswer;
+/** `GET /api/instance/state`. */
+export type InstanceState = EngineInstanceState;
+/** `GET /api/maintenance`. */
+export type MaintenanceNotice = EngineMaintenanceNotice;
+/** `POST /api/invitations/begin` and `/redeem`. */
+export type InvitationAnswer = EngineInvitationAnswer;
+/** `POST /api/auth/approve/view`. */
+export type ApprovalView = EngineApprovalView;
 
 /* ---- The engine's own front door (#1326): what the canned answers are handed ---- */
 

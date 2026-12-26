@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { holds, until } from "../../scripts/test-wait.mjs";
+import { SESSION_FIXTURE } from "../../web/src/lib/data/fixtures/workspace.js";
+import { answerWith } from "../../web/src/lib/data/answer-with.js";
 
 /*
  * #1558 (follow-up to #1520): while this browser is ending its own session,
@@ -33,7 +35,7 @@ describe("signing out and the held 401 bounce (#1558)", () => {
       return route();
     }));
   }
-  const session = () => reply(200, { csrfToken: "token" });
+  const session = () => reply(200, answerWith(SESSION_FIXTURE, { csrfToken: "token" }));
 
   beforeEach(() => {
     vi.resetModules();

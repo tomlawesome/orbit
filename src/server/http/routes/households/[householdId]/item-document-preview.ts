@@ -1,6 +1,7 @@
 import { AppError, appErrorResponse } from "@/lib/app-error";
 import { previewItemDocument } from "@/server/item-document-preview";
 import { parseDocumentPreviewPage } from "@/server/documents/preview-page";
+import { declaredBytes } from "@/server/http/document-headers";
 import { PREVIEW_STREAM_HEADERS } from "@/server/http/preview-response";
 import { write } from "@/server/http/wrap";
 
@@ -63,11 +64,7 @@ export const POST = write(
     } catch {
       throw new AppError("document_filename_invalid", "The document filename is invalid", 422);
     }
-    const declaredHeader = event.request.headers.get("x-orbit-declared-bytes");
-    const declaredBytes = declaredHeader ? Number(declaredHeader) : undefined;
-    if (declaredBytes !== undefined && (!Number.isSafeInteger(declaredBytes) || declaredBytes < 0)) {
-      throw new AppError("document_size_invalid", "The document size is invalid", 422);
-    }
+    const size = declaredBytes(event.request.headers, "x-orbit-declared-bytes");
 
     let markScanned: (scanned: boolean) => void = () => {};
     const scannedOnce = new Promise<boolean>((resolve) => {
@@ -77,7 +74,7 @@ export const POST = write(
       userId: session.user.id,
       householdId,
       body: event.request.body,
-      declaredBytes,
+      declaredBytes: size,
       page,
       onScanned: (scanned) => markScanned(scanned),
     });

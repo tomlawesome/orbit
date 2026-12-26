@@ -5,6 +5,8 @@ import { createPageLoader, settle } from "../support/svelte-page.mjs";
 import { blankEntry } from "../../web/src/routes/create/entry.js";
 import { suggestionPapersOf } from "../../web/src/lib/data/belt.js";
 import { readFileSync } from "node:fs";
+import { SESSION_FIXTURE } from "../../web/src/lib/data/fixtures/workspace.js";
+import { answerWith } from "../../web/src/lib/data/answer-with.js";
 
 /*
  * #1795 (spec: the issue and design note 63499): `review & amend ->` from a mail
@@ -149,7 +151,7 @@ describe("phone sheet: the add button says the flagged file is left out (#1795)"
     vi.stubGlobal("matchMedia", matchMedia);
     vi.stubGlobal("fetch", vi.fn(async (/** @type {string} */ url) => {
       const href = String(url);
-      if (href.includes("/api/auth/session")) return json({ user: { id: "u1" }, csrfToken: "t1" });
+      if (href.includes("/api/auth/session")) return json(answerWith(SESSION_FIXTURE, { csrfToken: "t1" }));
       if (href.includes("/api/imap-inbox/r-1") && o.hang) return new Promise(() => {});
       if (href.includes("/api/imap-inbox/r-1")) return json({ receipt: { id: "r-1", draftVersion: 2, proposal: { title: "Boiler cover" } }, sections: households[0].sections, attachments: [] });
       if (href.includes("/api/settings/reminders")) return json({ reminders: { emailEnabled: true, firstWarningDays: 14, finalWarningDays: 3, firstWarning: "", finalWarning: "", outboundMail: "configured" } });

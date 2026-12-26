@@ -1,72 +1,12 @@
-import { and, eq, inArray, sql } from "drizzle-orm";
-import { getDb } from "@/db";
-import { notificationDeliveries, userPreferences } from "@/db/schema";
 import { themePreferenceUpdateSchema } from "@/lib/preferences";
+import { savePreferences } from "@/server/preferences";
 import { json } from "@/server/http/json";
 import { write } from "@/server/http/wrap";
 
 /** Theme, text size, planet-name days, sky driver, planet size, the importance offer and notification-channel preferences (#735 port). */
 export const PUT = write(async (event, session) => {
   const preference = themePreferenceUpdateSchema.parse(await event.request.json());
-  /* Only the settings the request carries are written (#1738 A-S1, W-S2): a
-     setting it leaves out keeps its stored value, and a first save leaves the
-     database's own defaults in place. */
-  const carried = {
-    themeId: preference.theme,
-    ...(preference.textSize !== undefined && { textSize: preference.textSize }),
-    ...(preference.emailNotifications !== undefined && { emailNotifications: preference.emailNotifications }),
-    ...(preference.pushNotifications !== undefined && { pushNotifications: preference.pushNotifications }),
-    ...(preference.labelDays !== undefined && { labelDays: preference.labelDays }),
-    ...(preference.skyDriver !== undefined && { skyDriver: preference.skyDriver }),
-    ...(preference.planetSize !== undefined && { planetSize: preference.planetSize }),
-    ...(preference.importanceOfferDismissed !== undefined && { importanceOfferDismissed: preference.importanceOfferDismissed }),
-  };
-  /* The server decides what time a dismissal carries (#1508): never later than
-     the server's own clock, so a rotation completing after the save always
-     brings the line back, and never earlier than the one already stored, so
-     an older save from another device cannot undo a newer dismissal. The
-     later-of is done by the database in the same statement, so two saves at
-     once cannot cross. A request that leaves the field out does not name it.
-     The time goes in through the column's own encoder: the driver refuses a
-     bare Date inside an SQL expression. */
-  const incomingDismissal = preference.recoveryBundleWarningDismissedAt === undefined
-    ? undefined
-    : new Date(Math.min(Date.parse(preference.recoveryBundleWarningDismissedAt), Date.now()));
-  await getDb().transaction(async (transaction) => {
-    await transaction.insert(userPreferences).values({
-      userId: session.user.id,
-      ...carried,
-      ...(incomingDismissal && { recoveryBundleWarningDismissedAt: incomingDismissal }),
-      updatedAt: new Date(),
-    }).onConflictDoUpdate({
-      target: userPreferences.userId,
-      set: {
-        ...carried,
-        ...(incomingDismissal && {
-          recoveryBundleWarningDismissedAt: sql`greatest(${userPreferences.recoveryBundleWarningDismissedAt}, ${sql.param(incomingDismissal, userPreferences.recoveryBundleWarningDismissedAt)})`,
-        }),
-        updatedAt: new Date(),
-      },
-    });
-
-    const disabledChannels: Array<"email" | "web_push"> = [];
-    if (preference.emailNotifications === false) disabledChannels.push("email");
-    if (preference.pushNotifications === false) disabledChannels.push("web_push");
-    if (disabledChannels.length) {
-      await transaction.update(notificationDeliveries).set({
-        status: "cancelled",
-        lockedAt: null,
-        lastError: "Disabled in recipient preferences",
-        updatedAt: new Date(),
-      }).where(and(
-        eq(notificationDeliveries.userId, session.user.id),
-        inArray(notificationDeliveries.channel, disabledChannels),
-        inArray(notificationDeliveries.status, ["pending", "retry"]),
-      ));
-    }
-  });
-  const [saved] = await getDb().select().from(userPreferences)
-    .where(eq(userPreferences.userId, session.user.id)).limit(1);
+  const saved = await savePreferences(session.user.id, preference);
   return json(
     {
       preference: {
