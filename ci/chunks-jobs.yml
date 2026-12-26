@@ -1187,6 +1187,7 @@ chunks:kit:
       src/server/invitations/mail-first-frame.test.ts
       src/server/invitations/mail-preheader.test.ts
       src/server/invitations/mail.test.ts
+      src/server/invitations/send-signal-2172.test.ts
       src/server/invitations/token.test.ts
       src/server/item-document-inspection.test.ts
       src/server/item-document-preview.test.ts
@@ -1342,6 +1343,7 @@ chunks:kit:
       tests/integration/password-reset-storage-2172.test.ts
       tests/integration/password-reset-worker-2172.test.ts
       tests/integration/primary-administrator.test.ts
+      tests/integration/provider-address-retires-links-2151.test.ts
       tests/integration/recent-authentication.test.ts
       tests/integration/session-limits-and-retention.test.ts
       tests/integration/sign-in-approval-mail-limit-1882.test.ts
