@@ -118,10 +118,8 @@ beforeEach(() => {
 
 afterEach(async () => {
   for (const pipeline of started) {
-    /* Stopping waits up to 3 seconds on the injected clock for a lookup that has not answered. */
-    const stopping = pipeline.stop();
-    clock.advance(3_000);
-    await stopping;
+    /* Stopping cuts a lookup that has not answered off at once. */
+    await pipeline.stop();
   }
   spies.forEach((spy) => spy.mockRestore());
 });
@@ -549,10 +547,8 @@ describe("stopping", () => {
     resetLoggerForTests();
     logged = [];
 
-    const stopping = pipeline.stop();
-    // It waits up to 3 seconds in all for the lookup that has not answered, and no longer.
-    clock.advance(3_000);
-    await stopping;
+    // The lookup that has not answered is cut off at once, not waited for.
+    await pipeline.stop();
     stages.lookups[3].none();
     await settle();
 

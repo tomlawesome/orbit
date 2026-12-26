@@ -80,7 +80,7 @@ afterAll(async () => {
 let logged: string[] = [];
 let spies: Array<ReturnType<typeof vi.spyOn>> = [];
 let clock: ManualClock;
-let started: Array<{ stop(): Promise<void> }> = [];
+let started: Array<{ readonly intake: number; readonly sends: number; stop(): Promise<void> }> = [];
 
 beforeEach(() => {
   resetLoggerForTests();
@@ -347,9 +347,8 @@ describe("stopping while a send is in progress", () => {
     resetLoggerForTests();
     logged = [];
 
-    const stopped = pipeline.stop();
-    clock.advance(3_000);
-    await stopped;
+    // The lookup in progress is cut off at once; stop() does not wait for it, or for a send.
+    await pipeline.stop();
 
     expect(await rowCount(x.id)).toBe(1);
     expect(await rowCount(y.id)).toBe(1);

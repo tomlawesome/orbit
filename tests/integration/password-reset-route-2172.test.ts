@@ -12,7 +12,7 @@ import { nextTurn, until } from "../../scripts/test-wait.mjs";
 import { ORIGIN } from "./support/auth";
 import { useCheapPasswordHashing } from "./support/cheap-password-hashing";
 import { cleanupIntegrationEnvironment, createIntegrationFixture } from "./support/fixtures";
-import { callRoute, loadRoute } from "./support/request-event";
+import { callRoute, loadRoute, type MinimalRequestEvent } from "./support/request-event";
 
 /**
  * THE FORGOTTEN-PASSWORD ROUTE AND ITS PIPELINE (#2172, ADR-0053 section 2,
@@ -188,6 +188,17 @@ async function post(body: BodyInit | undefined, headers: Record<string, string> 
 }
 
 const asJson = (value: unknown) => JSON.stringify(value);
+
+/** A post whose request the shell says comes from `address`, or whose address lookup throws. */
+async function postFrom(address: string | Error, body: BodyInit) {
+  const response = await callRoute(
+    (event: MinimalRequestEvent) => reset(Object.assign(event, {
+      getClientAddress: () => { if (address instanceof Error) throw address; return address; },
+    })),
+    { url: `${ORIGIN}/api/auth/local/reset`, method: "POST", headers: SAME_ORIGIN, body },
+  );
+  return { status: response.status, text: await response.clone().text() };
+}
 
 /** Every header, but the ones that differ by the moment. */
 function stableHeaders(response: Response): Array<[string, string]> {
@@ -388,5 +399,36 @@ describe("the forgotten-password route", () => {
     expect(rows).toEqual([{ purpose: "reset" }]);
     await expect(consumeSetupToken(tokenIn(sent[0]), await hashPassword(NEW_PASSWORD)))
       .resolves.toMatchObject({ userId: who.id });
+  }, 30_000);
+
+  it("passes the visitor's address as the source: the 9th different address from one is dropped, one from another is taken", async () => {
+    holdEverything();
+    const first = "192.0.2.10";
+    const second = "198.51.100.7";
+    const answers = [];
+    for (let index = 0; index < 8; index += 1) answers.push(await postFrom(first, asJson({ email: `from-first-${index}@example.org` })));
+    expect(passwordResetPipeline.intake).toBe(8);
+
+    answers.push(await postFrom(first, asJson({ email: "ninth-from-first@example.org" })));
+    expect(passwordResetPipeline.intake).toBe(8);
+    answers.push(await postFrom(second, asJson({ email: "from-second@example.org" })));
+
+    expect(passwordResetPipeline.intake).toBe(9);
+    for (const answer of answers) {
+      expect(answer.status).toBe(202);
+      expect(JSON.parse(answer.text)).toEqual({ accepted: true });
+    }
+    expect(harness.offered.at(-1)).toEqual({ typed: "from-second@example.org", source: second });
+    expect(harness.offered[0].source).toBe(first);
+  }, 30_000);
+
+  it("answers 202 when the shell cannot say where the request came from", async () => {
+    holdEverything();
+
+    const answer = await postFrom(new Error("no address"), asJson({ email: "someone@example.org" }));
+
+    expect(answer.status).toBe(202);
+    expect(JSON.parse(answer.text)).toEqual({ accepted: true });
+    expect(harness.offered).toEqual([{ typed: "someone@example.org", source: null }]);
   }, 30_000);
 });
