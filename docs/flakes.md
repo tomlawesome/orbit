@@ -829,6 +829,7 @@ timeout on this one case rather than a global raise.
 ## upgrade_cell: [latest-1, mail] and [latest-1, secrets-file] hit the 8-minute job limit on a loaded runner, no step failing (host)
 
 - 2026-11-26 · !1499 168be281 · pipeline 5547 / upgrade_cell: [latest-1, mail] (job 66903) and [latest-1, secrets-file] (job 66904) · `execution took longer than 8m0s` at 496 s and 483 s, while the pipeline's other 13 cells took 220-464 s; the change is the installer's key reader, and the cells run the installer with --plain, which reads no keys. Both passed on retry (jobs 67084, 67085, 250 s and 234 s). First sighting.
+- 2026-12-26 · !1667 217e9cd02 · pipeline 8633 / upgrade_cell: latest-1 secrets-file and all-keys, latest-2 plain and mail (jobs 103419, 103421, 103422, 103423) · `execution took longer than 8m0s`, no step failing, the runner at load 40 to 80 on 32 cores. Retried at load 25 to 35: 413, 258, 383 s and mail still running when this was written.
 
 ## scripts/install.readiness.test.mjs "install.sh: a service still running at the deadline is left in place (#1456 decision) > the database running with its probe still failing: no rollback, `repair`, left running, and an Update is accepted"
 
@@ -1043,6 +1044,7 @@ timeout on this one case rather than a global raise.
 - 2026-12-23 · local, test/2131 ports on 76666015b · one run of 36 at load average about 17 · another step: the household's label was not on the newcomer's sky within 5000ms. The page's own read of `/api/workspace` took 5.9 s and the label is drawn from its answer; it then appears without a reload. Fixed in this commit: the test waits for home to say it is drawn, and for the second read after asking to join.
 - 2026-12-24 · dev 7c83e2a6f · nightly pipeline 8382 / smoke (job 100603) · failed both attempts at the administration step: the People heading was not there within 5000ms. The trace shows the screen's reads starting at 04:57:37.2 and the last, the household's members, answering at 04:57:42.9, on a loaded runner; the section is drawn from all of them. Fixed in this commit: the test waits for that last read.
 - 2026-12-26 · dev c2282da1 · nightly pipeline 8610 / smoke (job 103246) · `.joinreq` on the owner's household screen not there within 5000ms; passed on the in-job retry, whose trace has answers taking up to 4.4 s. Changed in this commit (#2182), not yet run on a stack: every step waits for the reads that draw it, registered before the act that causes them, and checks they succeeded.
+- 2026-12-26 · !1667 217e9cd02 · pipeline 8633 / smoke (job 103415, retried as job 103630, green) · the People heading not there within 5000ms, passed on the in-job retry, the runner at load 40 to 80 on 32 cores. This commit's change was not in that run.
 
 ## web/tests/rig/v19-feedback-recovery.spec.js:309 "a save on /create that cannot reach Orbit is announced, and the act can be repeated by keyboard" — rig-webkit-desktop
 
@@ -1363,6 +1365,7 @@ timeout on this one case rather than a global raise.
 
 - 2026-12-15 · dev · nightly / smoke (jobs 90119 and 90500) · `data-home-ready` not set within 5000ms, after the reload and on the first `/home`; both passed on the in-job retry. First and second sightings.
 - 2026-12-26 · dev c2282da1 · nightly pipeline 8610 / smoke (job 103246) · the same on the first `/home`, both attempts. The test opened `/home` again before the landing had finished, and the marker waits for home's read of `/api/workspace`, which had no answer after 5 s; why is not known. Third sighting. Changed in this commit (#2182), not yet run on a stack: the landing finishes first, and each visit waits for that read's answer and checks it succeeded, so a slow run names the request.
+- 2026-12-26 · !1667 217e9cd02 · pipeline 8633 / smoke (job 103630, mobile-chromium) · the marker not set within 5000ms after the reload; passed on the in-job retry. This commit's change was not in that run. Fourth sighting.
 
 ## scripts/test-backend-shard-1933.test.mjs "shard 1/5 runs the node --test guards", 10 s setup limit (host)
 
@@ -1429,3 +1432,16 @@ timeout on this one case rather than a global raise.
 
 - 2026-12-24 · a09554f28 · local unit run on a busy host · `Test timed out in 30000ms`; the file passed when run again alone. First sighting.
 - 2026-12-24 · 375577cbe · local unit run on a busy host (load about 40) · the same timeout; the file passed when run again alone.
+
+## tests/e2e/v19-upload-limit.spec.ts:53 "an administrator lowers the upload limit, an over-limit upload is refused, and the default comes back"
+
+- 2026-12-25 · dev 617cadf69 · nightly pipeline 8575 / smoke (job 102805) · failed both attempts: "Set by an admin" still shown at :93 after 5000ms, on a loaded runner. First sighting.
+- 2026-12-26 · !1667 217e9cd02 · pipeline 8633 / smoke (job 103415, retried as job 103630, green) · the same at :93; on the in-job retry the test's own 120 s ran out during the clean-up, the runner at load 40 to 80 on 32 cores. Second sighting.
+
+## tests/e2e/v19-document-preview.spec.ts:94 "pressing a paper opens the preview, and Esc closes it"
+
+- 2026-12-26 · !1667 217e9cd02 · pipeline 8633 / smoke (job 103415, retried as job 103630, green) · the test's own 60 s ran out during the clean-up; passed on the in-job retry, the runner at load 40 to 80 on 32 cores. First sighting.
+
+## upgrade_cell: [latest-1, oidc] stops at phase=oidc, provider-discovery
+
+- 2026-12-26 · !1667 217e9cd02 · pipeline 8633 / upgrade_cell: [latest-1, oidc] (job 103420, retried as job 103632, green) · the sign-in provider's details did not arrive within the 10 s limit, so the update stopped, the runner at load 40 to 80 on 32 cores. The code that asks is the same as in v0.3.13. First sighting.
