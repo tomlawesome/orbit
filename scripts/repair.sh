@@ -5125,11 +5125,12 @@ update_aside_judge() {
 # The deploy lock, taken the engine's way (src/lib/deploy-lock.ts, as
 # install.sh's deploy_lock_take): a temporary file beside the lock holding
 # <pid>:<uuid> and a newline, mode 0600, hard-linked to .orbit-engine.lock,
-# which fails while the name exists. A lock the engine's stale rule lets go
-# (engine_lock_idle: older than ten minutes, no flock held) is reclaimed as
-# the engine does, renamed to .orbit-engine.lock.stale-<pid> and removed,
-# then one more try. A younger one is not waited for: the caller stops. As
-# root, every step is the folder owner's.
+# which fails while the name exists (-T: also when it is a folder or a link
+# to one, never a file made inside it, #1990 L7). A lock the engine's stale
+# rule lets go (engine_lock_idle: older than ten minutes, no flock held) is
+# reclaimed as the engine does, renamed to .orbit-engine.lock.stale-<pid> and
+# removed, then one more try. A younger one is not waited for: the caller
+# stops. As root, every step is the folder owner's.
 repair_engine_lock_held=0
 repair_engine_lock_line=""
 repair_engine_lock_take() {
@@ -5146,13 +5147,13 @@ repair_engine_lock_take() {
   repair_engine_lock_line="$$:${uuid}"
   smtp_owner_write . "${engine_lock_path}.XXXXXX" 600 "" printf '%s\n' "$repair_engine_lock_line" || return 1
   tmp="$smtp_step_tmp"
-  if as_folder_owner ln -- "$tmp" "$engine_lock_path" 2>/dev/null; then
+  if as_folder_owner ln -T -- "$tmp" "$engine_lock_path" 2>/dev/null; then
     linked=1
   elif is_regular_non_symlink_file "$engine_lock_path" && engine_lock_idle &&
     as_folder_owner mv -n -T -- "$engine_lock_path" "$stale" 2>/dev/null &&
     [[ ! -e "$engine_lock_path" && ! -L "$engine_lock_path" ]]; then
     as_folder_owner rm -f -- "$stale" 2>/dev/null || true
-    as_folder_owner ln -- "$tmp" "$engine_lock_path" 2>/dev/null && linked=1
+    as_folder_owner ln -T -- "$tmp" "$engine_lock_path" 2>/dev/null && linked=1
   fi
   as_folder_owner rm -f -- "$tmp" 2>/dev/null || true
   smtp_step_tmp=""
@@ -6281,7 +6282,7 @@ engine_lock_shape_words() {
       ;;
     *)
       what="cannot be read by this account"
-      next="once nothing is running, run Repair as the account that owns it or as root, or make it readable by this account"
+      next="once nothing is running, run Repair as the account that owns it or as root, or make it readable and writable by this account"
       ;;
   esac
   printf '%s, so Repair cannot tell whether an install or update is running. Waiting alone does not clear it. Check that no install or update is running, and look at it with ls -ld %s; %s. Then run Repair again.' \
@@ -6452,9 +6453,7 @@ discard_staging_root() {
 
 do_restore_transaction() {
   local -a staging_matches=()
-  local -a touched=()
-  local staging_root path parent backup_path live_backup_path had_backup have_live
-  local live_secret_path live_secret_backup_path dated_backup_path changed committed_without_original
+  local staging_root live_secret_path live_secret_backup_path committed_without_original lock_idle=0 status=0
 
   # #1872 V1/V2: as root in a folder another user owns, every folder, copy,
   # move and removal below is the owner's (as_folder_owner): the recovery
@@ -6535,13 +6534,15 @@ do_restore_transaction() {
   # #1834 slice 4: with no engine transaction live, a staging folder whose
   # restore would change nothing (committed or not) is removed rather than
   # refused, and so is a committed one with nothing to restore from (#1985);
-  # anything else falls through to the refusals and the restore.
-  if [[ "$committed_without_original" == 1 ]] && engine_lock_idle; then
+  # anything else falls through to the refusals and the restore. The lock is
+  # checked once here: another check would clear $engine_lock_problem.
+  ! engine_lock_idle || lock_idle=1
+  if [[ "$committed_without_original" == 1 && "$lock_idle" == 1 ]]; then
     discard_staging_root "$staging_root" || return 1
     printf 'Orbit repair: removed %s; no install is running and it was left by an update that had already committed its files, so it held nothing to restore.\n' "$(clean_name "$staging_root")" >&2
     return 0
   fi
-  if [[ "$committed_without_original" != 1 ]] && engine_lock_idle && restore_transaction_originals_match_live "$staging_root"; then
+  if [[ "$committed_without_original" != 1 && "$lock_idle" == 1 ]] && restore_transaction_originals_match_live "$staging_root"; then
     discard_staging_root "$staging_root" || return 1
     printf 'Orbit repair: removed %s; no install is running and restoring from it would change nothing (every saved file matches the live one).\n' "$(clean_name "$staging_root")" >&2
     return 0
@@ -6564,6 +6565,12 @@ do_restore_transaction() {
     printf 'Orbit repair: refusing restore-transaction; %s is marked committed by a completed install.\n' \
       "$(clean_name "$staging_root")" >&2
     printf 'Orbit repair: this staging directory was left behind after installation already succeeded; restoring from it would revert that update. Remove it manually once you have confirmed the current deployment is correct.\n' >&2
+    return 1
+  fi
+
+  # #1990 L5: never restore beside a run that may be live.
+  if [[ "$lock_idle" != 1 ]]; then
+    print_engine_lock_busy
     return 1
   fi
 
@@ -6594,6 +6601,36 @@ do_restore_transaction() {
       return 1
     fi
   done
+
+  # #1990 L5: the lock is held while files move, so that no install, update or
+  # configuration change starts in between. The copy is read again under it:
+  # a run that ended since the check above may have committed or removed it.
+  if ! repair_engine_lock_take; then
+    engine_lock_shape
+    if [[ -n "$engine_lock_problem" ]]; then
+      print_engine_lock_busy
+    else
+      printf 'Orbit repair: refusing restore-transaction; the engine lock %s could not be taken, so an install or update may be running. Wait for it to finish, then run Repair again. Nothing was changed.\n' \
+        "$engine_lock_path" >&2
+    fi
+    return 1
+  fi
+  if [[ -e "$staging_root/committed" ]] || ! staging_copy_signed "$staging_root"; then
+    printf 'Orbit repair: refusing restore-transaction; %s changed while Repair was checking it. Nothing was changed. Run Repair again to see it.\n' \
+      "$(clean_name "$staging_root")" >&2
+    status=1
+  else
+    restore_transaction_put_back "$staging_root" || status=1
+  fi
+  repair_engine_lock_release
+  return "$status"
+}
+
+# restore_transaction_put_back <staging folder>: do_restore_transaction's
+# restore, after its refusals and under the engine lock.
+restore_transaction_put_back() {
+  local -a touched=()
+  local staging_root="$1" path parent backup_path live_backup_path had_backup have_live dated_backup_path changed
 
   ensure_recovery_dir || return 1
 

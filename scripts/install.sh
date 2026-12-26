@@ -4938,7 +4938,7 @@ update_reclaim_dead_lock() {
     if held_capture_line 0 stat -c %d:%i -- "$stale_name" 2>/dev/null; then stale_id="$held_out"; fi
     if [[ -n "$stale_id" && "$stale_id" == "$peek_id" ]]; then
       held_or_plain rm -f -- "$stale_name" || true
-    elif held_or_plain ln -- "$stale_name" "$deploy_lock_name" 2>/dev/null; then
+    elif held_or_plain ln -T -- "$stale_name" "$deploy_lock_name" 2>/dev/null; then
       held_or_plain rm -f -- "$stale_name" || true
     fi
   fi
@@ -7057,10 +7057,17 @@ deploy_lock_take() {
     return 1
   fi
   while :; do
-    if held_or_plain ln -- "$tmp" "$deploy_lock_name" 2>/dev/null; then
+    if held_or_plain ln -T -- "$tmp" "$deploy_lock_name" 2>/dev/null; then
       deploy_lock_drop_tmp
       deploy_lock_held=1
       return 0
+    fi
+    # #1990 L7: a folder, or a link to one, is no run's lock, and no wait
+    # clears it.
+    if [[ -d "$deploy_lock_name" ]]; then
+      deploy_lock_drop_tmp
+      printf 'Orbit installer: the deploy lock %s is a folder, or a link to one, which Orbit never makes. Once no install or update is running, move it out of this folder, then run this again.\n' "$deploy_lock_name" >&2 || true
+      return 1
     fi
     # The link failed with no lock there (no hard links, another
     # filesystem): waiting would never end, so the step fails.
@@ -7074,7 +7081,7 @@ deploy_lock_take() {
     if [[ "$mtime" =~ ^[0-9]{1,12}$ ]] && ((now - 10#$mtime > deploy_lock_stale_seconds)) &&
       held_or_plain mv -- "$deploy_lock_name" "$stale_name" 2>/dev/null; then
       held_or_plain rm -f -- "$stale_name" || true
-      if held_or_plain ln -- "$tmp" "$deploy_lock_name" 2>/dev/null; then
+      if held_or_plain ln -T -- "$tmp" "$deploy_lock_name" 2>/dev/null; then
         deploy_lock_drop_tmp
         deploy_lock_held=1
         return 0

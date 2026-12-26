@@ -250,7 +250,7 @@ once Compose had started.
     account that made the record or make the record readable. Set aside
     runs only under `--execute --dangerous` with the typed word `aside`. Under
     the deploy lock it judges the folder again, then moves the staging
-    folder, `files/`, the marker and, last, the record into
+    folder, `files/`, `resume-files/`, the marker and, last, the record into
     `orbit-install-backups/<date>/set-aside/`, each by a rename on one file
     system that never replaces anything. It copies nothing and deletes
     nothing in the install. The only files it removes are its own lock files,

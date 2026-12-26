@@ -405,7 +405,9 @@ in these cases, and says why:
   what to do, as it does for any unfinished update.
 - When a staging folder holds the previous version's files in
   `rollback/original`. If Repair can put those files back, it plans that
-  instead. Run it, then run Repair again. If the folder is marked committed,
+  instead. Run it, then run Repair again. Repair never puts files back while
+  an install or update may be running: it changes nothing and says to wait for
+  it to finish, or what to check if waiting does not help. If the folder is marked committed,
   it may hold the only copy of the files the update replaced. Move it out of
   the deployment directory by hand and keep it, then run Repair again.
 - When a staging folder is in a shape Repair does not know, or there are
@@ -423,8 +425,9 @@ copy of the previous files is gone, is not set aside: see the next section.
 
 **Setting it aside.** Run `bash scripts/repair.sh --execute --dangerous` and
 type `aside` when asked. Repair checks the folder again first. It then moves
-the staging folder, the copy of the previous files, the `update-refused` file
-and, last, the record into `orbit-install-backups/<date and time>/set-aside/`.
+the staging folder, the copy of the previous files, `resume-files` (what a
+stopped attempt to carry the update on leaves), the `update-refused` file and,
+last, the record into `orbit-install-backups/<date and time>/set-aside/`.
 Nothing in the install is deleted. Each item is renamed, never copied. If a rename fails, or
 a name in `set-aside/` is already taken, Repair stops there, names the path,
 and moves nothing back. Put that right and run Repair again: it moves what is
