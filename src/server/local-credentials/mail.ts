@@ -244,8 +244,8 @@ export function renderPasswordChangedMail(context: PasswordChangedMailContext): 
   ];
   const unexpected = context.administrator
     ? [
-      "Was that not you? Ask another administrator for a new link now, or use the",
-      "recovery command on the server.",
+      "Was that not you? Ask another administrator for a new link now. If there is",
+      "nobody to ask, make a recovery link on the server.",
     ]
     : [
       "Was that not you? Reset your password from the sign-in page now, then tell",
