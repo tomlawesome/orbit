@@ -6337,9 +6337,9 @@ update_forward_guard_step() {
 # staged copy into this run's set-aside/ under its own relative path; each
 # other dated folder's update files into that folder's own set-aside/,
 # update-record last (#2021 C2). repair.sh's do_set_update_aside moves
-# files, update-refused, update-record in this order; this list adds the
-# rollback's update-added and update-added.list, and a resumed update's
-# resume-files. The two share no code.
+# files, resume-files, update-refused, update-record in this order; this
+# list adds the rollback's update-added and update-added.list. The two
+# share no code.
 update_forward_set_aside_step() {
   local root="${target_dir}/orbit-install-backups" name path other saved_options found
   local -a others=()

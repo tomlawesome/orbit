@@ -2385,9 +2385,9 @@ class, so only `--execute --dangerous` runs it, after the typed word `aside`
 checkpoint and no passphrase. `--check` and `--plan` report it, and
 `--execute --safe-only` alone reports it `skipped`. Under the deploy lock,
 `.orbit-engine.lock`, it judges the folder again, then moves by `mv -n -T`,
-on one file system, the staging folder, `files`, `update-refused` and, last,
-`update-record` into `orbit-install-backups/<stamp>/set-aside/` (made mode
-700 only when absent). A taken name or a failed rename stops it with one
+on one file system, the staging folder, `files`, `resume-files` (#1990),
+`update-refused` and, last, `update-record` into
+`orbit-install-backups/<stamp>/set-aside/` (made mode 700 only when absent). A taken name or a failed rename stops it with one
 stderr line naming the path, and the batch ends `dangerous result=failed
 reason=step-failed`. Nothing in the install is copied, deleted or moved back,
 and the next run moves what is left. The only files it removes are its own

@@ -5183,9 +5183,10 @@ update_aside_stop() {
 
 # do_set_update_aside (#2021 C): under the deploy lock, B4 again, then each
 # item renamed, only if it is there and never over anything: the staging
-# entry (with the first record), then files, update-refused and, last,
-# update-record, into the record's own <stamp>/set-aside/ (made 0700 when it
-# is not there; one that is a real folder is used as it stands). Every move
+# entry (with the first record), then files, resume-files (what a killed
+# resumed update leaves, #1990), update-refused and, last, update-record,
+# into the record's own <stamp>/set-aside/ (made 0700 when it is not there;
+# one that is a real folder is used as it stands). Every move
 # is one rename on one file system (mv -n -T, checked: the source gone, the
 # destination there). A rename that fails, or a name already taken, stops the
 # action there; the record moves last, so the next run finishes it. Nothing
@@ -5195,6 +5196,12 @@ do_set_update_aside() {
   local -a sources=() targets=()
   refuse_unless_owner_writes set-update-aside || return 1
   if ! repair_engine_lock_take; then
+    engine_lock_shape
+    if [[ -n "$engine_lock_problem" ]]; then
+      printf 'Orbit repair: set-update-aside stopped before anything was moved: the deploy lock %s %s\n' \
+        "$engine_lock_path" "$(engine_lock_shape_words)" >&2
+      return 1
+    fi
     printf 'Orbit repair: set-update-aside stopped before anything was moved: the deploy lock %s could not be taken, so an install or update may be running. Wait for it to finish, then run Repair again.\n' \
       "$engine_lock_path" >&2
     return 1
@@ -5216,7 +5223,7 @@ do_set_update_aside() {
     # install.sh's forward run sets aside the same names in this order
     # (update_forward_set_aside_step), with update-added and
     # update-added.list; the two share no code.
-    for name in files update-refused update-record; do
+    for name in files resume-files update-refused update-record; do
       [[ -e "$dir/$name" || -L "$dir/$name" ]] || continue
       sources+=("$dir/$name")
       targets+=("$dir/set-aside/$name")
@@ -6219,7 +6226,10 @@ engine_lock_idle() {
   engine_lock_problem=""
   lock_own_problem=""
   [[ -e "$engine_lock_path" || -L "$engine_lock_path" ]] || return 0
-  [[ ! -L "$engine_lock_path" && -f "$engine_lock_path" && -r "$engine_lock_path" ]] || return 1
+  if [[ -L "$engine_lock_path" || ! -f "$engine_lock_path" || ! -r "$engine_lock_path" ]]; then
+    engine_lock_shape
+    return 1
+  fi
   mtime="$(stat -c %Y -- "$engine_lock_path" 2>/dev/null)" && now="$(date +%s)" || return 1
   ((now - mtime > engine_lock_stale_seconds)) || return 1
   if command -v flock >/dev/null 2>&1; then
@@ -6247,9 +6257,45 @@ engine_lock_idle() {
   return 0
 }
 
+# #1990 L2: the kinds of lock that waiting does not clear. engine_lock_shape
+# sets $engine_lock_problem to `link`, `not-file` or `unreadable`, or empties
+# it; engine_lock_shape_words says that kind and what to check, to follow the
+# lock's name. An install may still be running, so neither says to delete it.
+engine_lock_shape() {
+  engine_lock_problem=""
+  if [[ -L "$engine_lock_path" ]]; then
+    engine_lock_problem=link
+  elif [[ -e "$engine_lock_path" && ! -f "$engine_lock_path" ]]; then
+    engine_lock_problem=not-file
+  elif [[ -e "$engine_lock_path" && ! -r "$engine_lock_path" ]]; then
+    engine_lock_problem=unreadable
+  fi
+}
+engine_lock_shape_words() {
+  local what kind next="once nothing is running, move it out of this folder"
+  case "$engine_lock_problem" in
+    link) what="is a symbolic link, which Orbit never makes" ;;
+    not-file)
+      kind="$(stat -c %F -- "$engine_lock_path" 2>/dev/null)" || kind="kind unknown"
+      what="is not a regular file (${kind}), which Orbit never makes"
+      ;;
+    *)
+      what="cannot be read by this account"
+      next="once nothing is running, run Repair as the account that owns it or as root, or make it readable by this account"
+      ;;
+  esac
+  printf '%s, so Repair cannot tell whether an install or update is running. Waiting alone does not clear it. Check that no install or update is running, and look at it with ls -ld %s; %s. Then run Repair again.' \
+    "$what" "$engine_lock_path" "$next"
+}
+
 # #1990: restore-transaction's refusal when engine_lock_idle said no for any
 # reason but `unwritable`, which has its own line.
 print_engine_lock_busy() {
+  if [[ "$engine_lock_problem" == link || "$engine_lock_problem" == not-file || "$engine_lock_problem" == unreadable ]]; then
+    printf 'Orbit repair: refusing restore-transaction; the engine lock %s %s Nothing was changed.\n' \
+      "$engine_lock_path" "$(engine_lock_shape_words)" >&2
+    return 0
+  fi
   printf 'Orbit repair: refusing restore-transaction; the engine lock %s is held or was written less than 10 minutes ago, so an install or update may be running. Wait for it to finish, then run Repair again. Nothing was changed.\n' \
     "$engine_lock_path" >&2
 }
