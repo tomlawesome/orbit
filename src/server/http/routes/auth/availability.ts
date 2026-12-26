@@ -3,6 +3,7 @@ import { getAuthConfig } from "@/lib/env";
 import { getBootPhase } from "@/server/boot";
 import { readPublicContactAddress } from "@/server/instance-contact";
 import { getKeyState } from "@/server/key-state";
+import { outgoingMailReady } from "@/server/invitations/send";
 import { hasAnyLocalCredential } from "@/server/local-credentials";
 import { secondFactorConfigured } from "@/server/sign-in-approvals";
 import { json } from "@/server/http/json";
@@ -54,6 +55,13 @@ import type { AvailabilityAnswer } from "@/server/http/types";
  * for the same reason `localAccounts` is -- a hiccup understates what the
  * instance does rather than promising something it cannot do.
  *
+ * `passwordReset` (#2172, ADR-0053 §7) says whether the door may offer to mail
+ * a link that resets a forgotten password: outgoing mail is set up and some
+ * account has a password to replace (`localAccounts`). It describes the
+ * instance, never an account, and is false when either read fails, for the
+ * same reason. It is apart from `secondFactor` because #1675 will let the two
+ * differ.
+ *
  * `claimed` (M7, ADR-0022) says whether the instance already has a primary
  * administrator: false is what puts the claim card in front of an anonymous
  * visitor. It is the presence of the `instance_authority` row and nothing
@@ -96,6 +104,12 @@ export async function GET() {
   } catch {
     emailSecondFactor = false;
   }
+  let passwordReset = false;
+  try {
+    passwordReset = localAccounts && await outgoingMailReady();
+  } catch {
+    passwordReset = false;
+  }
   let contactAddress = null;
   try {
     contactAddress = await readPublicContactAddress();
@@ -110,7 +124,7 @@ export async function GET() {
     {
       configured,
       claimed,
-      methods: { local: true, oidc: oidcMethodAvailable, localAccounts, secondFactor: emailSecondFactor },
+      methods: { local: true, oidc: oidcMethodAvailable, localAccounts, secondFactor: emailSecondFactor, passwordReset },
       phase,
       encryptionKey,
       contactAddress,

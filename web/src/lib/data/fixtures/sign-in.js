@@ -18,13 +18,15 @@ export const SIGNED_OUT_FIXTURE = { authenticated: false };
 /**
  * `GET /api/auth/availability`, one per face the door can wear. `provider` is
  * the ratified door: a provider, no local account, nothing unclaimed.
+ * No scene has outgoing mail, so none asks for an emailed approval or offers a
+ * reset by mail.
  * @type {Record<string, import("orbit/lib/contract").AvailabilityAnswer>}
  */
 export const AVAILABILITY_FIXTURES = {
   provider: {
     configured: true,
     claimed: true,
-    methods: { local: true, oidc: true, localAccounts: false, secondFactor: false },
+    methods: { local: true, oidc: true, localAccounts: false, secondFactor: false, passwordReset: false },
     phase: "running",
     encryptionKey: "usable",
     contactAddress: null,
@@ -32,7 +34,7 @@ export const AVAILABILITY_FIXTURES = {
   mixed: {
     configured: true,
     claimed: true,
-    methods: { local: true, oidc: true, localAccounts: true, secondFactor: false },
+    methods: { local: true, oidc: true, localAccounts: true, secondFactor: false, passwordReset: false },
     phase: "running",
     encryptionKey: "usable",
     contactAddress: null,
@@ -40,7 +42,7 @@ export const AVAILABILITY_FIXTURES = {
   local: {
     configured: true,
     claimed: true,
-    methods: { local: true, oidc: false, localAccounts: true, secondFactor: false },
+    methods: { local: true, oidc: false, localAccounts: true, secondFactor: false, passwordReset: false },
     phase: "running",
     encryptionKey: "usable",
     contactAddress: null,
@@ -48,7 +50,7 @@ export const AVAILABILITY_FIXTURES = {
   unclaimed: {
     configured: true,
     claimed: false,
-    methods: { local: true, oidc: true, localAccounts: false, secondFactor: false },
+    methods: { local: true, oidc: true, localAccounts: false, secondFactor: false, passwordReset: false },
     phase: "running",
     encryptionKey: "usable",
     contactAddress: null,
@@ -56,7 +58,7 @@ export const AVAILABILITY_FIXTURES = {
   closed: {
     configured: false,
     claimed: true,
-    methods: { local: true, oidc: false, localAccounts: false, secondFactor: false },
+    methods: { local: true, oidc: false, localAccounts: false, secondFactor: false, passwordReset: false },
     phase: "running",
     encryptionKey: "usable",
     contactAddress: null,

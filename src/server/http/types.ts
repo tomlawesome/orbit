@@ -36,7 +36,7 @@ export interface SignedOutAnswer {
 export interface AvailabilityAnswer {
   configured: boolean;
   claimed: boolean;
-  methods: { local: true; oidc: boolean; localAccounts: boolean; secondFactor: boolean };
+  methods: { local: true; oidc: boolean; localAccounts: boolean; secondFactor: boolean; passwordReset: boolean };
   phase: BootPhase;
   encryptionKey: "usable" | "unusable";
   contactAddress: string | null;
