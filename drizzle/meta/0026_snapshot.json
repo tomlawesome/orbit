@@ -230,6 +230,13 @@
           "primaryKey": false,
           "notNull": true,
           "default": "now()"
+        },
+        "send_confirmed": {
+          "name": "send_confirmed",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
         }
       },
       "indexes": {

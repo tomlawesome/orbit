@@ -14,10 +14,13 @@ import { AppError } from "@/lib/app-error";
 import { log, operationalDetail } from "@/lib/logger";
 import { sendBoundedMail } from "@/server/invitations/send";
 import {
+  discardUnsentResetToken,
+  mayResetByMail,
   mintSetupToken,
   persistSetupToken,
   RESET_TOKEN_REPEATED_TTL_MS,
   RESET_TOKEN_TTL_MS,
+  settleResetToken,
 } from "@/server/local-credentials";
 import { renderResetMail } from "@/server/local-credentials/mail";
 import { readRecipient, setupLink, type SetupMailer } from "@/server/local-credentials/setup-mail";
@@ -26,14 +29,15 @@ export type PasswordResetOutcome =
   | "sent"
   | "link_live"
   | "not_eligible"
+  /** The mail did not go. */
   | "send_failed"
+  /** Nobody knows whether the mail went, so its link works in case it did. */
+  | "send_unconfirmed"
   | "send_paused"
-  | "database_slow"
-  /** Orbit is stopping and nothing was sent; the pipeline logs this one, once for everything it drops. */
-  | "dropped_at_shutdown";
+  | "database_slow";
 
-/** Every word `auth.reset` may carry: a turn's outcomes, and what the intake says of its own. */
-export type PasswordResetWord = PasswordResetOutcome | "queue_full" | "mail_not_configured";
+/** Every word `auth.reset` may carry: a turn's outcomes, and what the pipeline says of its own. */
+export type PasswordResetWord = PasswordResetOutcome | "queue_full" | "mail_not_configured" | "dropped_at_shutdown";
 
 /** The time limits' clock; a test hands in one it moves itself. */
 export interface ResetClock {
@@ -61,20 +65,13 @@ export interface PasswordResetSenderOptions {
 export interface PasswordResetSender {
   /** Never rejects: whatever happens is one outcome. */
   handle(accountId: string): Promise<PasswordResetOutcome>;
-  /**
-   * For shutdown. Starts no further mail, and has each turn whose mail is on
-   * its way write its row now instead of waiting for the send. `dropped` says
-   * whether a turn ended with no mail; `written` settles once those rows are
-   * dealt with, and never rejects.
-   */
-  cutShort(): { dropped: boolean; written: Promise<void> };
 }
 
 /** ADR-0053 §2: the longest wait for one database step. */
 export const DATABASE_STEP_LIMIT_MS = 5_000;
-/** ADR-0053 §2: the longest wait for one send, from start to finish. */
+/** ADR-0053 §2: the longest one send may take, from start to finish. */
 const SEND_LIMIT_MS = 60_000;
-/** ADR-0053 §2: how long an account is left alone after a send that came to nothing. */
+/** ADR-0053 §2: how long an account is left alone after a send that provably failed. */
 const FAILED_SEND_PAUSE_MS = 60_000;
 /** ADR-0053 §4: this many short links in the window, then the longer ones. */
 const SHORT_LINKS_PER_WINDOW = 3;
@@ -83,20 +80,25 @@ const LINK_WINDOW_MS = 24 * 60 * 60 * 1000;
 type AddressedRecipient = Awaited<ReturnType<typeof readRecipient>>["recipient"] & { email: string };
 
 /** Who may be mailed a reset link; null for everybody else. The whole rule is here (ADR-0053 §2, §7). */
-function eligibleRecipient(
-  { recipient, hasCredential, disabledAt }: Awaited<ReturnType<typeof readRecipient>>,
-): AddressedRecipient | null {
+async function readEligible(accountId: string): Promise<AddressedRecipient | null> {
+  const { recipient, hasCredential, disabledAt } = await readRecipient(accountId);
   if (disabledAt || !hasCredential || !recipient.email) return null;
+  if (!await mayResetByMail(accountId)) return null;
   return { ...recipient, email: recipient.email };
 }
 
-/** Whether any link of this account is live, whatever its purpose, and how many resets the window holds. */
+/**
+ * Whether any link of this account is live, whatever its purpose, and how many
+ * resets the window holds. Only those whose mail the server took are counted:
+ * an outage must not move an account to the longer lifetime (ADR-0053 §4).
+ */
 async function readLinks(userId: string): Promise<{ live: boolean; recentResets: number }> {
   const at = new Date();
   const windowStart = new Date(at.getTime() - LINK_WINDOW_MS);
   const isLive = and(isNull(credentialSetupTokens.consumedAt), gt(credentialSetupTokens.expiresAt, at));
   const isRecentReset = and(
     eq(credentialSetupTokens.purpose, "reset"),
+    eq(credentialSetupTokens.sendConfirmed, true),
     gt(credentialSetupTokens.createdAt, windowStart),
   );
   const rows = await getDb()
@@ -105,12 +107,14 @@ async function readLinks(userId: string): Promise<{ live: boolean; recentResets:
       createdAt: credentialSetupTokens.createdAt,
       expiresAt: credentialSetupTokens.expiresAt,
       consumedAt: credentialSetupTokens.consumedAt,
+      sendConfirmed: credentialSetupTokens.sendConfirmed,
     })
     .from(credentialSetupTokens)
     .where(and(eq(credentialSetupTokens.userId, userId), or(isLive, isRecentReset)));
   return {
     live: rows.some((row) => !row.consumedAt && row.expiresAt > at),
-    recentResets: rows.filter((row) => row.purpose === "reset" && row.createdAt > windowStart).length,
+    recentResets: rows
+      .filter((row) => row.purpose === "reset" && row.sendConfirmed && row.createdAt > windowStart).length,
   };
 }
 
@@ -165,6 +169,7 @@ export function recordPasswordReset(word: PasswordResetWord): void {
       return;
     case "mail_not_configured":
     case "send_failed":
+    case "send_unconfirmed":
     case "send_paused":
       log.warn({
         event: "auth.reset",
@@ -211,30 +216,24 @@ function accountMoved(error: unknown): boolean {
   return error instanceof AppError && (error.code === "address_changed" || error.code === "user_not_found");
 }
 
-/** One account being dealt with. */
-interface Turn {
-  /** Set from the moment its mail starts: stops waiting for the send, so that the row is written. */
-  cutSend?: () => void;
-  ended: Promise<PasswordResetOutcome>;
-}
-
 /**
  * The send stage's work on one account. How many run at once, and that an
  * account has one turn at a time, is the pipeline's to see to.
  *
- * Send first, write second, as `issueAndSend` does (#1151 A1-S1), but a live
- * link is never replaced: a stranger asking again must not be able to retire
- * the link its owner already has (ADR-0053 §4). `persistSetupToken` has the
- * last word on that under its per-user lock, so a link an administrator writes
- * while this mail is on its way stays the live one.
+ * Record the intent, act, then mark it done: the link is written before its
+ * mail is sent, so a mail that arrives carries a link that works however the
+ * process ends. Until the mail server has taken the mail the link lasts the
+ * short lifetime and counts for nothing. `issueAndSend` sends first instead,
+ * because an administrator's link replaces the one before it; this one never
+ * does, or a stranger asking again could retire the link its owner already
+ * has (ADR-0053 §2, §4). `persistSetupToken` and `settleResetToken` have the
+ * last word on that, each under the per-user lock.
  *
  * The pauses are the sender's own memory, by account; a restart forgets them.
  */
 export function createPasswordResetSender(options: PasswordResetSenderOptions = {}): PasswordResetSender {
   const { mailer, clock = steadyClock } = options;
   const pausedUntil = new Map<string, number>();
-  const turns = new Set<Turn>();
-  let stopping = false;
 
   function isPaused(userId: string): boolean {
     const at = clock.now();
@@ -244,78 +243,82 @@ export function createPasswordResetSender(options: PasswordResetSenderOptions = 
     return pausedUntil.has(userId);
   }
 
-  function pause(userId: string): void {
-    pausedUntil.set(userId, clock.now() + FAILED_SEND_PAUSE_MS);
+  /** The send, given up at its limit with its connection closed. */
+  async function send(
+    recipient: AddressedRecipient,
+    mail: ReturnType<typeof renderResetMail>,
+  ): Promise<"accepted" | "failed" | "unknown"> {
+    const cutOff = new AbortController();
+    const delivery = await waitAtMost(
+      clock,
+      SEND_LIMIT_MS,
+      sendBoundedMail(recipient.email, mail, mailer, new Date(), cutOff.signal),
+    ).result;
+    if (delivery === CUT_OFF) {
+      cutOff.abort();
+      return "unknown";
+    }
+    if (!delivery.maybeDelivered) return "failed";
+    return delivery.sentAt ? "accepted" : "unknown";
   }
 
-  async function dealWith(accountId: string, turn: Turn): Promise<PasswordResetOutcome> {
-    const recipient = eligibleRecipient(await databaseStep(clock, readRecipient(accountId)));
+  async function dealWith(accountId: string): Promise<PasswordResetOutcome> {
+    const recipient = await databaseStep(clock, readEligible(accountId));
     if (!recipient) return "not_eligible";
 
     if (isPaused(recipient.id)) return "send_paused";
     const links = await databaseStep(clock, readLinks(recipient.id));
     if (links.live) return "link_live";
-    if (stopping) return "dropped_at_shutdown";
 
     const lifetimeMs = links.recentResets < SHORT_LINKS_PER_WINDOW ? RESET_TOKEN_TTL_MS : RESET_TOKEN_REPEATED_TTL_MS;
     const minted = mintSetupToken("reset", undefined, lifetimeMs);
-    const send = waitAtMost(clock, SEND_LIMIT_MS, sendBoundedMail(
-      recipient.email,
-      renderResetMail({
-        displayName: recipient.displayName,
-        link: setupLink(minted.token),
-        expiresInMs: lifetimeMs,
-      }),
-      mailer,
-    ));
-    turn.cutSend = send.cut;
-    const delivery = await send.result;
-    /* A send cut off may still arrive, so its link must work: the row is written. */
-    if (delivery !== CUT_OFF && !delivery.maybeDelivered) {
-      pause(recipient.id);
+    const unconfirmed = { ...minted, expiresAt: new Date(minted.expiresAt.getTime() - lifetimeMs + RESET_TOKEN_TTL_MS) };
+    const mail = renderResetMail({
+      displayName: recipient.displayName,
+      link: setupLink(minted.token),
+      expiresInMs: lifetimeMs,
+    });
+    const written = await databaseStep(clock, persistSetupToken(recipient.id, unconfirmed, null, {
+      onlyIfNoLiveLink: true,
+      sentToAddressIndex: recipient.emailIndex,
+      sendConfirmed: false,
+    }));
+    if (!written) return "link_live";
+
+    const sent = await send(recipient, mail);
+    if (sent === "failed") {
+      /* First, so that it holds even if the delete below does not. */
+      pausedUntil.set(recipient.id, clock.now() + FAILED_SEND_PAUSE_MS);
+      await databaseStep(clock, discardUnsentResetToken(minted.tokenHash));
       return "send_failed";
     }
 
     try {
-      const written = await databaseStep(clock, persistSetupToken(recipient.id, minted, null, {
-        onlyIfNoLiveLink: true,
+      const settled = await databaseStep(clock, settleResetToken(recipient.id, minted.tokenHash, {
+        acceptedUntil: sent === "accepted" ? minted.expiresAt : null,
         sentToAddressIndex: recipient.emailIndex,
       }));
-      return written ? "sent" : "link_live";
+      if (settled === "address_changed") return "not_eligible";
+      if (settled === "not_live") return "link_live";
     } catch (error) {
-      /* The mail went and no row says so. Without the pause, every further
-         request would send this account another mail whose link never works. */
-      if (!accountMoved(error)) pause(recipient.id);
-      throw error;
+      if (error instanceof DatabaseSlowError) throw error;
+      /* The link stays as it was written, which is what this word says. */
+      return "send_unconfirmed";
     }
+    return sent === "accepted" ? "sent" : "send_unconfirmed";
   }
 
-  function outcomeOf(error: unknown, turn: Turn): PasswordResetOutcome {
-    /* Nobody is left to mail at that address, and a link already mailed to it
-       never works. */
+  function outcomeOf(error: unknown): PasswordResetOutcome {
+    /* Nobody is left to mail at that address. */
     if (accountMoved(error)) return "not_eligible";
-    if (stopping && !turn.cutSend) return "dropped_at_shutdown";
     return error instanceof DatabaseSlowError ? "database_slow" : "send_failed";
   }
 
   return {
     async handle(accountId) {
-      const turn = {} as Turn;
-      turn.ended = dealWith(accountId, turn).catch((error: unknown) => outcomeOf(error, turn));
-      turns.add(turn);
-      const outcome = await turn.ended;
-      turns.delete(turn);
-      if (outcome !== "dropped_at_shutdown") recordPasswordReset(outcome);
+      const outcome = await dealWith(accountId).catch(outcomeOf);
+      recordPasswordReset(outcome);
       return outcome;
-    },
-    cutShort() {
-      stopping = true;
-      const mailing = [...turns].filter((turn) => turn.cutSend);
-      for (const turn of mailing) turn.cutSend?.();
-      return {
-        dropped: turns.size > mailing.length,
-        written: Promise.all(mailing.map((turn) => turn.ended)).then(() => {}),
-      };
     },
   };
 }

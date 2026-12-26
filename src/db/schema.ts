@@ -437,6 +437,8 @@ export const localCredentials = pgTable("local_credentials", {
  * ADR-0053). `tokenHash` is the sha256 digest of a 32-byte token;
  * the token itself is never stored. `createdByUserId` is null when the CLI
  * issued it, and for every `reset`: nobody signed in asked for that one.
+ * `sendConfirmed` is false only for a `reset` whose mail the mail server has
+ * not said it took (ADR-0053 §3); whether a link works never depends on it.
  */
 export const credentialSetupTokens = pgTable("credential_setup_tokens", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -447,6 +449,7 @@ export const credentialSetupTokens = pgTable("credential_setup_tokens", {
   consumedAt: timestamp("consumed_at", { withTimezone: true }),
   createdByUserId: uuid("created_by_user_id").references(() => users.id, { onDelete: "set null" }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  sendConfirmed: boolean("send_confirmed").notNull().default(true),
 }, (table) => [
   index("credential_setup_tokens_user_idx").on(table.userId),
   check("credential_setup_tokens_purpose", sql`${table.purpose} IN ('setup','recovery','reset')`),

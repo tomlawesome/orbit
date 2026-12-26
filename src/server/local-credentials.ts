@@ -665,10 +665,12 @@ export function mintSetupToken(
  *
  * Call this only once the mail (or whatever else carries the token) is
  * confirmed sent, or with `onlyIfNoLiveLink` so that nothing live is ever
- * retired by it: calling it first and mailing second is the bug this
- * function's split from `issueSetupToken` exists to make impossible again
- * — a failed send used to retire the one link the reader already had.
+ * retired by it: a link that replaces another must be known to have gone out.
  * With that option it answers whether it wrote.
+ *
+ * `sendConfirmed: false` is for a `reset`, whose row is written before its
+ * mail is sent (ADR-0053 §2). It records no `setup_link_issued`:
+ * `settleResetToken` does, once the send has ended.
  *
  * Locked per user (#1151 A1-R4): the "supersede, then insert" pair below
  * reads the table before it writes it, so two calls for the same user with
@@ -692,8 +694,9 @@ export async function persistSetupToken(
   userId: string,
   minted: MintedSetupToken,
   createdByUserId: string | null,
-  options: { onlyIfNoLiveLink?: boolean; sentToAddressIndex?: string | null } = {},
+  options: { onlyIfNoLiveLink?: boolean; sentToAddressIndex?: string | null; sendConfirmed?: boolean } = {},
 ): Promise<boolean> {
+  const { sendConfirmed = true } = options;
   return await getDb().transaction(async (transaction) => {
     await transaction.execute(sql`select pg_advisory_xact_lock(hashtextextended(${userAddressLockKey(userId)}, 0))`);
     const [target] = await transaction.select({ id: users.id, emailIndex: users.emailIndex })
@@ -740,17 +743,103 @@ export async function persistSetupToken(
       purpose: minted.purpose,
       expiresAt: minted.expiresAt,
       createdByUserId,
+      ...(sendConfirmed ? {} : { sendConfirmed }),
     });
-    await transaction.insert(auditLog).values({
-      householdId: null,
-      actorUserId: createdByUserId,
-      entityType: "user",
-      entityId: userId,
-      action: "setup_link_issued",
-      changes: { userId, purpose: minted.purpose },
-    });
+    if (sendConfirmed) await recordSetupLinkIssued(transaction, userId, minted.purpose, createdByUserId);
     return true;
   });
+}
+
+async function recordSetupLinkIssued(
+  executor: Executor,
+  userId: string,
+  purpose: CredentialSetupTokenPurpose,
+  actorUserId: string | null,
+): Promise<void> {
+  await executor.insert(auditLog).values({
+    householdId: null,
+    actorUserId,
+    entityType: "user",
+    entityId: userId,
+    action: "setup_link_issued",
+    changes: { userId, purpose },
+  });
+}
+
+/**
+ * Settles a `reset` link once its mail went, or may have (ADR-0053 §2). With
+ * `acceptedUntil` the mail server took the mail: the link is confirmed and
+ * lasts until then. With null nobody knows: it stays as it was written. Either
+ * way `setup_link_issued` is recorded in the same transaction.
+ *
+ * Only a link that is still live is settled, and only while the account holds
+ * the address the mail went to. Both are decided by the one statement that
+ * writes, under the per-user lock: a new address and an administrator's link
+ * retire what is live under that same lock, and a send that ends after them
+ * must never bring a retired or spent link back. When the link is no longer
+ * live nothing at all is written.
+ */
+export async function settleResetToken(
+  userId: string,
+  tokenHash: string,
+  { acceptedUntil, sentToAddressIndex }: { acceptedUntil: Date | null; sentToAddressIndex: string | null },
+): Promise<"settled" | "address_changed" | "not_live"> {
+  return await getDb().transaction(async (transaction) => {
+    await transaction.execute(sql`select pg_advisory_xact_lock(hashtextextended(${userAddressLockKey(userId)}, 0))`);
+    const settled = await transaction
+      .update(credentialSetupTokens)
+      .set(acceptedUntil ? { sendConfirmed: true, expiresAt: acceptedUntil } : { sendConfirmed: false })
+      .where(and(
+        eq(credentialSetupTokens.tokenHash, tokenHash),
+        eq(credentialSetupTokens.userId, userId),
+        eq(credentialSetupTokens.purpose, "reset"),
+        isNull(credentialSetupTokens.consumedAt),
+        gt(credentialSetupTokens.expiresAt, new Date()),
+        sql`exists (
+          select 1 from users owner
+          where owner.id = ${userId} and owner.email_index is not distinct from ${sentToAddressIndex}
+        )`,
+      ))
+      .returning({ id: credentialSetupTokens.id });
+    if (settled.length > 0) {
+      await recordSetupLinkIssued(transaction, userId, "reset", null);
+      return "settled";
+    }
+    const [owner] = await transaction.select({ emailIndex: users.emailIndex })
+      .from(users).where(eq(users.id, userId)).limit(1);
+    return owner?.emailIndex === sentToAddressIndex ? "not_live" : "address_changed";
+  });
+}
+
+/**
+ * Deletes a `reset` link whose mail provably did not go (ADR-0053 §2), so that
+ * it holds nobody up. A confirmed link is never deleted.
+ */
+export async function discardUnsentResetToken(tokenHash: string): Promise<void> {
+  await getDb().delete(credentialSetupTokens).where(and(
+    eq(credentialSetupTokens.tokenHash, tokenHash),
+    eq(credentialSetupTokens.purpose, "reset"),
+    eq(credentialSetupTokens.sendConfirmed, false),
+  ));
+}
+
+/**
+ * Whether this account may set a new password through a mailed reset link
+ * (ADR-0053 §7). An administrator may not: a mailbox alone must not be enough
+ * to take over the instance. Both places that say who administers it are read
+ * directly, disabled or not. Owning a household is not administering it.
+ */
+export async function mayResetByMail(
+  userId: string,
+  executor: ReturnType<typeof getDb> | Executor = getDb(),
+): Promise<boolean> {
+  const [user] = await executor
+    .select({ isInstanceAdmin: users.isInstanceAdmin, primaryUserId: instanceAuthority.primaryUserId })
+    .from(users)
+    .leftJoin(instanceAuthority, eq(instanceAuthority.primaryUserId, users.id))
+    .where(eq(users.id, userId))
+    .limit(1);
+  return user !== undefined && !user.isInstanceAdmin && user.primaryUserId === null;
 }
 
 /**
@@ -987,6 +1076,14 @@ function assertSetupTokenUsable<Row extends {
   if (row.purpose === "reset" && !row.hasPassword) throw setupTokenInvalid();
 }
 
+/** Refuses a `reset` link of somebody who is an administrator by now, as any dead link (ADR-0053 §5, §7). */
+async function assertResetAllowed(
+  row: { userId: string; purpose: string },
+  executor: ReturnType<typeof getDb> | Executor,
+): Promise<void> {
+  if (row.purpose === "reset" && !await mayResetByMail(row.userId, executor)) throw setupTokenInvalid();
+}
+
 /**
  * Whose account a usable link names. One that cannot be used is refused here,
  * before the setup route hashes anything, so only somebody holding a live link reaches the gate's proven lane. A pure
@@ -1002,6 +1099,7 @@ export async function setupTokenOwner(token: string): Promise<string> {
     .where(eq(credentialSetupTokens.tokenHash, setupTokenDigest(token)))
     .limit(1);
   assertSetupTokenUsable(row);
+  await assertResetAllowed(row, getDb());
   return row.userId;
 }
 
@@ -1061,7 +1159,8 @@ export interface ConsumedSetupToken extends PasswordChangeOutcome {
  * the password set, in one transaction — `SELECT ... FOR UPDATE` on the token row
  * serialises two concurrent redemptions rather than racing them, so the
  * loser sees the row already consumed instead of setting a password nobody
- * will use. A link that cannot be used (`assertSetupTokenUsable`) is the one
+ * will use. A link that cannot be used (`assertSetupTokenUsable`,
+ * `assertResetAllowed`) is the one
  * generic `setup_token_invalid`, exactly as an unrecognised invitation link
  * answers one generic state, and a refusal writes nothing.
  *
@@ -1086,6 +1185,7 @@ export async function consumeSetupToken(token: string, passwordHash: string): Pr
       .limit(1);
 
     assertSetupTokenUsable(row);
+    await assertResetAllowed(row, transaction);
 
     await transaction
       .update(credentialSetupTokens)

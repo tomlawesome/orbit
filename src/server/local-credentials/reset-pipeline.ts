@@ -23,7 +23,6 @@ import {
   recordPasswordReset,
   steadyClock,
   waitAtMost,
-  type PasswordResetSender,
   type ResetClock,
 } from "@/server/local-credentials/reset-request";
 import type { SetupMailer } from "@/server/local-credentials/setup-mail";
@@ -35,8 +34,6 @@ const SOURCE_SHARE = 8;
 /** The longest address there can be; longer text is nobody's. */
 const ADDRESS_MAX_LENGTH = 254;
 const SENDS_AT_ONCE = 2;
-/** How long stopping waits for the rows of the mails on their way. */
-const STOP_LIMIT_MS = 3_000;
 
 export interface PasswordResetPipelineOptions {
   /** Supplied by tests; unset means the instance's configured SMTP transport, null means no mail. */
@@ -44,7 +41,7 @@ export interface PasswordResetPipelineOptions {
   clock?: ResetClock;
   /** Whose address a typed text is. */
   lookUp?: (typedAddress: string) => Promise<{ userId: string } | null | undefined>;
-  sender?: { handle(accountId: string): Promise<unknown> } & Partial<Pick<PasswordResetSender, "cutShort">>;
+  sender?: { handle(accountId: string): Promise<unknown> };
 }
 
 export interface PasswordResetPipeline {
@@ -54,7 +51,11 @@ export interface PasswordResetPipeline {
   readonly intake: number;
   /** The accounts waiting for a send, and those being worked on. */
   readonly sends: number;
-  /** Drops what waits, has each mail on its way write its row, and takes nothing more. Never rejects. */
+  /**
+   * Drops what waits and takes nothing more. Resolves at once and never
+   * rejects. A turn in progress is left alone: its link was written before its
+   * mail left, so no promise depends on this being called (ADR-0053 §2).
+   */
   stop(): Promise<void>;
 }
 
@@ -77,14 +78,14 @@ export function createPasswordResetPipeline(options: PasswordResetPipelineOption
   const waiting = new Map<string, Place>();
   let lookingUp: Place | null = null;
   let cutLookup = () => {};
-  /** The lookup worker, while there is something for it to do. */
-  let worker: Promise<void> | null = null;
+  /** Whether the lookup worker has something to do. */
+  let working = false;
 
   /** Account ids, oldest first. */
   const toSend = new Set<string>();
   const sending = new Set<string>();
 
-  let stopped: Promise<void> | null = null;
+  let stopped = false;
 
   /* ------------------------------------------------ stage 1: the intake */
 
@@ -107,7 +108,9 @@ export function createPasswordResetPipeline(options: PasswordResetPipelineOption
     }
     waiting.set(key, { key, typed, source });
     /* On a later turn, so no work on an address starts inside the request. */
-    worker ??= new Promise<void>((resolve) => { setImmediate(resolve); }).then(lookUpAll);
+    if (working) return;
+    working = true;
+    setImmediate(() => { void lookUpAll(); });
   }
 
   async function lookUpAll(): Promise<void> {
@@ -117,7 +120,7 @@ export function createPasswordResetPipeline(options: PasswordResetPipelineOption
       await lookUpOne(next.value.typed);
       lookingUp = null;
     }
-    worker = null;
+    working = false;
   }
 
   /** Never rejects: one text must not cost those behind it their turn. */
@@ -164,21 +167,6 @@ export function createPasswordResetPipeline(options: PasswordResetPipelineOption
     startSends();
   }
 
-  /* ------------------------------------------------------------ stopping */
-
-  async function shutDown(): Promise<void> {
-    const dropped = waiting.size > 0 || lookingUp !== null || toSend.size > 0;
-    waiting.clear();
-    toSend.clear();
-    cutLookup();
-    /* It has nothing left and its lookup is cut off, so it ends at once. */
-    await worker;
-
-    const cut = sender.cutShort?.();
-    if (dropped || cut?.dropped) recordPasswordReset("dropped_at_shutdown");
-    if (cut) await waitAtMost(clock, STOP_LIMIT_MS, cut.written).result;
-  }
-
   return {
     offer,
     get intake() {
@@ -187,14 +175,15 @@ export function createPasswordResetPipeline(options: PasswordResetPipelineOption
     get sends() {
       return toSend.size + sending.size;
     },
-    stop() {
-      if (!stopped) {
-        let done = () => {};
-        /* Set before anything is cut, so nothing cut hands work on. */
-        stopped = new Promise<void>((resolve) => { done = resolve; });
-        void shutDown().then(done, done);
-      }
-      return stopped;
+    async stop() {
+      if (stopped) return;
+      /* Set before the lookup is cut off, so that it hands nothing on. */
+      stopped = true;
+      const dropped = waiting.size > 0 || lookingUp !== null || toSend.size > 0;
+      waiting.clear();
+      toSend.clear();
+      cutLookup();
+      if (dropped) recordPasswordReset("dropped_at_shutdown");
     },
   };
 }
