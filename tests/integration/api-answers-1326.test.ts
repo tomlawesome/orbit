@@ -515,7 +515,7 @@ const UPLOAD_REFUSALS: [method: string, route: string, caller: string, what: str
   ["GET", "/api/documents/[documentId]/preview", "owner", "page 1000", 503, "document_unavailable"],
   ["GET", "/api/portable-archives/[archiveId]/download", "out", "", 401, "session_required"],
   ["GET", "/api/portable-archives/[archiveId]/download", "owner", "", 500, "internal_error"],
-  ["GET", "/api/portable-archives/[archiveId]/download", "member", "", 500, "internal_error"],
+  ["GET", "/api/portable-archives/[archiveId]/download", "member", "", 403, "owner_required"],
   ["GET", "/api/portable-archives/[archiveId]/download", "outsider", "", 404, "archive_not_found"],
   ["GET", "/api/portable-archives/[archiveId]/download", "admin", "", 500, "internal_error"],
   ["GET", "/api/portable-archives/[archiveId]/download", "out", "an archive that is not there", 401, "session_required"],

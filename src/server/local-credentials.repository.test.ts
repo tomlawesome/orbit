@@ -488,7 +488,7 @@ describe("sign-in methods", () => {
     const changed = new Date("2026-10-01T00:00:00.000Z");
     const identity = { id: IDENTITY, issuer: "https://idp.example.test", linkedAt: changed, lastLoginAt: NOW };
     use([[{ changedAt: changed }], [identity]]);
-    expect(await repository.listMethods(USER)).toEqual({ local: { set: true, changedAt: changed }, oidc: [identity] });
+    expect(await repository.listMethods(USER)).toEqual({ local: { set: true, changedAt: changed }, oidc: [{ ...identity, current: true }] });
     use([[], []]);
     expect(await repository.listMethods(USER)).toEqual({ local: { set: false, changedAt: null }, oidc: [] });
   });

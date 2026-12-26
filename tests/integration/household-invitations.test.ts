@@ -79,6 +79,16 @@ async function call(
 /** The address a fixture invites. Unique per fixture so runs cannot collide. */
 const invitedAddress = (fixture: IntegrationFixture) => `invited-${fixture.household.id.slice(0, 8)}@example.invalid`;
 
+const SEND_ACTIONS = ["invitation_sent", "invitation_resent"];
+const TRACKED_ACTIONS = [...SEND_ACTIONS, "invitation_not_sent"];
+
+/** Makes every send (and any note that one never left) recorded for the household `seconds` older. */
+async function ageSends(householdId: string, seconds: number) {
+  await getDb().update(auditLog)
+    .set({ createdAt: sql`${auditLog.createdAt} - make_interval(secs => ${seconds})` })
+    .where(and(eq(auditLog.householdId, householdId), inArray(auditLog.action, TRACKED_ACTIONS)));
+}
+
 describe("the invitation API", () => {
   it("sends, lists, resends and withdraws — and answers no token on any verb", async () => {
     const fixture = await createIntegrationFixture("invitation-api");
@@ -344,6 +354,7 @@ describe("redeeming an invitation", () => {
 
       await sendHouseholdInvitation(owner.userId, fixture.household.id, address, { mailer: capture.mailer });
       const first = capture.lastToken();
+      await ageSends(fixture.household.id, 61);
       await sendHouseholdInvitation(owner.userId, fixture.household.id, address, { mailer: capture.mailer });
       const second = capture.lastToken();
       expect(second).not.toBe(first);
@@ -376,6 +387,7 @@ describe("the audit trail", () => {
       const address = fixture.users.outsider.email;
 
       await sendHouseholdInvitation(owner.userId, fixture.household.id, address, { mailer: capture.mailer });
+      await ageSends(fixture.household.id, 61);
       await sendHouseholdInvitation(owner.userId, fixture.household.id, address, { mailer: capture.mailer });
       const token = capture.lastToken();
       const invitee = await fixture.session("outsider");
@@ -419,17 +431,8 @@ describe("the audit trail", () => {
  * its audit rows older, so the real clock never has to be waited on.
  */
 describe("invitation mail to one address is spaced out (#2151 API-R6)", () => {
-  const SEND_ACTIONS = ["invitation_sent", "invitation_resent"];
-  const TRACKED_ACTIONS = [...SEND_ACTIONS, "invitation_not_sent"];
   const A_MOMENT_AGO = "An invitation was sent to this address a moment ago. Try again in a minute.";
   const IN_THE_LAST_HOUR = "Several invitations have been sent to this address in the last hour. Try again later.";
-
-  /** Makes every send (and any note that one never left) recorded for the household `seconds` older. */
-  async function ageSends(householdId: string, seconds: number) {
-    await getDb().update(auditLog)
-      .set({ createdAt: sql`${auditLog.createdAt} - make_interval(secs => ${seconds})` })
-      .where(and(eq(auditLog.householdId, householdId), inArray(auditLog.action, TRACKED_ACTIONS)));
-  }
 
   async function rowsOf(householdId: string, actions: string[]) {
     return getDb().select({ id: auditLog.id, createdAt: auditLog.createdAt, entityId: auditLog.entityId }).from(auditLog)

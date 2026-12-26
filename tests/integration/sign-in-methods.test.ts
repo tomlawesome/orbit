@@ -223,9 +223,10 @@ describe("the sign-in methods list (ADR-0023 §6)", () => {
       issuer: ISSUER,
       linkedAt: expect.any(String),
       lastLoginAt: expect.any(String),
+      current: true,
     });
     // The provider's opaque identifier for the person is not in the answer.
-    expect(Object.keys(body.oidc[0]).sort()).toEqual(["id", "issuer", "lastLoginAt", "linkedAt"]);
+    expect(Object.keys(body.oidc[0]).sort()).toEqual(["current", "id", "issuer", "lastLoginAt", "linkedAt"]);
     expect(body.oidc.map((row: { id: string }) => row.id)).not.toContain(stranger.id);
   });
 
