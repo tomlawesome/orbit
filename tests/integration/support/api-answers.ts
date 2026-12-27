@@ -1307,12 +1307,17 @@ export const LOST_VERSION_HEADER = {
  *   so a second tab lost the welcome. Now only POST /api/auth/session/landed
  *   clears it.
  *
+ * - `passwordReset` (#2172): every 200 answer of GET /api/auth/availability
+ *   gains `methods.passwordReset`, the page's "forgot your password?" switch.
+ *   False in all six recorded answers: no mail is set up in them. The replay
+ *   takes out that one field and the 22 bytes it adds.
+ *
  * GET /api/settings/mail-relay/senders changes too (it was a 405, and `Allow`
  * gains GET and HEAD), but the recording has no probe that shows it: it asked
  * that path by POST only. tests/unit/engine-http-arrival-routes-1326.test.mjs
  * holds that change, and the replay's test holds that there is no such probe.
  */
-export type ChangedOnPurpose = { hasHousehold: boolean; keepsLandingCookie?: true };
+export type ChangedOnPurpose = { hasHousehold: boolean; keepsLandingCookie?: true } | { passwordReset: boolean };
 export const CHANGED_ON_PURPOSE: ReadonlyMap<string, ChangedOnPurpose> = new Map<string, ChangedOnPurpose>([
   ["GET /api/auth/session, as the owner", { hasHousehold: true }],
   ["GET /api/auth/session, as a member", { hasHousehold: true }],
@@ -1332,15 +1337,31 @@ export const CHANGED_ON_PURPOSE: ReadonlyMap<string, ChangedOnPurpose> = new Map
   ["GET /api/auth/session, the newcomer, session 3", { hasHousehold: false }],
   ["GET /api/auth/session, the newcomer, session 4", { hasHousehold: false }],
   ["lock: a session from before, the account locked", { hasHousehold: false }],
+  /* #2172: every 200 availability answer gains methods.passwordReset, false in each since no mail is set up. */
+  ["GET /api/auth/availability, signed out, unclaimed", { passwordReset: false }],
+  ["GET /api/auth/availability, as the owner, unclaimed", { passwordReset: false }],
+  ["GET /api/auth/availability, as a member, unclaimed", { passwordReset: false }],
+  ["GET /api/auth/availability, as an administrator, unclaimed", { passwordReset: false }],
+  ["GET /api/auth/availability, once claimed", { passwordReset: false }],
+  ["provider: GET /api/auth/availability", { passwordReset: false }],
 ]);
 /** The line the old read sent, as recorded. */
 export const LANDING_CLEARED = "orbit-invited=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax";
 
 /** The answer without its listed change: what the recording must equal. Throws when the change is not there, so a listed answer that did not change fails. */
 export function withoutTheChange(change: ChangedOnPurpose, answer: Answer): Answer {
+  const headers = { ...answer.headers };
+  if ("passwordReset" in change) {
+    const body = JSON.parse(answer.body) as { methods?: Record<string, unknown> };
+    const got = body.methods?.passwordReset;
+    if (got !== change.passwordReset) throw new Error(`passwordReset is ${JSON.stringify(got)}, not ${change.passwordReset}`);
+    delete body.methods?.passwordReset;
+    /* The field and the comma before it, which is all the body may have grown by. */
+    headers["content-length"] = String(Number(headers["content-length"]) - Buffer.byteLength(`,"passwordReset":${change.passwordReset}`));
+    return { ...answer, headers, body: JSON.stringify(body) };
+  }
   const { hasHousehold, ...rest } = JSON.parse(answer.body) as Record<string, unknown>;
   if (hasHousehold !== change.hasHousehold) throw new Error(`hasHousehold is ${JSON.stringify(hasHousehold)}, not ${change.hasHousehold}`);
-  const headers = { ...answer.headers };
   if (change.keepsLandingCookie) {
     if (headers["set-cookie"] !== undefined) throw new Error(`the read still sets a cookie: ${JSON.stringify(headers["set-cookie"])}`);
     headers["set-cookie"] = [LANDING_CLEARED];
