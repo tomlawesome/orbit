@@ -248,14 +248,15 @@ export async function createLocalUserAndSendSetupLink(
  * Either way the earlier link dies as this one is issued.
  *
  * Nobody else can send one to the primary administrator, whose way back in is
- * the recovery link on the deployment host (ADR-0022 §5).
+ * the recovery link on the deployment host (ADR-0022 §5). Nobody can send one
+ * to a disabled account (#2151): enabling it comes first.
  */
 export async function sendSetupLink(
   actorUserId: string,
   userId: string,
   options: SendSetupLinkOptions = {},
 ): Promise<SetupLinkDelivery> {
-  const { recipient, addressState, hasCredential } = await readRecipient(userId);
+  const { recipient, addressState, hasCredential, disabledAt } = await readRecipient(userId);
   const [authority] = await getDb()
     .select({ primaryUserId: instanceAuthority.primaryUserId })
     .from(instanceAuthority)
@@ -266,6 +267,9 @@ export async function sendSetupLink(
       "Only the primary administrator can send a setup link to their own account. Their way back in is the recovery link on the deployment host.",
       409,
     );
+  }
+  if (disabledAt) {
+    throw new AppError("account_disabled", "Enable this Orbit account before sending a setup link", 409);
   }
   return issueAndSend(recipient, hasCredential ? "recovery" : "setup", actorUserId, options, addressState);
 }

@@ -1726,9 +1726,14 @@ async function commitProviderLinkRemoval(
   return { ...counts, recipients };
 }
 
-/** The bounded word for a member whose send threw rather than answered. */
+/**
+ * The bounded word for a member whose send threw rather than answered. A
+ * member disabled since the pre-flight is refused by `sendSetupLink`, and
+ * ends as one disabled before it does.
+ */
 function failureReason(error: unknown): string {
   const code = (error as { code?: unknown } | null)?.code;
+  if (code === "account_disabled") return "member_disabled";
   return typeof code === "string" && /^[a-z_]+$/u.test(code) ? code : "unknown";
 }
 
@@ -1743,8 +1748,8 @@ function failureReason(error: unknown): string {
  *
  * A member is stranded when the removal leaves them no password and no
  * usable identity, and is not disabled: a disabled member's links go and they
- * are recorded as `member_disabled`, but nobody is mailed and nothing waits
- * on them. An identity is usable only while provider sign-in is on and only
+ * are recorded as `member_disabled`, also when they are disabled between the
+ * pre-flight and their mail, but nobody is mailed and nothing waits on them. An identity is usable only while provider sign-in is on and only
  * at the configured issuer; an identity at any other issuer, or any identity
  * while `ORBIT_AUTH_OIDC` is false, does not count.
  *
