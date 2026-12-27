@@ -1,10 +1,11 @@
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, lstatSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
-import { composeUpCalls, makeFixture, runRepair, stderrLines } from "./repair-test-harness.mjs";
+import { realTool } from "./repair-priv-shims.mjs";
+import { composeUpCalls, makeFixture, runRepair, scratchDir, stderrLines } from "./repair-test-harness.mjs";
 
 // #1990, items 2 to 4 (Repair): three refusals that said nothing, said "done", or named the wrong thing.
 // Written from the specification alone, before the change.
@@ -288,6 +289,134 @@ describe("repair.sh: a signed, uncommitted copy is not restored while the engine
     expect(result.stdout, result.stderr).toContain(FAILED);
     expect(result.stderr).toContain("is marked committed by a completed install");
     expect(result.stderr).not.toContain("is held or was written less than 10 minutes ago");
+    expect(exactTree(targetDir)).toEqual(before);
+  });
+});
+
+// #1990 L10 and L11: the engine lock Repair takes while it moves files. A stand-in on PATH acts at a known step of the
+// real script: `ln` is what puts the lock at its name, after the first check of the copy and before the second; `cp`
+// from rollback/original is a file being put back.
+const TAKING = '[[ "$1" == -T && "$*" == *" .orbit-engine.lock" ]]';
+const PUTTING_BACK = '[[ "$*" == *"/rollback/original/"* ]]';
+const FOREIGN = "4242:00000000-0000-4000-8000-000000000000";
+/** The run with `tool` standing in: when `test` holds it does `act` first, in the deployment folder, then its own work. */
+function runWith(targetDir, tool, test, act) {
+  const bin = scratchDir("orbit-1990-bin-");
+  const log = join(bin, "seen.log");
+  writeFileSync(join(bin, tool), `#!/usr/bin/env bash\nif ${test}; then\n  echo "$PPID $(cat .orbit-engine.lock 2>&1)" >> '${log}'\n  ${act}\nfi\nexec '${realTool(tool)}' "$@"\n`, { mode: 0o755 });
+  const result = runRepair(targetDir, EXECUTE, { ...ANSWER_Y, env: { ...ANSWER_Y.env, PATH: `${bin}:${process.env.PATH}` } });
+  /** At each such step: the process that ran it and the lock at that moment. */
+  const seen = existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(Boolean) : [];
+  return { ...result, seen };
+}
+const refusal = (why) => `Orbit repair: refusing restore-transaction; ${why}`;
+const COULD_NOT_BE_TAKEN = refusal("the engine lock .orbit-engine.lock could not be taken, so an install or update may be running. Wait for it to finish, then run Repair again. Nothing was changed.");
+const COULD_NOT_BE_MADE = refusal("the engine lock .orbit-engine.lock could not be made: the disk may be full or read-only, or may not support hard links. Nothing was changed.");
+const CHANGED = refusal(`${STAGING} changed while Repair was checking it. Nothing was changed. Run Repair again to see it.`);
+
+describe("repair.sh: an engine lock that could not be made is not called taken (#1990 L10)", () => {
+  it.each([
+    ["the hard link fails", "ln", TAKING],
+    ["the lock's own file cannot be written", "dd", '[[ "$*" == *".orbit-engine.lock."* ]]'],
+  ])("%s and no lock stands: the exact sentence, the result failed, nothing changed", (_label, tool, test) => {
+    const targetDir = signedCopy();
+    const before = exactTree(targetDir);
+    const result = runWith(targetDir, tool, test, "exit 1");
+    expect(result.seen, "the stand-in was reached").toHaveLength(1);
+    expect(refusalLines(result), result.stderr).toEqual([COULD_NOT_BE_MADE]);
+    expect(result.stdout).toContain(FAILED);
+    expect(exactTree(targetDir)).toEqual(before);
+  });
+});
+
+/** A signed copy of every file of the folder, two of them older than the live ones. */
+function wholeCopy() {
+  const targetDir = signedCopy();
+  const original = join(targetDir, STAGING, "rollback", "original");
+  for (const path of [".env-orbit.example", ".env-orbit", ".orbit-secrets", "scripts"]) cpSync(join(targetDir, path), join(original, path), { recursive: true });
+  chmodSync(join(original, ".orbit-secrets"), 0o700);
+  writeFileSync(join(original, ".env-orbit"), `${readFileSync(join(targetDir, ".env-orbit"), "utf8")}OLD_EXTRA=1\n`);
+  return targetDir;
+}
+/** The folder without the staging folder and the dated copies a restore keeps. */
+const liveFiles = (targetDir) => Object.fromEntries(Object.entries(exactTree(targetDir)).filter(([name]) => !name.startsWith(STAGING) && !name.includes(".pre-restore.")));
+/** Every step seen while files moved had the lock at its name, holding the line of the very process that moved them. */
+function expectOwnLock(seen, steps) {
+  expect(seen).toHaveLength(steps);
+  for (const line of seen) expect(line).toMatch(/^(\d+) \1:[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u);
+}
+const COPIES_PUT_BACK = 5;
+
+describe("repair.sh: the engine lock is held while files move, and only Repair's own is removed (#1990 L11)", () => {
+  it("a good restore: at every file put back the lock holds Repair's own line, and it is gone at the end", () => {
+    const targetDir = wholeCopy();
+    const result = runWith(targetDir, "cp", PUTTING_BACK, ":");
+    expect(result.stdout, result.stderr).toContain(DONE);
+    expect(readFileSync(join(targetDir, ".env-orbit"), "utf8")).toContain("OLD_EXTRA=1");
+    expect(existsSync(join(targetDir, LOCK)), "the lock after the restore").toBe(false);
+    expectOwnLock(result.seen, result.seen.length);
+    expect(result.seen.length).toBeGreaterThanOrEqual(COPIES_PUT_BACK);
+  });
+
+  it("a restore that fails part way: the live files are as before and the lock is gone", () => {
+    const targetDir = wholeCopy();
+    const before = liveFiles(targetDir);
+    const result = runWith(targetDir, "cp", '[[ "$*" == *"/rollback/original/.env-orbit "* ]]', "exit 1");
+    expect(result.stdout, result.stderr).toContain(FAILED);
+    expect(liveFiles(targetDir), "the live files, and no lock").toEqual(before);
+    expectOwnLock(result.seen, 1);
+  });
+
+  it("SIGTERM while a file is put back: the run ends by that signal and the lock is gone", () => {
+    const targetDir = wholeCopy();
+    const result = runWith(targetDir, "cp", '[[ "$*" == *"/rollback/original/.env-orbit "* ]]', 'kill -TERM "$PPID"');
+    expect(result.signal, `status ${result.status}: ${result.stderr}`).toBe("SIGTERM");
+    expect(existsSync(join(targetDir, LOCK)), "the lock after the signal").toBe(false);
+    expectOwnLock(result.seen, 1);
+  });
+
+  it("the lock's line became another run's while files moved: that lock is not removed", () => {
+    const targetDir = wholeCopy();
+    const result = runWith(targetDir, "cp", '[[ "$*" == *"/rollback/original/.env-orbit "* ]]', `echo ${FOREIGN} > .orbit-engine.lock`);
+    expect(result.stdout, result.stderr).toContain(DONE);
+    expect(readFileSync(join(targetDir, LOCK), "utf8")).toBe(`${FOREIGN}\n`);
+    expectOwnLock(result.seen, 1);
+  });
+
+  it.each([
+    ["became committed", `: > ${STAGING}/committed`, (targetDir) => writeFileSync(join(targetDir, STAGING, "committed"), "")],
+    ["lost its sign", `rm -f ${STAGING}/rollback/original.whole`, (targetDir) => rmSync(join(targetDir, STAGING, "rollback", "original.whole"))],
+  ])("a copy that %s between the first check and the lock: refused as changed, nothing touched, no lock left", (_label, act, same) => {
+    const targetDir = wholeCopy();
+    const result = runWith(targetDir, "ln", TAKING, act);
+    const after = exactTree(targetDir);
+    expect(refusalLines(result), result.stderr).toEqual([CHANGED]);
+    expect(result.stdout).toContain(FAILED);
+    const untouched = wholeCopy();
+    same(untouched);
+    expect(after).toEqual(exactTree(untouched));
+  });
+
+  it("another run takes the lock in that gap: refused as not taken (a lock stands), nothing touched, its lock kept", () => {
+    const targetDir = wholeCopy();
+    const before = exactTree(targetDir);
+    const result = runWith(targetDir, "ln", TAKING, `(umask 077; echo ${FOREIGN} > .orbit-engine.lock)`);
+    expect(refusalLines(result), result.stderr).toEqual([COULD_NOT_BE_TAKEN]);
+    expect(result.stdout).toContain(FAILED);
+    expect(readFileSync(join(targetDir, LOCK), "utf8")).toBe(`${FOREIGN}\n`);
+    rmSync(join(targetDir, LOCK));
+    expect(exactTree(targetDir)).toEqual(before);
+  });
+
+  it("a dangling link lands at the lock's name in that gap: refused as a link, nothing touched, no file made through it", () => {
+    const targetDir = wholeCopy();
+    const before = exactTree(targetDir);
+    const result = runWith(targetDir, "ln", TAKING, `'${realTool("ln")}' -s nowhere .orbit-engine.lock`);
+    expect(refusalLines(result), result.stderr).toHaveLength(1);
+    expect(refusalLines(result)[0]).toMatch(/is a symbolic link.*Nothing was changed\.$/u);
+    expect(result.stdout).toContain(FAILED);
+    expect(lstatSync(join(targetDir, LOCK)).isSymbolicLink()).toBe(true);
+    rmSync(join(targetDir, LOCK));
     expect(exactTree(targetDir)).toEqual(before);
   });
 });

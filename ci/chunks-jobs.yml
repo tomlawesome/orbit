@@ -1124,6 +1124,7 @@ chunks:kit:
       src/lib/install-transaction.parity.test.ts
       src/lib/install-transaction.sign-2010.test.ts
       src/lib/install-transaction.test.ts
+      src/lib/install-transaction.undo-1990.test.ts
       src/lib/item-kind.test.ts
       src/lib/launcher-config-tree.test.ts
       src/lib/logger.test.ts
