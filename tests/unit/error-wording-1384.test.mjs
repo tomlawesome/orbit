@@ -1,6 +1,8 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SESSION_FIXTURE } from "../../web/src/lib/data/fixtures/workspace.js";
+import { answerWith } from "../../web/src/lib/data/answer-with.js";
 
 /*
  * #1384 (ruling, note 72326): an error names only what Orbit saw. This file
@@ -189,7 +191,7 @@ describe("the held-scanner line (#1384 row 6)", () => {
   const file = () => new File([new Uint8Array([37, 80, 68, 70])], "policy.pdf", { type: "application/pdf" });
   const refusal = (code) => () => new Response(JSON.stringify({ error: { code, message: "scanner" } }), { status: 503, headers: { "content-type": "application/json" } });
   const stub = (answer) => vi.stubGlobal("fetch", vi.fn(async (url, init) => {
-    if (String(url).includes("/api/auth/session")) return new Response(JSON.stringify({ user: { id: "u1" }, csrfToken: "t" }), { status: 200 });
+    if (String(url).includes("/api/auth/session")) return new Response(JSON.stringify(answerWith(SESSION_FIXTURE, { csrfToken: "t" })), { status: 200 });
     if (init?.method === "POST") return answer();
     throw new Error(`unexpected fetch: ${String(url)}`);
   }));

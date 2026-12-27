@@ -2520,3 +2520,74 @@ describe("#1823 A-S3: adding an address whose unchecked row has lapsed past 14 d
     expect(mail.sent).toEqual([]);
   });
 });
+
+/* #1326 slice 6a: the read the mail-check landing will use. Signed out,
+   maintenance and the unusable key are in
+   tests/unit/engine-http-arrival-routes-1326.test.mjs. */
+describe("read: GET /api/settings/mail-relay/senders (#1326)", () => {
+  const readSenders = async (session: IntegrationSession, query = "") => {
+    const { GET } = await sendersRoute();
+    expect(GET, "the senders route has no GET").toBeTypeOf("function");
+    const response = await callRouteForSession(GET, session, { url: `${SENDERS_URL}${query}` });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(response.headers.get("etag")).toBeNull();
+    return await response.json() as { senders: Array<{ id: string; address: string }> };
+  };
+  const tables = async () => ({
+    senders: await getDb().select().from(mailInSenderAddresses).orderBy(mailInSenderAddresses.id),
+    relays: await getDb().select().from(mailInRelays),
+    aliases: await getDb().select().from(imapRecipientAliases),
+  });
+
+  it("writes nothing for a member with no row and no relay address, with mail-in set up", async () => {
+    await setMailboxSettings(fixture.users.admin.id, null, settings, providerReady);
+    const session = await fixture.session("member");
+    const before = await tables();
+    expect(before.senders).toEqual([]);
+    expect(before.relays.filter((row) => row.userId === member().id)).toEqual([]);
+
+    expect(await readSenders(session)).toEqual({ senders: [] });
+
+    expect(await tables()).toEqual(before);
+    /* The set-up is one a writing read would have written to: the settings read seeds the row. */
+    await readRelaySettings({ id: member().id, isInstanceAdmin: false });
+    expect((await tables()).senders).toHaveLength(1);
+  });
+
+  it("answers the member's own rows as the settings read does, and changes none", async () => {
+    await setMailboxSettings(fixture.users.admin.id, null, settings, providerReady);
+    const session = await fixture.session("member");
+    await seedSenderAddress(member().id);
+    expect((await addQuiet(session, SECOND)).status).toBe(201);
+    const { senders } = await readRelaySettings({ id: member().id, isInstanceAdmin: false });
+    const before = await tables();
+
+    const body = await readSenders(session);
+
+    expect(body.senders.map((row) => row.address)).toEqual([member().email, SECOND]);
+    expect(body).toEqual({ senders: JSON.parse(JSON.stringify(senders)) });
+    expect(await tables()).toEqual(before);
+  });
+
+  it("never shows another member's rows, and a user id in the query changes nothing", async () => {
+    await seedSenderAddress(owner().id);
+    await seedSenderAddress(member().id);
+    const [ownersRow] = await rowsOf(owner().id);
+    const session = await fixture.session("member");
+
+    for (const query of ["", `?userId=${owner().id}`, `?user=${owner().id}`, `?id=${ownersRow.id}`]) {
+      const { senders } = await readSenders(session, query);
+      expect(senders.map((row) => row.address), query).toEqual([member().email]);
+      expect(senders.map((row) => row.id), query).not.toContain(ownersRow.id);
+    }
+  });
+
+  it("answers 200 with an empty list, and the member's rows, where mail-in is not set up", async () => {
+    const session = await fixture.session("member");
+    expect(await getDb().select().from(mailInMailbox)).toEqual([]);
+    expect(await readSenders(session)).toEqual({ senders: [] });
+    await seedSenderAddress(member().id);
+    expect((await readSenders(session)).senders.map((row) => row.address)).toEqual([member().email]);
+  });
+});

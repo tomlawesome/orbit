@@ -50,6 +50,8 @@ export const UPGRADE_MATRIX_PATTERNS = Object.freeze([
   /^\.env-orbit\.example$/u,
   /^docker-compose[^/]*\.yml$/u,
   /^src\/db\/migrations\//u,
+  /^drizzle\//u,
+  /^src\/server\//u,
   /^src\/lib\/install-orchestrator\.ts$/u,
   /^src\/lib\/install-orchestrator\//u,
 ]);

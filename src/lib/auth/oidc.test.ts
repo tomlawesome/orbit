@@ -200,6 +200,15 @@ describe("OIDC validation", () => {
       avatarUrl: "https://images.example/avatar.png",
     });
   });
+
+  it("reads the address as verified only when the claim is the boolean true", () => {
+    const verifiedFor = (claim: Record<string, unknown>) =>
+      profileFromClaims(config, { sub: "immutable-subject", email: "user@example.com", name: "Name", ...claim }).emailVerified;
+
+    expect(verifiedFor({})).toBe(false);
+    for (const value of ["true", 1, false]) expect(verifiedFor({ email_verified: value })).toBe(false);
+    expect(verifiedFor({ email_verified: true })).toBe(true);
+  });
 });
 
 function uniqueIssuer(): string {

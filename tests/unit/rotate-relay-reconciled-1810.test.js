@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SESSION_FIXTURE } from "../../web/src/lib/data/fixtures/workspace.js";
+import { answerWith } from "../../web/src/lib/data/answer-with.js";
 
 /*
  * #1810 W-R2 (review): a rotate whose answer is lost is re-read. A re-read
@@ -13,7 +15,7 @@ const NEW = "orbit+n3w9@harlow.example";
 function stubFetch(reread) {
   vi.stubGlobal("fetch", vi.fn(async (url, init) => {
     const href = String(url);
-    if (href.includes("/api/auth/session")) return new Response(JSON.stringify({ user: null, csrfToken: "t" }), { status: 200 });
+    if (href.includes("/api/auth/session")) return new Response(JSON.stringify(answerWith(SESSION_FIXTURE, { user: null, csrfToken: "t" })), { status: 200 });
     if (href.includes("/api/settings/mail-relay")) {
       if (init?.method === "PUT") throw new TypeError("network connection was lost");
       return new Response(JSON.stringify({ relay: reread }), { status: 200 });
@@ -70,7 +72,7 @@ describe("W-R2 (#1823): a stalled rotate or re-read is bounded by the timeout", 
     const unsignalled = [];
     vi.stubGlobal("fetch", vi.fn((url, init) => {
       const href = String(url);
-      if (href.includes("/api/auth/session")) return Promise.resolve(new Response(JSON.stringify({ user: null, csrfToken: "t" }), { status: 200 }));
+      if (href.includes("/api/auth/session")) return Promise.resolve(new Response(JSON.stringify(answerWith(SESSION_FIXTURE, { user: null, csrfToken: "t" })), { status: 200 }));
       return new Promise((_resolve, reject) => {
         if (!init?.signal) { unsignalled.push(`${init?.method ?? "GET"} ${href}`); return; } // stalls forever
         init.signal.addEventListener("abort", () => reject(init.signal.reason));
@@ -111,7 +113,7 @@ function stubRelayServer({ put, gets }) {
   const calls = { puts: [], gets: 0 };
   vi.stubGlobal("fetch", vi.fn(async (url, init) => {
     const href = String(url);
-    if (href.includes("/api/auth/session")) return new Response(JSON.stringify({ user: null, csrfToken: "t" }), { status: 200 });
+    if (href.includes("/api/auth/session")) return new Response(JSON.stringify(answerWith(SESSION_FIXTURE, { user: null, csrfToken: "t" })), { status: 200 });
     if (href.includes("/api/settings/mail-relay")) {
       if (init?.method === "PUT") {
         calls.puts.push(new Headers(init.headers).get("if-match"));

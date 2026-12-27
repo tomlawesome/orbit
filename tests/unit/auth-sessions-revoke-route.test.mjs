@@ -31,8 +31,8 @@ vi.mock("orbit/server/maintenance", () => ({ assertOutsideMaintenance: mocks.ass
 vi.mock("orbit/lib/auth/provider-logout", () => ({ providerLogoutFor: mocks.providerLogoutFor }));
 vi.mock("orbit/server/key-state", () => ({ assertKeyUsable: mocks.assertKeyUsable, noteRefusedSignIn: vi.fn() }));
 
-const { POST: revokeAll } = await import("../../web/src/routes/api/auth/sessions/revoke/+server.js");
-const { POST: revokeOne } = await import("../../web/src/routes/api/auth/sessions/[sessionId]/revoke/+server.js");
+const { POST: revokeAll } = await import("../../src/server/http/routes/auth/sessions/revoke.ts");
+const { POST: revokeOne } = await import("../../src/server/http/routes/auth/sessions/[sessionId]/revoke.ts");
 const { csrfTokenForSession } = await import("orbit/lib/auth/session");
 const { AuthError } = await import("orbit/lib/auth/errors");
 const { MaintenanceActiveError } = await import("orbit/lib/errors");

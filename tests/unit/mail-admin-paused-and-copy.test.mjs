@@ -10,6 +10,8 @@ import { svelteCompile } from "../support/svelte-compiled.mjs";
 import { landOnSettings, settingsAnswer, showOnly } from "./support/settings-relay-mount.mjs";
 import { RELAY_FIXTURE } from "../../web/src/lib/data/fixtures/relay.js";
 import { nextTurn } from "../../scripts/test-wait.mjs";
+import { SESSION_FIXTURE } from "../../web/src/lib/data/fixtures/workspace.js";
+import { answerWith } from "../../web/src/lib/data/answer-with.js";
 
 /*
  * #1654 and #1658: the member's Settings -> Mail screen, desk and phone.
@@ -154,7 +156,7 @@ function stubServer() {
   vi.stubGlobal("fetch", vi.fn(async (url, init) => {
     const href = String(url);
     const method = init?.method ?? "GET";
-    if (href.includes("/api/auth/session")) return json({ user: { id: "u1" }, csrfToken: "t1" });
+    if (href.includes("/api/auth/session")) return json(answerWith(SESSION_FIXTURE, { csrfToken: "t1" }));
     const screen = settingsAnswer(href, { receipts: server.receipts ?? [] });
     if (screen) return screen;
     if (href.endsWith("/api/settings/mail-relay/verification") && method === "POST") {

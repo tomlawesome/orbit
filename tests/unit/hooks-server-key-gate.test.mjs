@@ -1,4 +1,5 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { withEngine } from "../support/shell-fetch.mjs";
 
 /*
  * #1405: hooks.server.js's `handle` while Orbit holds no usable encryption
@@ -22,11 +23,11 @@ const mocks = vi.hoisted(() => ({
   getKeyState: vi.fn(),
 }));
 
-vi.mock("orbit/lib/auth/session", () => ({ readSession: mocks.readSession }));
+vi.mock("orbit/lib/auth/session", async () => (await import("../support/shell-fetch.mjs")).sessionModule(mocks.readSession));
 vi.mock("orbit/lib/env", () => ({ getAuthConfig: mocks.getAuthConfig }));
 vi.mock("orbit/server/workspace-repository", () => ({ hasOnwardHousehold: mocks.hasOnwardHousehold }));
 vi.mock("orbit/server/maintenance", () => ({ readEffectiveMaintenance: mocks.readEffectiveMaintenance }));
-vi.mock("orbit/server/key-state", () => ({ getKeyState: mocks.getKeyState }));
+vi.mock("orbit/server/key-state", () => ({ getKeyState: mocks.getKeyState, assertKeyUsable: () => {} }));
 vi.mock("orbit/lib/logger", () => ({ log: { warn: vi.fn(), info: vi.fn(), error: vi.fn() } }));
 
 const SCREEN = "<!doctype html><title>Orbit</title><h1>locked</h1>";
@@ -38,7 +39,7 @@ const administrator = { user: { id: "admin-1", isInstanceAdmin: true }, activeHo
 /** A request for a screen, with the cookies the browser would send. */
 function eventFor(id, cookies = {}) {
   const path = id.replace("[token]", "token-1");
-  return {
+  return withEngine({
     route: { id },
     url: new URL(`http://orbit.invalid${path}`),
     request: new Request(`http://orbit.invalid${path}`),
@@ -54,7 +55,7 @@ function eventFor(id, cookies = {}) {
       set: vi.fn(),
       delete: vi.fn(),
     },
-  };
+  });
 }
 
 function resolver(body = OWN_BODY) {
@@ -137,7 +138,7 @@ describe("hooks.server handle with no usable encryption key (#1405)", () => {
   }, COLD_IMPORT_TIMEOUT_MS);
 
   it("does not intercept the API, which has its own gate and its own envelope", async () => {
-    const event = eventFor("/api/auth/session");
+    const event = eventFor("/api/stand-in");
 
     const { response, resolve } = await handleWith(event);
 
@@ -207,7 +208,7 @@ describe("hooks.server handle with no usable encryption key (#1405)", () => {
     expect(response.status).toBe(200);
     expect(resolve).toHaveBeenCalledTimes(1);
     expect(mocks.readEffectiveMaintenance).toHaveBeenCalledTimes(1);
-    expect(event.locals.session).toBe(administrator);
+    expect(event.locals.session).toMatchObject({ user: administrator.user, activeHouseholdId: administrator.activeHouseholdId });
     expect(event.fetch).not.toHaveBeenCalled();
   }, COLD_IMPORT_TIMEOUT_MS);
 });

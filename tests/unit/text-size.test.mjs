@@ -6,6 +6,8 @@ import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { themePreferenceSchema, textSizes } from "../../src/lib/preferences";
+import { SESSION_FIXTURE } from "../../web/src/lib/data/fixtures/workspace.js";
+import { answerWith } from "../../web/src/lib/data/answer-with.js";
 
 /*
  * #1180: text size is chosen in Settings, applied at first paint from a cache
@@ -97,10 +99,7 @@ describe("applyTextSize", () => {
 describe("savePreferences", () => {
   /** @type {Array<{ url: string, init: any }>} */
   let calls;
-  const session = {
-    csrfToken: "csrf-fresh",
-    user: { themeId: "dawn", textSize: "standard", emailNotifications: false, pushNotifications: true },
-  };
+  const session = answerWith(SESSION_FIXTURE, { csrfToken: "csrf-fresh", user: { themeId: "dawn", textSize: "standard", emailNotifications: false, pushNotifications: true } });
 
   beforeEach(() => {
     vi.resetModules();

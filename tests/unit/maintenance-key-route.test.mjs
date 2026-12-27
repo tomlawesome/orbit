@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { withEngine } from "../support/shell-fetch.mjs";
 
 /*
  * #1405: /maintenance is one route with two kinds of closure. `kind: "window"`
@@ -39,7 +40,7 @@ const openWindow = {
 function load(url = "http://orbit.invalid/maintenance") {
   const setHeaders = vi.fn();
   return import("../../web/src/routes/maintenance/+page.server.js")
-    .then(({ load }) => load({ url: new URL(url), setHeaders }))
+    .then(({ load }) => load(withEngine({ url: new URL(url), setHeaders })))
     .then((data) => ({ data, setHeaders }));
 }
 

@@ -82,7 +82,9 @@ intent and shows refusals.**
    words with the code; the browser never rewrites them.
 5. **The seam is enforced**, not promised: an ESLint rule forbids any
    non-server file under `web/src` importing `orbit/*`, and a unit test pins
-   that the named rule functions no longer exist in the browser.
+   that the named rule functions no longer exist in the browser. ADR-0035
+   tightens this: no file under `web/src` but the hook, for the mount alone,
+   and the canned-answer files of the test harness.
 6. The belt page (`item/[[id]]`) is not ported; it retires with #1319.
 
 7. **What the engine stores, it validates, once** (#1333, #1328 macro M1).

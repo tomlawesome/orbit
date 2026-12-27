@@ -3,16 +3,18 @@ import type { Algorithm } from "@node-rs/argon2";
 import { eq, inArray } from "drizzle-orm";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db";
-import { auditLog, instanceAuthority, instanceContact, localCredentials, users } from "@/db/schema";
+import { auditLog, instanceAuthority, instanceContact, localCredentials, signInApprovals, users } from "@/db/schema";
 import { claimCookieName, sealClaimProof } from "@/lib/auth/bootstrap";
 import { sessionCookieName } from "@/lib/auth/cookies";
 import { hashPassword, needsRehash } from "@/lib/auth/password";
+import { verificationGate, VERIFICATION_MAX_CONCURRENT, VERIFICATION_MAX_QUEUED } from "@/lib/auth/verification-gate";
 import { getAuthConfig } from "@/lib/env";
 import {
   createLocalUser,
   LOCAL_LOCKOUT_CEILING_MS,
   LOCAL_LOCKOUT_FLOOR_MS,
   LOCAL_SIGN_IN_FREE_ATTEMPTS,
+  verifyCredentialForUser,
 } from "@/server/local-credentials";
 import { openInstanceMetadataReader } from "@/server/metadata/fields";
 import { ORIGIN } from "./support/auth";
@@ -126,10 +128,35 @@ async function credentialRow(userId: string) {
       failedAttemptCount: localCredentials.failedAttemptCount,
       lockedUntil: localCredentials.lockedUntil,
       lastVerifiedAt: localCredentials.lastVerifiedAt,
+      updatedAt: localCredentials.updatedAt,
     })
     .from(localCredentials)
     .where(eq(localCredentials.userId, userId));
   return row;
+}
+
+/** Locks a credential by writing its row, rather than by spending failed attempts. */
+async function lockCredential(userId: string, failedAttemptCount = 6): Promise<void> {
+  await getDb().update(localCredentials)
+    .set({ failedAttemptCount, lockedUntil: new Date(Date.now() + 10 * 60_000) })
+    .where(eq(localCredentials.userId, userId));
+}
+
+async function approvalCount(userId: string): Promise<number> {
+  return (await getDb().select({ id: signInApprovals.id }).from(signInApprovals)
+    .where(eq(signInApprovals.userId, userId))).length;
+}
+
+/** What a caller can see of an answer: everything except the cookies it carries. */
+async function visibleAnswer(response: Response) {
+  const body = (await response.json()) as { error?: { code?: string; message?: string } };
+  return {
+    status: response.status,
+    code: body.error?.code,
+    message: body.error?.message,
+    cacheControl: response.headers.get("cache-control"),
+    headerNames: [...response.headers.keys()].sort(),
+  };
 }
 
 describe("claiming the instance with a password (ADR-0022 §2)", () => {
@@ -405,12 +432,107 @@ describe("local sign-in (ADR-0023 §4)", () => {
     expect(row.lockedUntil!.getTime()).toBeLessThanOrEqual(Date.now() + LOCAL_LOCKOUT_CEILING_MS);
 
     /* A correct password is refused while the lock holds: knowing the password
-       is not a way out of the backoff, which is the whole point of it. */
+       is not a way out of the backoff. It is refused exactly as a wrong one
+       is, and leaves nothing behind. */
+    const before = await credentialRow(account.id);
     const correct = await signInWith({ email: account.email, password: PASSWORD });
-    expect(correct.status).toBe(429);
-    expect(await errorCode(correct)).toBe("too_many_attempts");
+    expect(correct.status).toBe(401);
+    expect(await errorCode(correct)).toBe("credentials_invalid");
     expect(correct.headers.get("set-cookie")).toBeNull();
-    expect((await credentialRow(account.id)).lastVerifiedAt).toBeNull();
+    expect(await approvalCount(account.id)).toBe(0);
+    expect(await credentialRow(account.id)).toEqual(before);
+    expect(before.lastVerifiedAt).toBeNull();
+  });
+
+  it("answers a wrong password against a locked account as invalid credentials, writing nothing", async () => {
+    const account = await seedLocalUser("locked-wrong", { password: PASSWORD });
+    await lockCredential(account.id);
+    const before = await credentialRow(account.id);
+
+    const response = await signInWith({ email: account.email, password: WRONG_PASSWORD });
+    expect(response.status).toBe(401);
+    expect(await errorCode(response)).toBe("credentials_invalid");
+    expect(await credentialRow(account.id)).toEqual(before);
+  });
+
+  it("answers seven wrong passwords alike for a real account and for an address nobody has", async () => {
+    const account = await seedLocalUser("sevenfold", { password: PASSWORD });
+    await signInWith({ email: "warmup@local.invalid", password: WRONG_PASSWORD });
+
+    const real = [];
+    const unknown = [];
+    for (let attempt = 1; attempt <= 7; attempt += 1) {
+      real.push(await visibleAnswer(await signInWith({ email: account.email, password: WRONG_PASSWORD })));
+    }
+    for (let attempt = 1; attempt <= 7; attempt += 1) {
+      unknown.push(await visibleAnswer(await signInWith({ email: "nobody-here@local.invalid", password: WRONG_PASSWORD })));
+    }
+    expect(real.map((answer) => answer.status)).toEqual(Array(7).fill(401));
+    expect(real).toEqual(unknown);
+  });
+
+  it("spends exactly one derivation on a locked, an unknown and a disabled address", async () => {
+    const locked = await seedLocalUser("spend-locked", { password: PASSWORD });
+    const disabled = await seedLocalUser("spend-disabled", { password: PASSWORD, disabled: true });
+    await lockCredential(locked.id);
+    // The process's decoy is made on its first use; make it before counting.
+    await signInWith({ email: "warmup@local.invalid", password: WRONG_PASSWORD });
+
+    const gateRuns = vi.spyOn(verificationGate, "run");
+    try {
+      for (const email of [locked.email, "stranger@local.invalid", disabled.email]) {
+        gateRuns.mockClear();
+        const response = await signInWith({ email, password: PASSWORD });
+        expect(response.status, email).toBe(401);
+        expect(gateRuns, email).toHaveBeenCalledTimes(1);
+      }
+    } finally {
+      gateRuns.mockRestore();
+    }
+  });
+
+  it("confirms a signed-in user's password as too many attempts, with no derivation, while the credential is locked", async () => {
+    const account = await seedLocalUser("confirming", { password: PASSWORD });
+    await lockCredential(account.id);
+
+    const gateRuns = vi.spyOn(verificationGate, "run");
+    try {
+      expect(await verifyCredentialForUser(account.id, PASSWORD)).toEqual({ outcome: "throttled" });
+      expect(gateRuns).not.toHaveBeenCalled();
+    } finally {
+      gateRuns.mockRestore();
+    }
+  });
+
+  describe("with the verification gate saturated", () => {
+    const held: { release: () => void; done: Promise<unknown> }[] = [];
+
+    afterEach(async () => {
+      for (const task of held) task.release();
+      await Promise.allSettled(held.map((task) => task.done));
+      held.length = 0;
+    });
+
+    it("answers a known, an unknown and a locked address with too many attempts", async () => {
+      const known = await seedLocalUser("saturated-known", { password: PASSWORD });
+      const locked = await seedLocalUser("saturated-locked", { password: PASSWORD });
+      await lockCredential(locked.id);
+      await signInWith({ email: "warmup@local.invalid", password: WRONG_PASSWORD });
+
+      for (let index = 0; index < VERIFICATION_MAX_CONCURRENT + VERIFICATION_MAX_QUEUED; index += 1) {
+        let release!: () => void;
+        const hold = new Promise<void>((resolve) => { release = resolve; });
+        held.push({ release, done: verificationGate.run(() => hold).catch(() => undefined) });
+      }
+      expect(verificationGate.running).toBe(VERIFICATION_MAX_CONCURRENT);
+      expect(verificationGate.waiting).toBe(VERIFICATION_MAX_QUEUED);
+
+      for (const email of [known.email, "stranger@local.invalid", locked.email]) {
+        const response = await signInWith({ email, password: PASSWORD });
+        expect(response.status, email).toBe(429);
+        expect(await errorCode(response), email).toBe("too_many_attempts");
+      }
+    });
   });
 
   it("clears the counter on success and re-hashes a credential made below policy", async () => {

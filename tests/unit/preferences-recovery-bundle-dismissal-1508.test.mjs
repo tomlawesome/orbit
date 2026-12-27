@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { userPreferences } from "../../src/db/schema";
 import { themePreferenceSchema, themePreferenceUpdateSchema } from "../../src/lib/preferences";
+import { SESSION_FIXTURE } from "../../web/src/lib/data/fixtures/workspace.js";
+import { answerWith } from "../../web/src/lib/data/answer-with.js";
 
 /*
  * #1508 (ruling note 72833, §3 and §5): an administrator's dismissal of the
@@ -27,7 +29,7 @@ vi.mock("orbit/server/maintenance", () => ({ assertOutsideMaintenance: mocks.ass
 vi.mock("orbit/server/key-state", () => ({ assertKeyUsable: mocks.assertKeyUsable, noteRefusedSignIn: vi.fn() }));
 vi.mock("orbit/db", () => ({ getDb: mocks.getDb }));
 
-const { PUT } = await import("../../web/src/routes/api/preferences/+server.js");
+const { PUT } = await import("../../src/server/http/routes/preferences.ts");
 const { csrfTokenForSession } = await import("orbit/lib/auth/session");
 
 const config = { appUrl: new URL("https://orbit.example"), sessionSecret: "s".repeat(48) };
@@ -145,10 +147,7 @@ describe("the preference schemas and the table", () => {
 describe("savePreferences carries it", () => {
   /** @type {Array<{ url: string, init: any }>} */
   let calls;
-  const sessionAnswer = {
-    csrfToken: "csrf-fresh",
-    user: { themeId: "dawn", textSize: "standard", emailNotifications: false, pushNotifications: true, labelDays: 120, skyDriver: "warning", planetSize: "importance", importanceOfferDismissed: true },
-  };
+  const sessionAnswer = answerWith(SESSION_FIXTURE, { csrfToken: "csrf-fresh", user: { themeId: "dawn", textSize: "standard", emailNotifications: false, pushNotifications: true, labelDays: 120, skyDriver: "warning", planetSize: "importance", importanceOfferDismissed: true } });
 
   beforeEach(() => {
     vi.resetModules();
