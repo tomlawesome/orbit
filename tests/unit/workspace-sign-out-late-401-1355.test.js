@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { holds, until } from "../../scripts/test-wait.mjs";
+import { SESSION_FIXTURE } from "../../web/src/lib/data/fixtures/workspace.js";
+import { answerWith } from "../../web/src/lib/data/answer-with.js";
 
 /*
  * #1355 (two of the five Lows, spec: the 2026-11-01 note; origin the 2026-10-15
@@ -52,7 +54,7 @@ describe("sign-out and a late 401 (#1355)", () => {
 
   it("3: a 401 that arrives after the sign-out has finished does not send the reader to the login flow", async () => {
     serve({
-      "/api/auth/session": () => reply(200, { csrfToken: "token" }),
+      "/api/auth/session": () => reply(200, answerWith(SESSION_FIXTURE, { csrfToken: "token" })),
       "/api/auth/logout": () => reply(200, { redirectTo: null }),
       "/api/auth/sessions": unauthenticated,
     });
@@ -69,7 +71,7 @@ describe("sign-out and a late 401 (#1355)", () => {
     let answerRead = () => {};
     const lateRead = new Promise((resolve) => { answerRead = resolve; });
     serve({
-      "/api/auth/session": () => reply(200, { csrfToken: "token" }),
+      "/api/auth/session": () => reply(200, answerWith(SESSION_FIXTURE, { csrfToken: "token" })),
       "/api/auth/logout": () => reply(200, { redirectTo: null }),
       "/api/auth/sessions": () => lateRead.then(unauthenticated),
     });
@@ -86,7 +88,7 @@ describe("sign-out and a late 401 (#1355)", () => {
 
   it("4: a page restored from the back/forward cache (pageshow, persisted) lifts the sign-out hold, so a real 401 reaches the login flow", async () => {
     serve({
-      "/api/auth/session": () => reply(200, { csrfToken: "token" }),
+      "/api/auth/session": () => reply(200, answerWith(SESSION_FIXTURE, { csrfToken: "token" })),
       "/api/auth/logout": () => reply(200, { redirectTo: null }),
       "/api/auth/sessions": unauthenticated,
     });

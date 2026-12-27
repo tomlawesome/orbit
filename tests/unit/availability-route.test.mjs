@@ -52,7 +52,7 @@ describe("GET /api/auth/availability", () => {
   it("carries phase: starting straight from getBootPhase (#869)", async () => {
     mocks.getBootPhase.mockReturnValue("starting");
 
-    const { GET } = await import("../../web/src/routes/api/auth/availability/+server.js");
+    const { GET } = await import("../../src/server/http/routes/auth/availability.ts");
     const response = await GET();
     const body = await response.json();
 
@@ -62,7 +62,7 @@ describe("GET /api/auth/availability", () => {
   it("carries phase: running once boot has finished (#869)", async () => {
     mocks.getBootPhase.mockReturnValue("running");
 
-    const { GET } = await import("../../web/src/routes/api/auth/availability/+server.js");
+    const { GET } = await import("../../src/server/http/routes/auth/availability.ts");
     const response = await GET();
     const body = await response.json();
 
@@ -74,7 +74,7 @@ describe("GET /api/auth/availability", () => {
     mocks.getAuthConfig.mockImplementation(() => { throw new Error("auth not configured"); });
     mocks.readPublicContactAddress.mockResolvedValue("ops@example.com");
 
-    const { GET } = await import("../../web/src/routes/api/auth/availability/+server.js");
+    const { GET } = await import("../../src/server/http/routes/auth/availability.ts");
     const response = await GET();
     const body = await response.json();
 
@@ -92,7 +92,7 @@ describe("GET /api/auth/availability", () => {
     mocks.getBootPhase.mockReturnValue("running");
     mocks.getAuthConfig.mockReturnValue({ oidc: { issuer: "https://auth.example/" } });
 
-    const { GET } = await import("../../web/src/routes/api/auth/availability/+server.js");
+    const { GET } = await import("../../src/server/http/routes/auth/availability.ts");
     const response = await GET();
     const body = await response.json();
 
@@ -114,7 +114,7 @@ describe("GET /api/auth/availability", () => {
     mocks.hasAnyLocalCredential.mockResolvedValue(true);
     mocks.secondFactorConfigured.mockReturnValue(true);
 
-    const { GET } = await import("../../web/src/routes/api/auth/availability/+server.js");
+    const { GET } = await import("../../src/server/http/routes/auth/availability.ts");
     const body = await (await GET()).json();
 
     expect(Object.keys(body).sort()).toEqual(["claimed", "configured", "contactAddress", "encryptionKey", "methods", "phase"]);
@@ -130,7 +130,7 @@ describe("GET /api/auth/availability", () => {
     mocks.getBootPhase.mockReturnValue("running");
     mocks.hasAnyLocalCredential.mockResolvedValue(true);
 
-    const { GET } = await import("../../web/src/routes/api/auth/availability/+server.js");
+    const { GET } = await import("../../src/server/http/routes/auth/availability.ts");
     expect((await (await GET()).json()).methods.localAccounts).toBe(true);
 
     mocks.hasAnyLocalCredential.mockRejectedValue(new Error("database away"));
@@ -148,12 +148,12 @@ describe("GET /api/auth/availability", () => {
     mocks.getBootPhase.mockReturnValue("running");
     mocks.secondFactorConfigured.mockReturnValue(true);
 
-    const { GET } = await import("../../web/src/routes/api/auth/availability/+server.js");
+    const { GET } = await import("../../src/server/http/routes/auth/availability.ts");
     expect((await (await GET()).json()).methods.secondFactor).toBe(true);
 
     vi.resetModules();
     mocks.secondFactorConfigured.mockImplementation(() => { throw new Error("unreadable"); });
-    const again = await import("../../web/src/routes/api/auth/availability/+server.js");
+    const again = await import("../../src/server/http/routes/auth/availability.ts");
     expect((await (await again.GET()).json()).methods.secondFactor).toBe(false);
   });
 
@@ -168,7 +168,7 @@ describe("GET /api/auth/availability", () => {
     mocks.getBootPhase.mockReturnValue("running");
     mocks.getKeyState.mockReturnValue({ verdict: "usable", heldKeyId: "a".repeat(24) });
 
-    const { GET } = await import("../../web/src/routes/api/auth/availability/+server.js");
+    const { GET } = await import("../../src/server/http/routes/auth/availability.ts");
     expect((await (await GET()).json()).encryptionKey).toBe("usable");
   });
 
@@ -180,7 +180,7 @@ describe("GET /api/auth/availability", () => {
     mocks.getKeyState.mockReturnValue(verdict);
     mocks.readPublicContactAddress.mockResolvedValue("ops@example.com");
 
-    const { GET } = await import("../../web/src/routes/api/auth/availability/+server.js");
+    const { GET } = await import("../../src/server/http/routes/auth/availability.ts");
     const response = await GET();
     const body = await response.json();
 

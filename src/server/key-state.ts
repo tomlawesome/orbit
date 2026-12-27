@@ -5,7 +5,7 @@
  * The verdict is taken once, at startup, by `probeEncryptionKey()` (called by
  * `registerNode`, after migrations and before any worker), and held in the
  * process the way `bootPhase` is. Every gate reads it with no I/O:
- * `web/src/hooks.server.js` for screens, the `api()` wrapper and
+ * `GET /api/instance/state` for `web/src/hooks.server.js`'s screens, the `api()` wrapper and
  * `createSession` for everything else. A verdict not yet taken (`unknown`) is
  * treated as unusable by every gate, so a gate never fails open.
  *

@@ -1,13 +1,13 @@
 /**
  * The archive slot's core (#1774, ADR-0047): one archive at a time per
- * process, and the first-come queue of those waiting for it. Moved here from
- * web/src/lib/server/archive-slot.js so the document worker's export job can
- * hold it; the web module keeps the request-bound parts (the held-request
+ * process, and the first-come queue of those waiting for it. Taken out of
+ * src/server/http/archive-slot.ts so the document worker's export job can
+ * hold it; that module keeps the request-bound parts (the held-request
  * map, the body watchdog, the upload lanes) and calls this. Behaviour moved,
  * not changed: see that file's header for why the slot exists.
  *
- * The state lives on `globalThis`, as the document worker's does, so the web
- * module and the engine share one holder however the module is loaded.
+ * The state lives on `globalThis`, as the document worker's does, so the
+ * routes and the worker share one holder however the module is loaded.
  */
 
 /** How long a waiter waits for the slot before it gives up (#1792). */

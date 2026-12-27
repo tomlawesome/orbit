@@ -48,7 +48,7 @@ describe("GET /api/about (#1256)", () => {
     mocks.requireSession.mockResolvedValue({ user: { id: "u-1", isInstanceAdmin: false } });
     mocks.getAboutFacts.mockResolvedValue(FACTS);
 
-    const { GET } = await import("../../web/src/routes/api/about/+server.js");
+    const { GET } = await import("../../src/server/http/routes/about.ts");
     const response = await GET(event);
 
     expect(response.status).toBe(200);
@@ -60,7 +60,7 @@ describe("GET /api/about (#1256)", () => {
     const { AuthError } = await import("orbit/lib/auth/errors");
     mocks.requireSession.mockRejectedValue(new AuthError("session_required", "A valid session is required", 401));
 
-    const { GET } = await import("../../web/src/routes/api/about/+server.js");
+    const { GET } = await import("../../src/server/http/routes/about.ts");
     const response = await GET(event);
     const body = await response.json();
 
@@ -73,8 +73,9 @@ describe("GET /api/about (#1256)", () => {
     vi.stubEnv("ORBIT_FIXTURES", "1");
     const { ABOUT_FIXTURE } = await import("../../web/src/lib/data/fixtures/about.js");
 
-    const { GET } = await import("../../web/src/routes/api/about/+server.js");
-    const response = await GET(event);
+    const { GET } = await import("../../src/server/http/routes/about.ts");
+    const { harness } = await import("../../web/src/lib/server/fixture-routes.js");
+    const response = await GET(event, (seen) => harness({ id: "/api/about", method: "GET" }, seen));
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ about: ABOUT_FIXTURE });

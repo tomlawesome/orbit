@@ -17,7 +17,8 @@ describe("item-document-inspection fixture route offers the dropped file's title
 
   it("a file named Service history.pdf gets a title suggestion from its name", async () => {
     vi.stubEnv("ORBIT_FIXTURES", "1");
-    const { POST } = await import("../../web/src/routes/api/households/[householdId]/item-document-inspection/+server.js");
+    const { POST } = await import("../../src/server/http/routes/households/[householdId]/item-document-inspection.ts");
+    const { harness } = await import("../../web/src/lib/server/fixture-routes.js");
     const response = await POST({
       cookies: { get: () => undefined, set: () => {} },
       params: { householdId: "household-id" },
@@ -25,7 +26,7 @@ describe("item-document-inspection fixture route offers the dropped file's title
         method: "POST",
         headers: { "x-orbit-filename": encodeURIComponent("Service history.pdf") },
       }),
-    });
+    }, (seen) => harness({ id: "/api/households/[householdId]/item-document-inspection", method: "POST" }, seen));
     const body = await response.json();
 
     expect(response.status).toBe(200);

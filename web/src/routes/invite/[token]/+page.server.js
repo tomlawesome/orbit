@@ -1,9 +1,10 @@
 import { redirect } from "@sveltejs/kit";
 
-import { readSession } from "orbit/lib/auth/session";
-import { getAuthConfig } from "orbit/lib/env";
-import { inspectInvitation, redeemInvitation } from "orbit/server/invitations";
-import { clearInvitationCookie, setInvitationCookie, setInvitedLandingCookie } from "orbit/server/invitations/cookie";
+import { askEngine, unanswered } from "$lib/server/ask-engine.js";
+
+const SESSION = "/api/auth/session";
+const REDEEM = "/api/invitations/redeem";
+const BEGIN = "/api/invitations/begin";
 
 /**
  * THE LINK IN THE MAIL (#481, steps 3 to 5).
@@ -27,7 +28,7 @@ import { clearInvitationCookie, setInvitationCookie, setInvitedLandingCookie } f
  *   every newcomer gets. What never appears is the household CHOICE — there
  *   is nothing left to choose — so at the point that choice would stand, the
  *   sky moves to the household the invitation named instead, and the dial
- *   arrives exactly as it does for anyone. `setInvitedLandingCookie` is how
+ *   arrives exactly as it does for anyone. The invited-landing cookie is how
  *   the arrival tells this first landing apart from an ordinary return visit,
  *   both of which carry the same `activeHouseholdId` by then; the first-run
  *   tour shows exactly as it would for anyone whose `tour_seen_at` is null.
@@ -35,37 +36,45 @@ import { clearInvitationCookie, setInvitationCookie, setInvitedLandingCookie } f
  * Every other outcome renders this screen with one line and one action. None
  * of them names the household: a spent, withdrawn or misaddressed link tells
  * whoever holds it nothing it did not already know.
+ *
+ * The one place a page view becomes an API write (#1326, ADR-0035 C). The
+ * engine's two routes set and clear the cookies; `fetch` copies them onto this
+ * page's answer.
  */
 export const ssr = true;
 export const prerender = false;
 
-export async function load({ params, cookies }) {
-  const config = getAuthConfig();
-  const token = /** @type {string} */ (params.token);
-  const session = await readSession(cookies, config);
+/** @type {import("./$types").PageServerLoad} */
+export async function load({ params, fetch }) {
+  /** @param {string} path @param {Record<string, string>} [headers] */
+  const post = (path, headers) => askEngine(fetch, path, {
+    method: "POST",
+    headers: { "content-type": "application/json", ...headers },
+    body: JSON.stringify({ token: params.token }),
+  });
 
-  if (session) {
-    /* Spent on arrival, whatever the outcome: a token that survived a failed
-       attempt would be retried by every later sign-in on this browser. */
-    clearInvitationCookie(cookies, config);
-    const outcome = await redeemInvitation(token, {
-      userId: session.user.id,
-      email: session.user.email,
-      sessionId: session.id,
-    });
-    if (outcome.state === "joined" || outcome.state === "already_member") {
-      setInvitedLandingCookie(cookies, config);
-      redirect(303, "/");
+  const session = await askEngine(fetch, SESSION);
+  if (!session.answer && session.status !== 401) throw unanswered(SESSION);
+
+  if (session.answer) {
+    const { status, answer } = await post(REDEEM, { "x-csrf-token": session.answer.csrfToken });
+    if (answer) {
+      if (answer.state === "joined" || answer.state === "already_member") redirect(303, "/");
+      return drawn(answer);
     }
-    return { state: outcome.state, inviterName: outcome.inviterName };
+    /* The session ended in between: this reader is signed out, as below. */
+    if (status !== 401) throw unanswered(REDEEM);
   }
 
-  const seen = await inspectInvitation(token);
-  if (seen.state === "open") {
-    setInvitationCookie(cookies, token, config);
-    /* No returnTo: the cookie is what carries the invitation, and it was set
-       by Orbit after checking the token rather than read off a query string. */
-    redirect(303, "/api/auth/login");
-  }
-  return { state: seen.state, inviterName: seen.inviterName };
+  const { answer } = await post(BEGIN);
+  if (!answer) throw unanswered(BEGIN);
+  /* No returnTo: the cookie is what carries the invitation, and it was set
+     by Orbit after checking the token rather than read off a query string. */
+  if (answer.state === "open") redirect(303, "/api/auth/login");
+  return drawn(answer);
+}
+
+/** @param {import("orbit/lib/contract").InvitationAnswer} answer */
+function drawn({ state, inviterName }) {
+  return { state, inviterName };
 }

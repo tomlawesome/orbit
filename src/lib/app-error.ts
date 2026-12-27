@@ -13,6 +13,23 @@ function isPayloadTooLarge(error: unknown): boolean {
   return typeof error === "object" && error !== null && (error as { status?: unknown }).status === 413;
 }
 
+/**
+ * The one record of a fault Orbit did not raise on purpose, coded and never
+ * the error's text. A refusal or an over-sized body is the request's fault
+ * and is not logged.
+ */
+export function reportUnexpectedError(error: unknown): void {
+  if (error instanceof AppError || isPayloadTooLarge(error)) return;
+  log.error({
+    event: "application.error",
+    state: "degraded",
+    reason: "unexpected_failure",
+    action: "inspect_admin_diagnostics",
+    impact: "application_degraded",
+    detail: operationalErrorDetail(error),
+  });
+}
+
 /** Converts expected API failures into a consistent, non-cacheable response. */
 export function appErrorResponse(error: unknown): Response {
   /* #1405: no usable encryption key. No Retry-After: nothing says when the
@@ -53,14 +70,7 @@ export function appErrorResponse(error: unknown): Response {
       { status: 413, headers: { "Cache-Control": "no-store" } },
     );
   }
-  log.error({
-    event: "application.error",
-    state: "degraded",
-    reason: "unexpected_failure",
-    action: "inspect_admin_diagnostics",
-    impact: "application_degraded",
-    detail: operationalErrorDetail(error),
-  });
+  reportUnexpectedError(error);
   return Response.json(
     { error: { code: "internal_error", message: "Orbit could not complete the request" } },
     { status: 500, headers: { "Cache-Control": "no-store" } },

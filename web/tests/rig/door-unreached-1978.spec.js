@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 import { APP } from "./a11y-support.js";
+import { SIGNED_OUT_FIXTURE } from "../../src/lib/data/fixtures/sign-in.js";
 
 /*
  * #1978: THE DOOR SAYS "ORBIT COULDN'T BE REACHED" WHEN NOTHING ANSWERED.
@@ -35,7 +36,7 @@ test("a server that answers 500 with a page that is not JSON still gets the FAIL
   await page.route("**/api/auth/availability", (route) =>
     route.fulfill({ status: 500, contentType: "text/html", body: "<html><body>Bad gateway</body></html>" }));
   await page.route("**/api/auth/session", (route) =>
-    route.fulfill({ status: 401, contentType: "application/json", body: JSON.stringify({ error: "unauthenticated" }) }));
+    route.fulfill({ status: 401, contentType: "application/json", body: JSON.stringify(SIGNED_OUT_FIXTURE) }));
   await page.goto(`${APP}/login`, { waitUntil: "load" });
 
   await expect(page.locator("body")).toHaveAttribute("data-state", "failed");

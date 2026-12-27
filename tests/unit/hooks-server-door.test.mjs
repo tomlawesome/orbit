@@ -1,4 +1,5 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { withEngine } from "../support/shell-fetch.mjs";
 
 /*
  * #1252: hooks.server.js's `handle`, for route id `/` only.
@@ -24,13 +25,13 @@ const mocks = vi.hoisted(() => ({
   readEffectiveMaintenance: vi.fn(),
 }));
 
-vi.mock("orbit/lib/auth/session", () => ({ readSession: mocks.readSession }));
+vi.mock("orbit/lib/auth/session", async () => (await import("../support/shell-fetch.mjs")).sessionModule(mocks.readSession));
 vi.mock("orbit/lib/env", () => ({ getAuthConfig: mocks.getAuthConfig }));
 vi.mock("orbit/server/workspace-repository", () => ({ hasOnwardHousehold: mocks.hasOnwardHousehold }));
 vi.mock("orbit/server/maintenance", () => ({ readEffectiveMaintenance: mocks.readEffectiveMaintenance }));
 /* #1405: the key gate reads the process's key verdict first; these cases are about
    something else, so the key is usable. */
-vi.mock("orbit/server/key-state", () => ({ getKeyState: () => ({ verdict: "usable", heldKeyId: "a".repeat(24) }) }));
+vi.mock("orbit/server/key-state", () => ({ getKeyState: () => ({ verdict: "usable", heldKeyId: "a".repeat(24) }), assertKeyUsable: () => {} }));
 vi.mock("orbit/lib/logger", () => ({ log: { warn: vi.fn(), info: vi.fn(), error: vi.fn() } }));
 
 /* The real cookie name, off the real helper: secureCookies is false below. */
@@ -42,7 +43,7 @@ const adrift = { user: { id: "user-2", isInstanceAdmin: false }, activeHousehold
 
 /** A request for `/`, with whatever cookies the browser would send. */
 function eventFor(cookies = {}, id = "/") {
-  return {
+  return withEngine({
     route: { id },
     url: new URL(`http://orbit.invalid${id}`),
     /* a GET, so the body-limit step (#1285) that runs first has nothing to hold */
@@ -55,7 +56,7 @@ function eventFor(cookies = {}, id = "/") {
       set: vi.fn(),
       delete: vi.fn(),
     },
-  };
+  });
 }
 
 /* SvelteKit's resolve() tags a rendered 200 page with a weak ETag; the door
@@ -198,6 +199,7 @@ describe("hooks.server handle at `/` (#1252)", () => {
     /* never stored, as every gated screen is since #1264 (neverStored) */
     expect(response.headers.get("cache-control")).toBe("no-store");
     expect(resolve).toHaveBeenCalledTimes(1);
-    expect(event.locals.session).toBe(member);
+    /* the reader the lookup named, whether it is handed on as it is or as the API answers it (#1326) */
+    expect(event.locals.session).toMatchObject({ user: member.user, activeHouseholdId: member.activeHouseholdId });
   }, COLD_IMPORT_TIMEOUT_MS);
 });

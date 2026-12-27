@@ -297,6 +297,9 @@ describe("upgradeMatrixNeeded", () => {
     "src/db/migrations/meta/_journal.json",
     "src/lib/install-orchestrator.ts",
     "src/lib/install-orchestrator/plan.ts",
+    "src/server/archive-slot.ts",
+    "src/server/http/router.ts",
+    "drizzle/0001_init.sql",
   ];
 
   it.each(hits)("is true when %s changed", (path) => {
@@ -313,6 +316,10 @@ describe("upgradeMatrixNeeded", () => {
     "launcher/pin.json",
     "src/db/schema.ts",
     ".gitlab-ci.yml",
+    "src/server.ts",
+    "web/src/server/x.ts",
+    "docs/src/server/x.md",
+    "web/drizzle/x.sql",
   ])("is false when only %s changed", (path) => {
     expect(upgradeMatrixNeeded([path])).toBe(false);
   });
@@ -448,6 +455,20 @@ describe("upgrade-versions.mjs CLI", { timeout: 60_000 }, () => {
 
   it("turns both on for an installer change (LAUNCHER = MATRIX or pin changed)", () => {
     const repo = makeRepo({ tags: releaseTags, after: ["scripts/install.sh"] });
+    const result = run(repo);
+    expect(result.env.ORBIT_UPGRADE_MATRIX).toBe("true");
+    expect(result.env.ORBIT_UPGRADE_LAUNCHER).toBe("true");
+  });
+
+  it("turns both on when only a src/server/ file changed since the newest tag (#2152)", () => {
+    const repo = makeRepo({ tags: releaseTags, after: ["src/server/http/router.ts"] });
+    const result = run(repo);
+    expect(result.env.ORBIT_UPGRADE_MATRIX).toBe("true");
+    expect(result.env.ORBIT_UPGRADE_LAUNCHER).toBe("true");
+  });
+
+  it("turns both on when only a drizzle/ file changed since the newest tag (#2152)", () => {
+    const repo = makeRepo({ tags: releaseTags, after: ["drizzle/0001_init.sql"] });
     const result = run(repo);
     expect(result.env.ORBIT_UPGRADE_MATRIX).toBe("true");
     expect(result.env.ORBIT_UPGRADE_LAUNCHER).toBe("true");
