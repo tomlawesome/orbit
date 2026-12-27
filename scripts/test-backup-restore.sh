@@ -174,6 +174,11 @@ readonly staging_path="/var/lib/orbit/documents/staging/${staging_storage_key}.b
 # does not survive a restore to before it existed.
 readonly credential_user_id="66666666-6666-4666-8666-666666666666"
 readonly credential_setup_token_id="77777777-7777-4777-8777-777777777777"
+# #2172: a password-reset link beside it, whose send_confirmed is false (the
+# setup one takes the column's default, true), so the column's value, not just
+# its existence, is shown to survive.
+readonly credential_reset_token_id="55555555-5555-4555-8555-555555555555"
+readonly credential_reset_token_hash="8080808080808080808080808080808080808080808080808080808080808080"
 readonly credential_identity_id="88888888-8888-4888-8888-888888888888"
 readonly credential_session_id="99999999-9999-4999-8999-999999999999"
 readonly credential_password_hash='$argon2id$v=19$m=19456,t=2,p=1$backuptestsalt$backuptesthashbackuptesthash'
@@ -746,11 +751,13 @@ insert_credential_fixture() {
         values ('\''$1'\'', '\''$2'\'');
       insert into credential_setup_tokens (id, user_id, token_hash, purpose, expires_at)
         values ('\''$3'\'', '\''$1'\'', '\''$4'\'', '\''setup'\'', now() + interval '\''7 days'\'');
+      insert into credential_setup_tokens (id, user_id, token_hash, purpose, send_confirmed, expires_at)
+        values ('\''$8'\'', '\''$1'\'', '\''$9'\'', '\''reset'\'', false, now() + interval '\''1 hour'\'');
       insert into external_identities (id, user_id, issuer, subject)
         values ('\''$5'\'', '\''$1'\'', '\''$6'\'', '\''$7'\'');"' \
     sh "$credential_user_id" "$credential_password_hash" "$credential_setup_token_id" \
     "$credential_setup_token_hash" "$credential_identity_id" "$credential_identity_issuer" \
-    "$credential_identity_subject" >/dev/null
+    "$credential_identity_subject" "$credential_reset_token_id" "$credential_reset_token_hash" >/dev/null
 }
 
 # The opposite fixture: a session for that same user, inserted only *after*
@@ -773,7 +780,7 @@ insert_post_backup_session_fixture() {
 # hash is unchanged, the linked identity survived, and no session created
 # after the backup point exists in the restored database.
 assert_credential_fixture_present() {
-  local stored_hash stored_token_hash stored_subject session_count
+  local stored_hash stored_token_hash stored_subject session_count stored_reset stored_setup_confirmed
 
   stored_hash="$(compose exec -T orbit-db sh -c \
     'psql --username="$POSTGRES_USER" --dbname="$POSTGRES_DB" --tuples-only --no-align --command="select password_hash from local_credentials where user_id = '\''$1'\'';"' \
@@ -786,6 +793,18 @@ assert_credential_fixture_present() {
     sh "$credential_setup_token_id")"
   [[ "$stored_token_hash" == "$credential_setup_token_hash" ]] ||
     fail 'The unconsumed setup token did not survive restore, or was marked consumed.'
+
+  stored_reset="$(compose exec -T orbit-db sh -c \
+    'psql --username="$POSTGRES_USER" --dbname="$POSTGRES_DB" --tuples-only --no-align --command="select purpose || '\''|'\'' || send_confirmed from credential_setup_tokens where id = '\''$1'\'' and token_hash = '\''$2'\'' and consumed_at is null;"' \
+    sh "$credential_reset_token_id" "$credential_reset_token_hash")"
+  [[ "$stored_reset" == 'reset|false' ]] ||
+    fail 'The unused reset link did not survive restore with its purpose and send_confirmed false.'
+
+  stored_setup_confirmed="$(compose exec -T orbit-db sh -c \
+    'psql --username="$POSTGRES_USER" --dbname="$POSTGRES_DB" --tuples-only --no-align --command="select send_confirmed from credential_setup_tokens where id = '\''$1'\'';"' \
+    sh "$credential_setup_token_id")"
+  [[ "$stored_setup_confirmed" == 't' ]] ||
+    fail 'The setup token lost send_confirmed true across restore.'
 
   stored_subject="$(compose exec -T orbit-db sh -c \
     'psql --username="$POSTGRES_USER" --dbname="$POSTGRES_DB" --tuples-only --no-align --command="select subject from external_identities where id = '\''$1'\'';"' \
