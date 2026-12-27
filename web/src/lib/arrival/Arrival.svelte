@@ -43,8 +43,8 @@
    *               the card lands with the drawer already open (#1263, owner
    *               2026-10-06).
    *   onward    · a member. Home is theirs, and the door hands them on to it.
-   *   invited   · #871: a reader whose FIRST look at the session follows
-   *               redeeming an invitation (`isInvitedLanding`). The same
+   *   invited   · #871: a reader who has just redeemed an invitation and
+   *               not yet seen the welcome (`isInvitedLanding`). The same
    *               climb, sky and count as newcomer — the household is real
    *               and theirs is one of the systems discovered — but at the
    *               point the question would stand there is nothing to ask:
@@ -202,10 +202,21 @@
         visibleHouseholds = session.visibleHouseholds ?? [];
         galaxy = labelledSkyOf(visibleHouseholds);
         stage = INVITED;
-        /* Always the full climb, `launchOwed` or not: this landing only ever
-           happens the one time `isInvitedLanding` can be true at all (its own
-           note), so there is no "already arrived, refresh" case for it to
-           answer differently — see enterNewcomer's own note on that case. */
+        /* The welcome has started, so its marker is used up (#1326): until
+           this lands, every read of the session says `justJoined` again.
+           Nothing here waits for it, and one that fails changes nothing on
+           screen; the marker then lapses by itself. `keepalive`, because the
+           flight ends by leaving this page. */
+        fetch("/api/auth/session/landed", {
+          method: "POST",
+          headers: { "x-csrf-token": session.csrfToken },
+          credentials: "same-origin",
+          keepalive: true,
+        }).catch(() => {});
+        /* Always the full climb, `launchOwed` or not: `isInvitedLanding` is
+           true only while the welcome is still to be seen (its own note), so
+           there is no "already arrived, refresh" case for it to answer
+           differently — see enterNewcomer's own note on that case. */
         await enterNewcomer(true);
         return;
       }

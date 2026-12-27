@@ -22,8 +22,9 @@ import { describe, expect, it } from "vitest";
  *    the same redirect reason; it reads a session and the encrypted sender
  *    addresses, so it calls the gate itself too.
  *
- * `openWhileKeyUnusable` names the one route that stays open for a member to
- * leave: sign-out. It appears nowhere else.
+ * `openWhileKeyUnusable` names the three routes that stay open: sign-out, for
+ * a member to leave, and the two public reads that tell a page the key is
+ * unusable (#1326 slice 6). It appears nowhere else.
  *
  * #1326: the handlers move, area by area, from web/src/routes/api into
  * src/server/http/routes, and the wrapper with them (src/server/http/wrap.ts).
@@ -139,9 +140,9 @@ describe("every API route is behind the encryption-key gate (#1405)", () => {
     expect(gateAt).toBeGreaterThan(tryAt);
   });
 
-  it("names openWhileKeyUnusable in exactly one route: sign-out", () => {
-    const using = routes.filter((route) => route.source.includes("openWhileKeyUnusable")).map((route) => route.name);
-    expect(using).toEqual(["auth/logout"]);
+  it("names openWhileKeyUnusable in exactly three routes: sign-out and the two public reads", () => {
+    const using = routes.filter((route) => route.source.includes("openWhileKeyUnusable")).map((route) => route.name).sort();
+    expect(using).toEqual(["auth/logout", "instance/state", "maintenance"]);
   });
 
   it("has the wrapper itself open the gate", () => {

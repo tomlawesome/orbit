@@ -93,7 +93,8 @@ sets a cookie. While the "you just joined" marker is present it reports
 `POST /api/auth/session/landed` once it has started the welcome. If that call
 fails the welcome can play again until the marker expires after two minutes;
 it can no longer be lost. The answer also carries `hasHousehold` for a session
-with no active household, so the front door decides from one read.
+with no active household (null when the lookup failed, so no page takes a fault
+for "no household"), so the front door decides from one read.
 
 **C. Invitation and approval pages.** Three routes, each taking its token in
 the body: `POST /api/invitations/begin` (signed out; looks the invitation up

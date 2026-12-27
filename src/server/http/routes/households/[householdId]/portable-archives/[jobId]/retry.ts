@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { documentJobStatus } from "@/db/schema";
 import { requireRecentAuthentication } from "@/lib/auth/recent-auth";
 import { notifyExportWorker } from "@/server/document-maintenance/export-jobs";
 import { requirePortableArchiveAccess, retryPortableArchiveExport } from "@/server/portable-archive-repository";
@@ -7,7 +8,7 @@ import { json } from "@/server/http/json";
 import { write } from "@/server/http/wrap";
 
 const requestSchema = z.object({
-  expectedStatus: z.enum(["pending", "processing", "retry", "completed", "failed", "cancelled"]),
+  expectedStatus: z.enum(documentJobStatus.enumValues),
   /** As the start: the caller's own current password, when they have one (ADR-0023 §5). */
   currentPassword: z.string().optional(),
 });

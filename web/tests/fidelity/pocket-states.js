@@ -13,6 +13,8 @@
 import { finiteMotionSettled } from "./finite-motion.js";
 import { turnTourOn } from "./tour-switch.js";
 import { MAIL_SETUP_MAILBOX, MAIL_SETUP_NO_MAILBOX, MAIL_SETUP_SCENES } from "./mail-setup-scenes.js";
+import { AVAILABILITY_FIXTURES, HEALTH_FIXTURES, SIGNED_OUT_FIXTURE } from "../../src/lib/data/fixtures/sign-in.js";
+import { answerWith } from "../../src/lib/data/answer-with.js";
 
 /* Same app the fidelity gate photographs (playwright.config.js webServer). */
 export const APP = process.env.FIDELITY_APP ?? "http://127.0.0.1:4173";
@@ -1011,10 +1013,10 @@ function devalue(root) {
 }
 
 const DOOR_LAYOUT = { type: "data", data: [{ fixtures: 1, isAdmin: 2 }, true, false], uses: {} };
-const HEALTHY = { configured: true, phase: "running", contactAddress: null };
-const MIXED_DOOR = { ...HEALTHY, claimed: true, methods: { local: true, oidc: true, localAccounts: true } };
-const LOCAL_DOOR = { ...HEALTHY, claimed: true, methods: { local: true, oidc: false, localAccounts: true } };
-const UNCLAIMED_DOOR = { ...HEALTHY, claimed: false, methods: { local: true, oidc: true } };
+const HEALTHY = AVAILABILITY_FIXTURES.provider;
+const MIXED_DOOR = AVAILABILITY_FIXTURES.mixed;
+const LOCAL_DOOR = AVAILABILITY_FIXTURES.local;
+const UNCLAIMED_DOOR = AVAILABILITY_FIXTURES.unclaimed;
 const APPROVAL = {
   instance: "Harlow Home", device: "Firefox on a Mac", where: "near Leeds, United Kingdom",
   requestedAt: "25 Sep 2026, 21:14 UTC", expiresAt: "25 Sep 2026, 21:29 UTC",
@@ -1025,10 +1027,10 @@ const APPROVAL = {
  * @param {{ availability?: unknown, signedOut?: boolean }} [options]
  */
 async function doorAnswers(page, { availability = HEALTHY, signedOut = true } = {}) {
-  await page.route("**/api/health", (route) => answer(route, 200, { status: "ready" }));
+  await page.route("**/api/health", (route) => answer(route, 200, HEALTH_FIXTURES.ready));
   if (availability === null) await page.route("**/api/auth/availability", (route) => route.fulfill({ status: 500, body: "" }));
   else await page.route("**/api/auth/availability", (route) => answer(route, 200, availability));
-  if (signedOut) await page.route("**/api/auth/session", (route) => answer(route, 401, { error: "unauthenticated" }));
+  if (signedOut) await page.route("**/api/auth/session", (route) => answer(route, 401, SIGNED_OUT_FIXTURE));
 }
 
 /**
@@ -1129,12 +1131,12 @@ export const DOOR_STATES = [
     await page.waitForSelector("#idname");
   } },
   { name: "/login (sign-in not set up)", slug: "login", state: "unconfigured", reach: async (page) => {
-    await doorAnswers(page, { availability: { configured: false, phase: "running", contactAddress: null } });
+    await doorAnswers(page, { availability: AVAILABILITY_FIXTURES.closed });
     await page.goto(`${APP}/login`, { waitUntil: "load" });
     await page.waitForFunction(() => document.body.dataset.state === "unconfigured");
   } },
   { name: "/login (waking up)", slug: "login", state: "starting", reach: async (page) => {
-    await doorAnswers(page, { availability: { configured: true, phase: "starting", contactAddress: null } });
+    await doorAnswers(page, { availability: answerWith(HEALTHY, { phase: "starting" }) });
     await page.goto(`${APP}/login`, { waitUntil: "load" });
     await page.waitForFunction(() => document.body.dataset.state === "starting");
   } },
@@ -1216,8 +1218,8 @@ export const DOOR_STATES = [
     reach: async (page) => {
     await doorAnswers(page, { availability: LOCAL_DOOR, signedOut: false });
     await page.route("**/api/auth/session", (route) => answer(route, 200, {
-      authenticated: true,
-      csrfToken: "fixture-csrf-token",
+      // own-answer: the first answer after an invitation (justJoined, visibleHouseholds), which the stored answer never has
+      authenticated: true, csrfToken: "fixture-csrf-token",
       user: { id: "u-fixture", displayName: "Ned Harlow", email: "ned@harlow.example" },
       activeHouseholdId: "hh-harlow-1",
       expiresAt: "2099-01-01T00:00:00.000Z",

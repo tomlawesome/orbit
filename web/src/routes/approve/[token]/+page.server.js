@@ -1,5 +1,6 @@
-import { readSignInApproval } from "orbit/server/sign-in-approvals";
-import { formatApprovalMoment } from "orbit/server/sign-in-approvals/mail";
+import { askEngine, unanswered } from "$lib/server/ask-engine.js";
+
+const VIEW = "/api/auth/approve/view";
 
 /**
  * THE APPROVAL LINK (#1033, ADR-0027 §4).
@@ -30,25 +31,17 @@ export const ssr = true;
 export const prerender = false;
 
 /** @type {import("./$types").PageServerLoad} */
-export async function load({ params }) {
-  const request = await readSignInApproval(params.token);
-  return {
-    token: params.token,
-    /* The moments are rendered here, by the function the MAIL renders them
-       with, rather than formatted again in the browser. The reader is holding
-       the mail while they look at this screen: the two have to say the same
-       words, and one function is the only way to keep them saying it. A local
-       clock would also put a different time in front of every reader of the
-       same request, which is the opposite of what a fixed UTC moment is for. */
-    request: request
-      ? {
-        instance: request.instance,
-        device: request.device,
-        where: request.where,
-        requestedAt: formatApprovalMoment(request.requestedAt),
-        expiresAt: formatApprovalMoment(request.expiresAt),
-        state: request.state,
-      }
-      : null,
-  };
+export async function load({ params, fetch }) {
+  /* A POST that writes nothing: the token travels in its body, not in an address. */
+  const { answer } = await askEngine(fetch, VIEW, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ token: params.token }),
+  });
+  if (!answer) throw unanswered(VIEW);
+  /* Both moments come worded by the function the MAIL words them with, and are
+     never formatted again here: the reader is holding the mail while they look
+     at this screen, and the two have to say the same words. */
+  const { request } = /** @type {import("orbit/lib/contract").ApprovalView} */ (answer);
+  return { token: params.token, request };
 }

@@ -6,6 +6,7 @@ import { getKeyState } from "@/server/key-state";
 import { hasAnyLocalCredential } from "@/server/local-credentials";
 import { secondFactorConfigured } from "@/server/sign-in-approvals";
 import { json } from "@/server/http/json";
+import type { AvailabilityAnswer } from "@/server/http/types";
 
 /**
  * Whether the signed-out sign-in door may offer to sign in, and where to say
@@ -113,7 +114,7 @@ export async function GET() {
       phase,
       encryptionKey,
       contactAddress,
-    },
+    } satisfies AvailabilityAnswer,
     { headers: { "cache-control": "no-store" } },
   );
 }

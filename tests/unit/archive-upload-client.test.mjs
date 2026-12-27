@@ -2,6 +2,8 @@ import { mkdtempSync, openAsBlob, readFileSync, rmSync, truncateSync, writeFileS
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SESSION_FIXTURE } from "../../web/src/lib/data/fixtures/workspace.js";
+import { answerWith } from "../../web/src/lib/data/answer-with.js";
 
 /*
  * The browser sends the chosen archive file as it sits on disk (#1566, plan
@@ -47,7 +49,7 @@ beforeEach(() => {
   calls = [];
   vi.stubGlobal("fetch", vi.fn(async (url, init = {}) => {
     calls.push({ url: String(url), init });
-    if (String(url) === "/api/auth/session") return Response.json({ csrfToken: "csrf-token-1566" });
+    if (String(url) === "/api/auth/session") return Response.json(answerWith(SESSION_FIXTURE, { csrfToken: "csrf-token-1566" }));
     if (String(url).endsWith("/preview")) return Response.json({ preview: { householdName: "Home", items: 1 } });
     if (String(url).endsWith("/import")) return Response.json({ importedItems: 1, documentsExcluded: 0 });
     return Response.json({ archive: { id: "archive-1" } });

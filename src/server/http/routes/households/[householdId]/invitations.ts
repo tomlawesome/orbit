@@ -4,6 +4,7 @@ import {
   sendHouseholdInvitation,
   withdrawHouseholdInvitation,
 } from "@/server/invitations";
+import { INVITATION_ADDRESS_MAX, INVITATION_ADDRESS_MIN } from "@/server/invitations/token";
 import { json } from "@/server/http/json";
 import { read, write } from "@/server/http/wrap";
 
@@ -23,7 +24,7 @@ import { read, write } from "@/server/http/wrap";
  * No response, on any of the three, carries the token.
  */
 
-const sendSchema = z.object({ email: z.string().min(3).max(320) });
+const sendSchema = z.object({ email: z.string().min(INVITATION_ADDRESS_MIN).max(INVITATION_ADDRESS_MAX) });
 const withdrawSchema = z.object({ invitationId: z.uuid() });
 
 export const GET = read(

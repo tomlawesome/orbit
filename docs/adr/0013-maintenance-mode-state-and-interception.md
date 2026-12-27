@@ -418,7 +418,8 @@ stay open. The page gate in `web/src/hooks.server.js` answers every other
 screen with the `/maintenance` screen at the URL asked for, 503, `no-store`,
 no `Retry-After`, before the session or the operator state is read; the API
 gate is in the `api()` wrapper, with `openWhileKeyUnusable` on sign-out alone
-and the two unwrapped routes (the provider callback and the mail-relay
+(since #1326 also on `/api/instance/state` and `/api/maintenance`, the two
+public reads that say the instance is closed) and the two unwrapped routes (the provider callback and the mail-relay
 verification link) calling `assertKeyUsable()` themselves
 (`tests/unit/api-key-gate-coverage.test.mjs` holds the list). The key is
 decided first: with both active, the key screen and

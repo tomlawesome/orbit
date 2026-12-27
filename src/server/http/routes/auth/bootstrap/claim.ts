@@ -9,6 +9,7 @@ import { AuthError } from "@/lib/auth/errors";
 import { authErrorResponse } from "@/lib/auth/http";
 import { assertSameOrigin } from "@/lib/auth/session";
 import { getAuthConfig } from "@/lib/env";
+import { readLenientJson } from "@/server/http/body";
 import { api } from "@/server/http/wrap";
 
 /**
@@ -43,17 +44,9 @@ export const POST = api(
       );
     }
 
-    let claim = "";
-    try {
-      const body = await event.request.json();
-      if (body && typeof body === "object" && typeof (body as { claim?: unknown }).claim === "string") {
-        claim = (body as { claim: string }).claim;
-      }
-    } catch {
-      // A malformed body is a wrong code, answered exactly like one.
-    }
-
-    const verdict = await verifyClaim(claim);
+    // A malformed body is a wrong code, answered exactly like one.
+    const { claim } = await readLenientJson(event.request);
+    const verdict = await verifyClaim(typeof claim === "string" ? claim : "");
     if (!verdict.accepted) {
       throw new AuthError("bootstrap_invalid", "That claim code is not valid", 403);
     }

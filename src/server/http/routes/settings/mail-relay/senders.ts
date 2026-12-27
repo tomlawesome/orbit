@@ -1,7 +1,17 @@
 import { relaySendersOf } from "@/server/mail-in/relay-settings";
-import { addSenderAddress } from "@/server/mail-in/sender-addresses";
+import { addSenderAddress, listSenderAddresses } from "@/server/mail-in/sender-addresses";
 import { json } from "@/server/http/json";
-import { write } from "@/server/http/wrap";
+import { read, write } from "@/server/http/wrap";
+
+/**
+ * The signed-in member's own sending addresses (#1326), in the shape and order
+ * the POST below answers. A pure read, unlike `GET /api/settings/mail-relay`,
+ * which makes the member's relay address: the page a mailed check link lands on
+ * asks this one, so following a link makes nothing. The session alone names the
+ * member. `no-store`: addresses are personal data.
+ */
+export const GET = read(async (_event, session) =>
+  json({ senders: relaySendersOf(await listSenderAddresses(session.user.id)) }, { headers: { "cache-control": "no-store" } }));
 
 /**
  * Adds a further sending address to the signed-in member's own list (#1650,

@@ -3231,6 +3231,8 @@ describe("upgrade cells on merge requests into dev (#1752)", () => {
     "^src\\/db\\/migrations\\/": "src/db/migrations/0001_init.sql",
     "^src\\/lib\\/install-orchestrator\\.ts$": "src/lib/install-orchestrator.ts",
     "^src\\/lib\\/install-orchestrator\\/": "src/lib/install-orchestrator/steps.ts",
+    "^src\\/server\\/": "src/server/http/router.ts",
+    "^drizzle\\/": "drizzle/0001_init.sql",
   };
   // What the gate watches, through its exported updateRelevant (its installer-script set is private).
   const GATE_SAMPLES = [
@@ -3297,6 +3299,10 @@ describe("upgrade cells on merge requests into dev (#1752)", () => {
 
   it("no drift: every script path is matched by a YAML glob, and every YAML glob by a script path", async () => {
     expect(driftOf(anchorGlobs(), await loadScripts())).toEqual([]);
+  });
+
+  it("the YAML list covers a server file, which changes what answers an update (#2152)", () => {
+    expect(globMatches(anchorGlobs(), "src/server/http/router.ts")).toBe(true);
   });
 
   it("drift check, script side: dropping the YAML glob for scripts/install.sh or the launcher pin is reported", async () => {

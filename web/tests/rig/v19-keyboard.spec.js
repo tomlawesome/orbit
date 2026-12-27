@@ -12,6 +12,7 @@ import {
   uncheckedRadiosOf,
 } from "../../../tests/e2e/support/keyboard";
 import { APP, door, onPhone, rememberWrites, RIG_EXPECT_MS, signedIn } from "./a11y-support.js";
+import { SIGNED_OUT_FIXTURE } from "../../src/lib/data/fixtures/sign-in.js";
 
 /** How long a sign-in redirect or the save control may take to be ready; value unchanged by #2039, its own reason not recorded. */
 const KEYBOARD_STEP_MS = 10_000;
@@ -444,7 +445,7 @@ test("sign out: the one-press control ends the session by keyboard alone", async
     return route.fulfill({ json: { redirectTo: null } });
   });
   await page.route("**/api/auth/session", (route) =>
-    revoked ? route.fulfill({ status: 401, json: { error: "unauthenticated" } }) : route.fallback());
+    revoked ? route.fulfill({ status: 401, json: SIGNED_OUT_FIXTURE }) : route.fallback());
   await arriveAtHome(page);
   await tabTo(page, { selector: "button.orb" }, { screen: "home" });
   await page.keyboard.press("Enter");
@@ -474,7 +475,7 @@ test("sign out: home passes the provider's logout address from the answer on to 
     return route.fulfill({ json: { redirectTo: PROVIDER } });
   });
   await page.route("**/api/auth/session", (route) =>
-    revoked ? route.fulfill({ status: 401, json: { error: "unauthenticated" } }) : route.fallback());
+    revoked ? route.fulfill({ status: 401, json: SIGNED_OUT_FIXTURE }) : route.fallback());
   await page.route(PROVIDER, (route) =>
     route.fulfill({ status: 200, contentType: "text/html", body: "<!doctype html><title>provider</title><p>signed out at the provider</p>" }));
   await arriveAtHome(page);

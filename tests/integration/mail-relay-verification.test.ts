@@ -623,10 +623,15 @@ describe("the check link lands on its own screen (#2077)", () => {
 });
 
 describe("the landing reads the signed-in member's own rows only (#2077)", () => {
-  const eventFor = (userId: string, search: string, displayName = "Ned Harlow") => ({
-    url: new URL(`http://127.0.0.1:3000/settings/mail/checked${search}`),
-    locals: { session: { user: { id: userId, displayName } } },
-  });
+  /* The page's `fetch` (#1326): the engine's own route, asked with the member's cookie. */
+  const eventFor = async (userId: string, search: string, displayName = "Ned Harlow") => {
+    const member = await fixture.session("member");
+    return {
+      url: new URL(`http://127.0.0.1:3000/settings/mail/checked${search}`),
+      locals: { session: { user: { id: userId, displayName } } },
+      fetch: async (path: string) => callRouteForSession((await loadRoute(path.replace(/^\/api\//u, ""))).GET, member, { url: `http://127.0.0.1:3000${path}` }),
+    };
+  };
 
   async function checkedRow(role: "member" | "owner") {
     const session = await fixture.session(role);
@@ -640,7 +645,7 @@ describe("the landing reads the signed-in member's own rows only (#2077)", () =>
   it("shows the checked address and the count for the member's own checked row", async () => {
     const rowId = await checkedRow("member");
 
-    const data = await (await landingLoad())(eventFor(fixture.users.member.id, `?id=${rowId}&released=2`));
+    const data = await (await landingLoad())(await eventFor(fixture.users.member.id, `?id=${rowId}&released=2`));
 
     expect(data).toMatchObject({ state: "checked", address: fixture.users.member.email, released: 2 });
   });
@@ -648,7 +653,7 @@ describe("the landing reads the signed-in member's own rows only (#2077)", () =>
   it("reads a count that is not a number as 0", async () => {
     const rowId = await checkedRow("member");
 
-    const data = await (await landingLoad())(eventFor(fixture.users.member.id, `?id=${rowId}&released=lots`));
+    const data = await (await landingLoad())(await eventFor(fixture.users.member.id, `?id=${rowId}&released=lots`));
 
     expect(data).toMatchObject({ state: "checked", released: 0 });
   });
@@ -656,7 +661,7 @@ describe("the landing reads the signed-in member's own rows only (#2077)", () =>
   it("shows the not-valid screen for another member's row id, and never names that address or id", async () => {
     const ownersRow = await checkedRow("owner");
 
-    const data = await (await landingLoad())(eventFor(fixture.users.member.id, `?id=${ownersRow}&released=1`));
+    const data = await (await landingLoad())(await eventFor(fixture.users.member.id, `?id=${ownersRow}&released=1`));
 
     expect(data).toMatchObject({ state: "invalid", address: null, released: 0 });
     const said = JSON.stringify(data);
@@ -672,7 +677,7 @@ describe("the landing reads the signed-in member's own rows only (#2077)", () =>
   ])("shows the not-valid screen for %s", async (_name, search) => {
     await checkedRow("member");
 
-    const data = await (await landingLoad())(eventFor(fixture.users.member.id, search));
+    const data = await (await landingLoad())(await eventFor(fixture.users.member.id, search));
 
     expect(data).toMatchObject({ state: "invalid", address: null, released: 0 });
   });
@@ -682,14 +687,14 @@ describe("the landing reads the signed-in member's own rows only (#2077)", () =>
     expect((await send(session)).status).toBe(202);
     const [row] = await rowsOf(fixture.users.member.id);
 
-    const data = await (await landingLoad())(eventFor(fixture.users.member.id, `?id=${row.id}&released=0`));
+    const data = await (await landingLoad())(await eventFor(fixture.users.member.id, `?id=${row.id}&released=0`));
 
     expect(data).toMatchObject({ state: "invalid", address: null });
     expect(JSON.stringify(data)).not.toContain(fixture.users.member.email);
   });
 
   it("says the signed-in member's name to the not-valid screen", async () => {
-    const data = await (await landingLoad())(eventFor(fixture.users.member.id, "", "Ned Harlow"));
+    const data = await (await landingLoad())(await eventFor(fixture.users.member.id, "", "Ned Harlow"));
 
     expect(data.displayName).toBe("Ned Harlow");
   });

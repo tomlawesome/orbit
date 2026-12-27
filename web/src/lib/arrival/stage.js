@@ -65,15 +65,15 @@ export function arrivalStageOf(workspace) {
  * Both carry `session.activeHouseholdId` — a member of ten years and a reader
  * who redeemed an invitation ninety seconds ago answer that question
  * identically, because #481's redemption sets it the same way ONWARD already
- * reads. The one-shot `justJoined` is the whole of the difference:
- * `GET /api/auth/session` sets it only immediately after
- * `readAndClearInvitedLandingCookie` finds the cookie
- * `/invite/[token]/+page.server.js` set in the same response as its redirect
- * — present on the very next read, gone on the one after that. So this can
- * never fire for an ordinary returning member, who was never issued that
- * cookie in the first place, and it cannot fire twice for the reader who was:
- * a refresh, a bookmark, a Back all find it already spent, and land ONWARD
- * like anyone else who belongs there.
+ * reads. `justJoined` is the whole of the difference: `GET /api/auth/session`
+ * answers it on every read while the invited-landing cookie is there, which
+ * `POST /api/invitations/redeem` set as the invitation was taken up.
+ * Arrival.svelte clears that cookie with `POST /api/auth/session/landed` as
+ * the welcome starts (#1326). So this can never fire for an ordinary returning
+ * member, who was never issued that cookie in the first place, and for the
+ * reader who was, a refresh, a bookmark or a Back afterwards lands ONWARD like
+ * anyone else who belongs there. Only when that POST fails can the welcome
+ * play again, until the cookie lapses after two minutes.
  *
  * Deliberately not folded into `arrivalStageOf`: that function decides off
  * `GET /api/workspace` alone, and a reader who is INVITED already has a

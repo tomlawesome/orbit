@@ -1,6 +1,8 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SESSION_FIXTURE } from "../../web/src/lib/data/fixtures/workspace.js";
+import { answerWith } from "../../web/src/lib/data/answer-with.js";
 
 /*
  * `approveWithOperation` (#1343): the one place a mail-in receipt is approved
@@ -37,7 +39,7 @@ beforeEach(() => {
   reviewStatuses = [];
   vi.stubGlobal("fetch", vi.fn(async (/** @type {string} */ url, /** @type {RequestInit} */ init) => {
     if (String(url).includes("/api/auth/session")) {
-      return new Response(JSON.stringify({ user: { id: "u1" }, csrfToken: "token" }), { status: 200, headers: { "content-type": "application/json" } });
+      return new Response(JSON.stringify(answerWith(SESSION_FIXTURE, { csrfToken: "token" })), { status: 200, headers: { "content-type": "application/json" } });
     }
     // Approving reads the receipt's review first (and files an unassigned
     // receipt under the household with a PUT); only the approval itself

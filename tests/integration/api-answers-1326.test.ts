@@ -26,7 +26,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { until } from "../../scripts/test-wait.mjs";
-import { ADMIN_ROUTES, ask, CALLERS, HOUSEHOLD_ROUTES, householdProbes, LOST_VERSION_HEADER, memberProbeName, PLACEHOLDERS, PROBES, SEQUENCE, SIGN_IN_ROUTES, SIGN_IN_SEQUENCE, signInProbes, strayIds, untilBooted, UPLOAD_ROUTES, UPLOAD_SEQUENCE, uploadProbes, VARIES, type Answer, type Given, type Probe, type Recording, type Session, type Sessions } from "./support/api-answers";
+import { ADMIN_ROUTES, ask, CALLERS, CHANGED_ON_PURPOSE, HOUSEHOLD_ROUTES, householdProbes, LOST_VERSION_HEADER, memberProbeName, PLACEHOLDERS, PROBES, SEQUENCE, SIGN_IN_ROUTES, SIGN_IN_SEQUENCE, signInProbes, strayIds, untilBooted, UPLOAD_ROUTES, UPLOAD_SEQUENCE, uploadProbes, VARIES, withoutTheChange, type Answer, type Given, type Probe, type Recording, type Session, type Sessions } from "./support/api-answers";
 import { and, eq, isNotNull } from "drizzle-orm";
 import { closeDatabase, getDb } from "../../src/db";
 import { documents, localCredentials, sessions as sessionRows, users } from "../../src/db/schema";
@@ -1329,10 +1329,47 @@ describe.skipIf(recordTo)("the API answers what it answered before its handlers 
     expect(stray).toEqual([]);
   });
 
+  /* From the recording alone, slice 6a: the list of answers changed on purpose. */
+  it("lists as changed every signed-in session answer, and no other", () => {
+    const signedIn = (recording?.answers ?? []).filter(({ probe, answer }) => probe.path === "/api/auth/session" && answer.status === 200).map(({ probe }) => probe.name);
+    expect([...CHANGED_ON_PURPOSE.keys()].sort()).toEqual(signedIn.sort());
+  });
+
+  it("holds a listed answer to its exact change: the change missing, or anything beside it, fails", () => {
+    for (const [name, change] of CHANGED_ON_PURPOSE) {
+      const recorded = answerOf(recording, name);
+      expect(recorded, name).toBeDefined();
+      if (!recorded) continue;
+      const { "set-cookie": cleared, ...kept } = recorded.headers;
+      const changed = (extra: object = {}): Answer => {
+        const body = JSON.stringify({ ...(JSON.parse(recorded.body) as object), hasHousehold: change.hasHousehold, ...extra });
+        const grown = Buffer.byteLength(body) - Buffer.byteLength(recorded.body);
+        return { ...recorded, headers: { ...kept, "content-length": String(Number(recorded.headers["content-length"]) + grown) }, body };
+      };
+      expect(cleared !== undefined, name).toBe(change.keepsLandingCookie === true);
+      expect(withoutTheChange(change, changed()), name).toEqual(recorded);
+      expect(() => withoutTheChange(change, recorded), name).toThrow("hasHousehold");
+      expect(() => withoutTheChange(change, changed({ hasHousehold: !change.hasHousehold })), name).toThrow("hasHousehold");
+      expect(withoutTheChange(change, changed({ another: 1 })), name).not.toEqual(recorded);
+      const withCookie = changed();
+      withCookie.headers["set-cookie"] = ["orbit-invited=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax"];
+      if (change.keepsLandingCookie) expect(() => withoutTheChange(change, withCookie), name).toThrow("still sets a cookie");
+      else expect(withoutTheChange(change, withCookie), name).not.toEqual(recorded);
+    }
+  });
+
+  it("asked the senders path by POST alone, so its new GET changes no recorded answer", () => {
+    const asked = (recording?.answers ?? []).filter(({ probe }) => probe.path.split("?")[0] === "/api/settings/mail-relay/senders");
+    expect(asked.map(({ probe }) => probe.method)).toEqual(["POST", "POST", "POST", "POST"]);
+    expect(asked.filter(({ answer }) => answer.headers.allow !== undefined)).toEqual([]);
+  });
+
   const replay = async (name: string, probe: Probe): Promise<void> => {
     const expected = recording?.answers.find((one) => one.probe.name === name)?.answer;
     expect(expected, "no recorded answer").toBeDefined();
     const answer = await ask(origin, probe, sessions);
+    const change = CHANGED_ON_PURPOSE.get(name);
+    if (change) return expect(withoutTheChange(change, answer)).toEqual(expected);
     if (LOCKED_SIGN_INS.has(name)) {
       expect(expected?.status, "the recording keeps the old answer").toBe(429);
       return expect(answer).toEqual(answerOf(recording, "lock: a wrong password, 6 of 7, the account"));

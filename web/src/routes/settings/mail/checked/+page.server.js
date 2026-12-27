@@ -1,4 +1,6 @@
-import { listSenderAddresses } from "orbit/server/mail-in/sender-addresses";
+import { askEngine, unanswered } from "$lib/server/ask-engine.js";
+
+const SENDERS = "/api/settings/mail-relay/senders";
 
 /**
  * THE CHECK'S LANDING (#2077).
@@ -27,18 +29,23 @@ function countOf(raw) {
 }
 
 /** @type {import("./$types").PageServerLoad} */
-export async function load({ url, locals }) {
+export async function load({ url, locals, fetch }) {
   const user = locals.session?.user;
   const displayName = user?.displayName ?? "";
   const invalid = { state: /** @type {const} */ ("invalid"), address: null, released: 0, displayName };
   const id = url.searchParams.get("id");
   if (!user || !id) return invalid;
-  const rows = await listSenderAddresses(user.id);
-  const row = rows.find((one) => one.id === id && one.verified && one.address);
+  const { status, answer } = await askEngine(fetch, SENDERS);
+  /* The session ended in between: nobody's rows, so the not-valid screen. */
+  if (status === 401) return invalid;
+  if (!answer) throw unanswered(SENDERS);
+  /** @type {{ id: string, address: string | null, verified: boolean }[]} */
+  const senders = answer.senders;
+  const row = senders.find((one) => one.id === id && one.verified && one.address);
   if (!row) return invalid;
   return {
     state: /** @type {const} */ ("checked"),
-    address: /** @type {string} */ (row.address),
+    address: row.address,
     released: countOf(url.searchParams.get("released")),
     displayName,
   };

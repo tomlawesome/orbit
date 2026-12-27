@@ -1292,6 +1292,64 @@ export const LOST_VERSION_HEADER = {
   ]),
 };
 
+/**
+ * The answers slice 6a changes on purpose, by the probe that shows each. The
+ * recording is not taken again: the replay takes the listed difference out of
+ * the new answer, which fails if it is not there, and then holds the rest to
+ * the recording byte for byte.
+ *
+ * - `hasHousehold`: every signed-in answer of GET /api/auth/session gains this
+ *   one field, so that a page can ask what the engine's `hasOnwardHousehold`
+ *   answers today. True for the owner and the member (their membership), for
+ *   the administrators (the instance has a household) and where a household is
+ *   active; false for the account and the newcomer, who are nobody's members.
+ * - `keepsLandingCookie`: the read used to clear the invited-landing cookie,
+ *   so a second tab lost the welcome. Now only POST /api/auth/session/landed
+ *   clears it.
+ *
+ * GET /api/settings/mail-relay/senders changes too (it was a 405, and `Allow`
+ * gains GET and HEAD), but the recording has no probe that shows it: it asked
+ * that path by POST only. tests/unit/engine-http-arrival-routes-1326.test.mjs
+ * holds that change, and the replay's test holds that there is no such probe.
+ */
+export type ChangedOnPurpose = { hasHousehold: boolean; keepsLandingCookie?: true };
+export const CHANGED_ON_PURPOSE: ReadonlyMap<string, ChangedOnPurpose> = new Map<string, ChangedOnPurpose>([
+  ["GET /api/auth/session, as the owner", { hasHousehold: true }],
+  ["GET /api/auth/session, as a member", { hasHousehold: true }],
+  ["GET /api/auth/session, as an administrator", { hasHousehold: true }],
+  ["GET /api/auth/session, the first administrator", { hasHousehold: true }],
+  ["the invited landing, read once and cleared", { hasHousehold: true, keepsLandingCookie: true }],
+  ["GET /api/auth/session, the account, session 1", { hasHousehold: false }],
+  ["GET /api/auth/session, the account, session 2", { hasHousehold: false }],
+  ["GET /api/auth/session, the account, session 3", { hasHousehold: false }],
+  ["GET /api/auth/session, the account, session 4", { hasHousehold: false }],
+  ["GET /api/auth/session, the account, session 5", { hasHousehold: false }],
+  ["GET /api/auth/session, the account, session 6", { hasHousehold: false }],
+  ["GET /api/auth/session, the account, session 8", { hasHousehold: false }],
+  ["GET /api/auth/session, the account, session 9", { hasHousehold: false }],
+  ["GET /api/auth/session, the newcomer, session 1", { hasHousehold: false }],
+  ["GET /api/auth/session, the newcomer, session 2", { hasHousehold: false }],
+  ["GET /api/auth/session, the newcomer, session 3", { hasHousehold: false }],
+  ["GET /api/auth/session, the newcomer, session 4", { hasHousehold: false }],
+  ["lock: a session from before, the account locked", { hasHousehold: false }],
+]);
+/** The line the old read sent, as recorded. */
+export const LANDING_CLEARED = "orbit-invited=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax";
+
+/** The answer without its listed change: what the recording must equal. Throws when the change is not there, so a listed answer that did not change fails. */
+export function withoutTheChange(change: ChangedOnPurpose, answer: Answer): Answer {
+  const { hasHousehold, ...rest } = JSON.parse(answer.body) as Record<string, unknown>;
+  if (hasHousehold !== change.hasHousehold) throw new Error(`hasHousehold is ${JSON.stringify(hasHousehold)}, not ${change.hasHousehold}`);
+  const headers = { ...answer.headers };
+  if (change.keepsLandingCookie) {
+    if (headers["set-cookie"] !== undefined) throw new Error(`the read still sets a cookie: ${JSON.stringify(headers["set-cookie"])}`);
+    headers["set-cookie"] = [LANDING_CLEARED];
+  }
+  /* The field and its comma, which is all the body may have grown by. */
+  headers["content-length"] = String(Number(headers["content-length"]) - Buffer.byteLength(`"hasHousehold":${change.hasHousehold},`));
+  return { ...answer, headers, body: JSON.stringify(rest) };
+}
+
 /* ------------------------------------------------------------------ sending */
 
 export type Session = { headers: Record<string, string> };

@@ -8,8 +8,8 @@ import { read } from "@/server/http/wrap";
  * the one they last saw, newest first. The session is the only input.
  * `no-store` because it changes the moment they dismiss it.
  *
- * Under fixtures the list is empty, as `/api/settings/tour` answers "already
- * taken": screenshots stay still.
+ * The test harness answers an empty list instead (web/src/lib/server/
+ * fixture-routes.js): screenshots stay still.
  */
 export const GET = read(
   async (_event, session) => {

@@ -73,7 +73,9 @@ function guardJsonBody(request: Request): void {
  * looked at: the maintenance guard, the session, a credential. A fail-closed
  * interceptor, like the maintenance guard (ADR-0013 §2-3): a route added
  * tomorrow is closed the day it exists. `openWhileKeyUnusable` is the one way
- * out, and exactly one route takes it: sign-out, so a member may still leave
+ * out, and exactly three routes take it: sign-out, so a member may still leave,
+ * and the two public reads that tell a page the instance is closed,
+ * `/api/instance/state` and `/api/maintenance` (#1326)
  * (tests/unit/api-key-gate-coverage.test.mjs holds that list). The fixture
  * harness never boots, so it never has a verdict, and is left alone: being
  * called with one, even one that has no answer, skips this gate and no other.
@@ -115,9 +117,9 @@ export function api(
  * The handler receives the session it already had to establish, so no route
  * reads it twice.
  *
- * A harness answers before any of that, exactly as `read`'s does: the
- * pre-attachment document routes (#1245) use it so the fixture harness's
- * create form reads a file without an engine, or a session, behind it.
+ * A harness answers before any of that, exactly as `read`'s does. The
+ * router passes it in, no route opts in: the create form's document routes
+ * (#1245) read a file without an engine, or a session, behind them.
  */
 export function write(
   handler: (event: ApiEvent, session: AuthenticatedSession) => Answer,

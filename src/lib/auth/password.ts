@@ -14,7 +14,8 @@
 
 import { randomBytes } from "node:crypto";
 import type { Algorithm, Options } from "@node-rs/argon2";
-import { verificationGate, type VerificationLane } from "@/lib/auth/verification-gate";
+import { AuthError } from "@/lib/auth/errors";
+import { VerificationGateRefusedError, verificationGate, type VerificationLane } from "@/lib/auth/verification-gate";
 import { MIN_PASSWORD_LENGTH, passwordLength } from "@/lib/password-length";
 
 export { MIN_PASSWORD_LENGTH, passwordLength };
@@ -70,14 +71,17 @@ export const MAX_PASSWORD_LENGTH = 256;
 /** Why a password was refused before any derivation was attempted. */
 export type PasswordRejectionReason = "too_short" | "too_long";
 
+/** What a person is told about each reason. */
+export function rejectionMessage(reason: PasswordRejectionReason): string {
+  return reason === "too_short"
+    ? `Use a password of at least ${MIN_PASSWORD_LENGTH} characters`
+    : `Use a password of at most ${MAX_PASSWORD_LENGTH} characters`;
+}
+
 /** Thrown by {@link hashPassword} for a password outside the bounds. */
 export class PasswordRejectedError extends Error {
   constructor(public readonly reason: PasswordRejectionReason) {
-    super(
-      reason === "too_short"
-        ? `Use a password of at least ${MIN_PASSWORD_LENGTH} characters`
-        : `Use a password of at most ${MAX_PASSWORD_LENGTH} characters`,
-    );
+    super(rejectionMessage(reason));
     this.name = "PasswordRejectedError";
   }
 }
@@ -115,6 +119,12 @@ export function checkPasswordBounds(password: string): PasswordRejectionReason |
   return null;
 }
 
+/** {@link checkPasswordBounds}, answered as a route answers it. */
+export function assertPasswordBounds(password: string): void {
+  const rejection = checkPasswordBounds(password);
+  if (rejection) throw new AuthError("password_rejected", rejectionMessage(rejection), 400);
+}
+
 /**
  * Hashes a new or changed password at the current policy, returning the PHC
  * string to store. Refuses an out-of-bounds password before spending a
@@ -129,6 +139,22 @@ export async function hashPassword(password: string, lane: VerificationLane = "p
   const normalized = normalizePassword(password);
   const { hash } = await loadArgon2();
   return verificationGate.run(() => hash(normalized, PASSWORD_POLICY), lane);
+}
+
+/**
+ * {@link hashPassword} for a route. A saturated gate (ADR-0021 §4) gets the
+ * same generic answer as a sign-in then does: a refusal costs a request and
+ * says nothing.
+ */
+export async function hashNewPassword(password: string): Promise<string> {
+  try {
+    return await hashPassword(password);
+  } catch (error) {
+    if (error instanceof VerificationGateRefusedError) {
+      throw new AuthError("too_many_attempts", "Too many attempts at once; try again shortly", 429);
+    }
+    throw error;
+  }
 }
 
 /** The PHC string's own header: `$argon2<variant>$v=<version>$m=<n>,t=<n>,p=<n>$...`. */

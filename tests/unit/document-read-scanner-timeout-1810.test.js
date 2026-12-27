@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SESSION_FIXTURE } from "../../web/src/lib/data/fixtures/workspace.js";
+import { answerWith } from "../../web/src/lib/data/answer-with.js";
 
 /*
  * #1810 W-F2 (note 57316): a scan that timed out is said in its own two lines,
@@ -18,7 +20,7 @@ const refusal = (code) => () => new Response(
 function stubFetch(answer) {
   vi.stubGlobal("fetch", vi.fn(async (url, init) => {
     if (String(url).includes("/api/auth/session")) {
-      return new Response(JSON.stringify({ user: { id: "u1" }, csrfToken: "t" }), { status: 200 });
+      return new Response(JSON.stringify(answerWith(SESSION_FIXTURE, { csrfToken: "t" })), { status: 200 });
     }
     if (init?.method === "POST") return answer();
     throw new Error(`unexpected fetch: ${String(url)}`);
