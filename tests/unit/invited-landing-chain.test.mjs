@@ -104,7 +104,7 @@ describe("invited-landing server chain (#871)", () => {
     const cookies = jar();
     const { load } = await import("../../web/src/routes/invite/[token]/+page.server.js");
     await redirectOf(load({ params: { token: "tok" }, cookies }));
-    const { GET } = await import("../../web/src/routes/api/auth/session/+server.js");
+    const { GET } = await import("../../src/server/http/routes/auth/session.ts");
     const event = { cookies, request: new Request("http://localhost/api/auth/session") };
 
     const first = await (await GET(event)).json();

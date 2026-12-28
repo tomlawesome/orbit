@@ -79,7 +79,7 @@ readonly absent=()
 # likely to be on. Never below the v0.3.0 floor (ADR-0016 decision 1). A
 # release before v0.3.11 fails at the restore: this checkout's restore.sh asks
 # the image's engine for --owner-check (#2014), which first shipped there.
-readonly prior_version_default=v0.3.12
+readonly prior_version_default=v0.3.13
 readonly prior_version_floor=v0.3.0
 
 keep_mode=0 only_journey="" list_mode=0

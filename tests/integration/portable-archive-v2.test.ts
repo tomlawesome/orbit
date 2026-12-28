@@ -65,9 +65,9 @@ const v2Repository = repository as unknown as typeof repository & {
   rollBackStaleUnfinishedPortableImports(): Promise<void>;
 };
 
-/** web/src/lib/server/body-limit.js and the browser's archive.js, as other integration tests reach web modules. */
-// chunk-inputs: web/src/lib/server/body-limit.js web/src/routes/household/[id]/archive.js
-const bodyLimit = (await import(/* @vite-ignore */ new URL("../../web/src/lib/server/body-limit.js", import.meta.url).href)) as {
+/** The engine's body-limit.ts and the browser's archive.js, as other integration tests reach web modules. */
+// chunk-inputs: src/server/http/body-limit.ts web/src/routes/household/[id]/archive.js
+const bodyLimit = (await import(/* @vite-ignore */ new URL("../../src/server/http/body-limit.ts", import.meta.url).href)) as {
   SMALL_BODY_LIMIT: number;
   bodyLimitFor(routeId: string | null, readLimit: () => Promise<number>): Promise<{ limit: number; code: string }>;
   limitRequestBody(request: Request, rule: { limit: number; code: string; message: string }): Request | Response;

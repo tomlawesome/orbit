@@ -17,7 +17,7 @@ vi.mock("orbit/lib/env", () => ({ getAuthConfig: mocks.getAuthConfig }));
 vi.mock("orbit/server/sign-in-approvals", () => ({ decideSignInApproval: mocks.decideSignInApproval }));
 vi.mock("orbit/server/key-state", () => ({ assertKeyUsable: mocks.assertKeyUsable, noteRefusedSignIn: vi.fn() }));
 
-const { POST } = await import("../../web/src/routes/api/auth/approve/+server.js");
+const { POST } = await import("../../src/server/http/routes/auth/approve.ts");
 const { AuthError } = await import("orbit/lib/auth/errors");
 
 const config = { appUrl: new URL("https://orbit.example") };

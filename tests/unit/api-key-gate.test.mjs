@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /*
- * #1405: the API wrapper (web/src/lib/server/api.js) is where the key gate
+ * #1405: the API wrapper (src/server/http/wrap.ts) is where the key gate
  * lives for every route that uses it. With no usable encryption key every
  * wrapped handler answers the bounded 503 BEFORE anything else is looked at
  * (the maintenance guard, the session, a credential), except a route that
@@ -52,7 +52,7 @@ beforeEach(async () => {
   mocks.requireSession.mockResolvedValue(session);
   mocks.getAuthConfig.mockReturnValue({});
   ({ setKeyStateForTests } = await import("../../src/server/key-state"));
-  ({ api, read, write } = await import("../../web/src/lib/server/api.js"));
+  ({ api, read, write } = await import("../../src/server/http/wrap.ts"));
   setKeyStateForTests(UNUSABLE);
 });
 
@@ -119,7 +119,7 @@ describe("api() with no usable encryption key (#1405)", () => {
     setKeyStateForTests(undefined);
     const handler = vi.fn(ok);
 
-    const response = await api(handler, { fixture: ok })(event());
+    const response = await api(handler)(event(), ok);
 
     expect(response.status).toBe(200);
     expect(handler).not.toHaveBeenCalled();

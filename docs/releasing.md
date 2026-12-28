@@ -1070,6 +1070,10 @@ the manifest cannot be had. A rerun after the release's own tag exists leaves
 that tag out of the list (#2107). `release-readiness.mjs`'s upgrade-matrix
 check compares the same way.
 
+The Repair journeys keep their own starting release: once a release is
+published, set `prior_version_default` in `scripts/test-repair-journeys.sh` to
+it, so the journeys start from the release most operators are on.
+
 ### Blocked starting releases (required upgrade stops)
 
 A release whose own update cannot work is a blocked starting release, listed

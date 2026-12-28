@@ -25,7 +25,7 @@ vi.mock("orbit/server/maintenance", () => ({ assertOutsideMaintenance: mocks.ass
 vi.mock("orbit/server/key-state", () => ({ assertKeyUsable: mocks.assertKeyUsable, noteRefusedSignIn: vi.fn() }));
 vi.mock("orbit/db", () => ({ getDb: mocks.getDb }));
 
-const { PUT } = await import("../../web/src/routes/api/preferences/+server.js");
+const { PUT } = await import("../../src/server/http/routes/preferences.ts");
 const { csrfTokenForSession } = await import("orbit/lib/auth/session");
 
 const config = { appUrl: new URL("https://orbit.example"), sessionSecret: "s".repeat(48) };

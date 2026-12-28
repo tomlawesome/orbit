@@ -137,7 +137,7 @@ describe("hooks.server handle with no usable encryption key (#1405)", () => {
   }, COLD_IMPORT_TIMEOUT_MS);
 
   it("does not intercept the API, which has its own gate and its own envelope", async () => {
-    const event = eventFor("/api/auth/session");
+    const event = eventFor("/api/stand-in");
 
     const { response, resolve } = await handleWith(event);
 

@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
@@ -35,6 +35,10 @@ import { describe, expect, it } from "vitest";
  * from any shared source, so a reviewer can read the intended surface
  * directly and a removed or renamed route fails loudly here instead of
  * silently shrinking the API.
+ *
+ * #1326: the handlers move, area by area, into the engine
+ * (src/server/http/routes, one file per route). Both folders are counted while
+ * both exist: together they must be exactly this list, with no route in both.
  */
 
 const routesRoot = new URL("../../web/src/routes/api/", import.meta.url).pathname;
@@ -184,8 +188,10 @@ const EXPECTED_ROUTES = [
 
 // Walks web/src/routes/api recursively and returns every +server.js file,
 // paired with the URL path SvelteKit's file-based router derives from its
-// location ([param] directories included, +server.js stripped).
+// location ([param] directories included, +server.js stripped). None once the
+// last handler has moved, and the folder is gone.
 function collectServerFiles(dir, routePrefix = "/api") {
+  if (!existsSync(dir)) return [];
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const entryPath = join(dir, entry.name);
     if (entry.isDirectory()) {
@@ -220,7 +226,22 @@ function exportedHandlers(source) {
   });
 }
 
-const routeFiles = collectServerFiles(routesRoot);
+// The engine's folder: `routes/about.ts` is /api/about, a [param] folder as in
+// Kit. Every module there is a route but a test beside one, so a helper put
+// there fails the exact list. Absent until the first handler moves.
+const engineRoot = new URL("../../src/server/http/routes/", import.meta.url).pathname;
+
+function collectEngineFiles(dir) {
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const entryPath = join(dir, entry.name);
+    if (entry.isDirectory()) return collectEngineFiles(entryPath);
+    if (!entry.name.endsWith(".ts") || entry.name.endsWith(".test.ts")) return [];
+    return [{ routePath: `/api/${relative(engineRoot, entryPath).replace(/\.ts$/, "")}`, filePath: entryPath }];
+  });
+}
+
+const routeFiles = [...collectServerFiles(routesRoot), ...collectEngineFiles(engineRoot)];
 
 // #1399 (#1316): the document-draft feature is removed. Its two routes,
 // `POST /api/documents/{id}/draft` and `POST /api/document-drafts/{draftId}/approve`,
@@ -272,7 +293,12 @@ describe("SvelteKit API route-set contract (#735)", () => {
     expect(routeFiles.length).toBeGreaterThan(20);
   });
 
-  it("has exactly the expected 83 route families -- no fewer, no more", () => {
+  it("has no route in both folders (#1326)", () => {
+    const paths = routeFiles.map((file) => file.routePath);
+    expect(paths.filter((path, at) => paths.indexOf(path) !== at)).toEqual([]);
+  });
+
+  it("has exactly the expected route families, both folders together -- no fewer, no more", () => {
     const actual = routeFiles.map((file) => file.routePath).sort();
     expect(actual).toEqual(EXPECTED_ROUTES);
   });
@@ -285,7 +311,7 @@ describe("SvelteKit API route-set contract (#735)", () => {
       expect(
         handlers.length,
         `${routePath} (${filePath}) exports no GET/POST/PUT/PATCH/DELETE handler -- ` +
-          `an empty or stub +server.js cannot satisfy the route-set contract.`,
+          `an empty or stub route file cannot satisfy the route-set contract.`,
       ).toBeGreaterThan(0);
     },
   );

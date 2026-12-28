@@ -80,7 +80,7 @@ function event() {
 
 async function callback() {
   const e = event();
-  const { GET } = await import("../../web/src/routes/api/auth/callback/+server.js");
+  const { GET } = await import("../../src/server/http/routes/auth/callback.ts");
   return { response: await GET(e), e };
 }
 
