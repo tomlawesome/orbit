@@ -5,6 +5,21 @@ import { credentialSetupTokens, signInApprovals } from "@/db/schema";
 type Transaction = Parameters<Parameters<ReturnType<typeof getDb>["transaction"]>[0]>[0];
 
 /**
+ * Ends every live link of an account, of any purpose: expired, never marked
+ * consumed. The caller holds `userAddressLockKey(userId)`.
+ */
+export async function retireLiveLinks(executor: Pick<Transaction, "update">, userId: string, now: Date): Promise<void> {
+  await executor
+    .update(credentialSetupTokens)
+    .set({ expiresAt: now })
+    .where(and(
+      eq(credentialSetupTokens.userId, userId),
+      isNull(credentialSetupTokens.consumedAt),
+      gt(credentialSetupTokens.expiresAt, now),
+    ));
+}
+
+/**
  * Retires everything mailed to an account's old address, in the transaction
  * that stores the new one (#1869, #2151). Both writers of an existing
  * account's address call it: an administrator, and a provider sign-in that
@@ -14,16 +29,7 @@ type Transaction = Parameters<Parameters<ReturnType<typeof getDb>["transaction"]
  * written between this and the new address.
  */
 export async function retireMailedToOldAddress(transaction: Transaction, userId: string, now: Date): Promise<void> {
-  /* Links, retired the way `persistSetupToken` supersedes them: expired,
-     never marked consumed. */
-  await transaction
-    .update(credentialSetupTokens)
-    .set({ expiresAt: now })
-    .where(and(
-      eq(credentialSetupTokens.userId, userId),
-      isNull(credentialSetupTokens.consumedAt),
-      gt(credentialSetupTokens.expiresAt, now),
-    ));
+  await retireLiveLinks(transaction, userId, now);
   /* Unspent sign-in approvals, open or approved but not yet collected:
      expired (consumed, no new outcome). Not `denied`, so no backoff count
      and no "wasn't me" notice; the waiting tab sees it lapse, and an

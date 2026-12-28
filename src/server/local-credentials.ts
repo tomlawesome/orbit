@@ -60,6 +60,7 @@ import { log } from "@/lib/logger";
 import { validUuid } from "@/lib/uuid";
 import { requireActiveAdministrator } from "@/server/authorization";
 import { outgoingMailReady } from "@/server/invitations/send";
+import { retireLiveLinks } from "@/server/local-credentials/retire-mailed";
 import type { SetupMailer } from "@/server/local-credentials/setup-mail";
 import { recordNewAccountSeenVersion } from "@/server/whats-new";
 import { openInstanceMetadataReader, requireInstanceMetadataWriter } from "@/server/metadata/fields";
@@ -728,14 +729,7 @@ export async function persistSetupToken(
         .limit(1);
       if (live) return false;
     }
-    await transaction
-      .update(credentialSetupTokens)
-      .set({ expiresAt: supersededAt })
-      .where(and(
-        eq(credentialSetupTokens.userId, userId),
-        isNull(credentialSetupTokens.consumedAt),
-        gt(credentialSetupTokens.expiresAt, supersededAt),
-      ));
+    await retireLiveLinks(transaction, userId, supersededAt);
 
     await transaction.insert(credentialSetupTokens).values({
       userId,
@@ -938,6 +932,10 @@ async function applyPasswordChange(
   actorUserId: string,
 ): Promise<PasswordChangeOutcome> {
   const { replaced } = await writePasswordHash(executor, userId, passwordHash);
+  const now = new Date();
+  /* A first password too: a link sent before it could replace it (ADR-0053
+     section 5). The link that brought this password is already consumed. */
+  await retireLiveLinks(executor, userId, now);
   let sessionsRevoked = 0;
   if (replaced) {
     const removed = await executor.delete(sessions).where(eq(sessions.userId, userId)).returning({ id: sessions.id });
@@ -947,7 +945,6 @@ async function applyPasswordChange(
        transaction, the way an approval lapses by time, so a late Approve is
        the existing "expired" answer and the waiting tab polls "unknown".
        Rows are kept, as expired ones already are, until the retention sweep. */
-    const now = new Date();
     await executor
       .update(signInApprovals)
       .set({ expiresAt: now })
