@@ -1128,7 +1128,7 @@ timeout on this one case rather than a global raise.
 
 - 2026-12-13 · !1600 786dd8e18 · pipeline 7405 / fast 4/5 (job 88381, the retry of job 88084) · `runInstallSignalled: the child produced no output for 20000ms and was killed` in a 1604 s run on a loaded runner; the change touches only scripts/test-repair-journeys.sh. The file passed locally on the same commit. Retried as job 88446, passed. First sighting.
 
-## scripts/install.update-resume-consent-2034.test.mjs "a signal on a resumed run never asks (#2034, point 2.2) > SIGINT, no terminal, no setting: a no; with the setting: rolled back"
+## scripts/install.update-resume-consent-2034-terminal.test.mjs "a signal on a resumed run never asks (#2034, point 2.2) > SIGINT, no terminal, no setting: a no; with the setting: rolled back"
 
 - 2026-12-13 · !1600 786dd8e18 · pipeline 7405 / fast 4/5 (job 88381, the retry of job 88084) · `runInstallSignalled: the child produced no output for 20000ms and was killed` in a 1604 s run on a loaded runner; the change touches only scripts/test-repair-journeys.sh. The file passed locally on the same commit. Retried as job 88446, passed. First sighting.
 
@@ -1279,7 +1279,7 @@ timeout on this one case rather than a global raise.
 - 2026-12-12 · !1591 batch-a 3863688298 · pipeline 7300 / integration 2/5 · the upload was refused (`document.inspection state=blocked reason=processing_interrupted`, after 5018 ms: "The file couldn't be uploaded") on a loaded runner. The same file passed at 3863688298 run alone on this host (scripts/test-integration.mjs, exit 0). First sighting.
 - 2026-12-23 · !1648 e10dc237d · pipeline 8271 / test:integration:documents (job 98964, retried as 99024, passed) · the padded and the unpadded JPEG tests failed: the upload was refused with `structure_check_unavailable`, "The file couldn't be uploaded", on a loaded runner. Second sighting.
 
-## scripts/install.update-resume-consent-2034.test.mjs "a resumed run on a terminal asks once, after the two lines (#2034, point 2.3)": "ORBIT_FINISH_ROLLBACK=yes with a terminal" and "ORBIT_CONFIGURE_PROMPTS=machine with a terminal"
+## scripts/install.update-resume-consent-2034-terminal.test.mjs "a resumed run on a terminal asks once, after the two lines (#2034, point 2.3)": "ORBIT_FINISH_ROLLBACK=yes with a terminal" and "ORBIT_CONFIGURE_PROMPTS=machine with a terminal"
 
 - 2026-12-15 · !1608 0bd3ddc79 · pipeline 7561 / fast 4/5 (job 90265, retried as 90416) · both killed by the 20 s silence watchdog (`runInstallOnTerminal: the pty child produced no output for 20000ms`) during the rollback, on a loaded runner; the file took 1248 s. First sighting.
 
