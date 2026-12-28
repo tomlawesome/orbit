@@ -1350,6 +1350,7 @@ chunks:kit:
       tests/integration/provider-address-retires-links-2151.test.ts
       tests/integration/recent-authentication.test.ts
       tests/integration/session-limits-and-retention.test.ts
+      tests/integration/sign-in-approval-address-2173.test.ts
       tests/integration/sign-in-approval-mail-limit-1882.test.ts
       tests/integration/sign-in-approval-maybe-delivered-1896.test.ts
       tests/integration/sign-in-approval-resend-race-1891.test.ts
