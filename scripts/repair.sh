@@ -6609,6 +6609,10 @@ do_restore_transaction() {
     engine_lock_shape
     if [[ -n "$engine_lock_problem" ]]; then
       print_engine_lock_busy
+    elif [[ ! -e "$engine_lock_path" && ! -L "$engine_lock_path" ]]; then
+      # #1990 L10: no lock stands, so no other run took it.
+      printf 'Orbit repair: refusing restore-transaction; the engine lock %s could not be made: the disk may be full or read-only, or may not support hard links. Nothing was changed.\n' \
+        "$engine_lock_path" >&2
     else
       printf 'Orbit repair: refusing restore-transaction; the engine lock %s could not be taken, so an install or update may be running. Wait for it to finish, then run Repair again. Nothing was changed.\n' \
         "$engine_lock_path" >&2
