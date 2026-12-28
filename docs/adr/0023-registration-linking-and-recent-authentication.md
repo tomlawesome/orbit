@@ -262,3 +262,15 @@ right password too, and changes nothing on the account. `too_many_attempts` at
 sign-in comes from the verification gate alone, which does not depend on the
 address. A signed-in user confirming an action is still told that their own
 password is locked. The schedule is unchanged.
+
+## Amendment (2026-12-28): wrong passwords are also limited by address
+
+"Per-IP rate limiting", in the alternatives above, was rejected because without
+a trusted-proxy contract every request behind a reverse proxy shares one
+address. [ADR-0054](0054-address-limits-behind-a-named-proxy.md) supplies the
+contract: the operator names the proxy in `ORBIT_TRUSTED_PROXIES`, and only then
+are wrong passwords counted by the visitor's address, with a short wait after 5
+in 5 minutes and a ban of 24 hours at the 100th in 24 hours. With no proxy named
+nothing is counted by address, as before. Section 4's `too_many_attempts` at
+sign-in can now also come from that limit, in the same words and with no
+field that depends on the account. The per-credential backoff is unchanged.

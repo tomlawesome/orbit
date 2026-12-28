@@ -73,3 +73,4 @@ are not ADRs. For example, [#1391: twelve sections](../adr-notes/1391-twelve-sec
 - [ADR-0050: The readiness check accepts an earlier green browser run when the change cannot reach the browsers](0050-readiness-accepts-earlier-browser-run.md) (Accepted, 2026-11-27; amends ADR-0042 section 6; #1953; decision 2 amended by ADR-0051)
 - [ADR-0051: The readiness check also accepts a merged landing's pipeline for the relaxed browser match](0051-readiness-accepts-release-landing-pipeline.md) (Accepted, 2026-12-20; amends ADR-0050 decision 2; #2122)
 - [ADR-0052: Orbit's tests run in CI as named chunks whose inputs are generated](0052-ci-test-chunks.md) (Accepted, 2026-12-21; follows ai/agent-infra's CI chunks decision; #2128)
+- [ADR-0054: Password attempts are limited by network address, behind a named proxy](0054-address-limits-behind-a-named-proxy.md) (Proposed, 2026-12-24; reverses in part ADR-0022 and ADR-0023; #2173, #1194)

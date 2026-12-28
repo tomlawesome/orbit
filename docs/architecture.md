@@ -317,6 +317,16 @@ The first paragraph of the security model stays in
   distinguishable from outside. Failed attempts are backed off per credential
   (five free attempts, then a doubling lockout up to 15 minutes) and the
   counter is a database row, so a restart does not reset it.
+- Wrong passwords are also counted per visitor address, but only behind a proxy
+  named in `ORBIT_TRUSTED_PROXIES` (ADR-0054). Orbit takes the address from
+  `X-Forwarded-For` for a request whose peer is a named proxy, walking the
+  header from the right and skipping named proxies, and it believes nothing in
+  the header from any other peer. The count is a sliding log in memory (5
+  failures in 5 minutes brake an address; the 100th in 24 hours bans it for 24
+  hours), kept for at most 4096 addresses, and the check runs before any
+  account is looked up. An attempt takes a place against its address first, so
+  one address has at most 5 checks under way, and gives it back when the
+  attempt ends. A refusal is the gate's own `429 too_many_attempts`.
 - OIDC sign-in uses random state, nonce, and a 256-bit PKCE verifier. The
   short-lived login transaction is authenticated and encrypted in an
   HTTP-only, same-site cookie.
