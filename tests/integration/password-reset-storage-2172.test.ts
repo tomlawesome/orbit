@@ -1,10 +1,14 @@
 import { createHash, randomBytes } from "node:crypto";
-import { eq, sql } from "drizzle-orm";
-import { afterAll, afterEach, describe, expect, it } from "vitest";
+import { hash as argonHash } from "@node-rs/argon2";
+import type { Algorithm } from "@node-rs/argon2";
+import { and, eq, sql } from "drizzle-orm";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
+import { until } from "../../scripts/test-wait.mjs";
 import { getDb } from "@/db";
-import { credentialSetupTokens, instanceAuthority, localCredentials, sessions, users } from "@/db/schema";
-import { hashPassword } from "@/lib/auth/password";
-import { completePasswordRenewal, persistSetupToken, mintSetupToken, setPassword, setupTokenOwner } from "@/server/local-credentials";
+import { auditLog, credentialSetupTokens, instanceAuthority, localCredentials, sessions, users } from "@/db/schema";
+import { hashPassword, needsRehash } from "@/lib/auth/password";
+import { completePasswordRenewal, persistSetupToken, mintSetupToken, setPassword, setupTokenOwner, verifyCredentialForUser } from "@/server/local-credentials";
+import { readRecipient } from "@/server/local-credentials/setup-mail";
 import { useCheapPasswordHashing } from "./support/cheap-password-hashing";
 import { ORIGIN } from "./support/auth";
 import { cleanupIntegrationEnvironment, createIntegrationFixture } from "./support/fixtures";
@@ -27,6 +31,13 @@ import { callRoute, loadRoute } from "./support/request-event";
  * column has no entry in the schema file until it is built, so it is read with
  * plain SQL.
  */
+
+/* Calls through to the real hashing; a test swaps one call to run a change in
+   the gap between a sign-in's read and its re-hash write (part 2 below). */
+vi.mock("@/lib/auth/password", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@/lib/auth/password")>();
+  return { ...original, hashPassword: vi.fn(original.hashPassword) };
+});
 
 useCheapPasswordHashing();
 
@@ -520,6 +531,258 @@ describe("a new password retires every other live link (ADR-0055 §5, \"A new pa
       expect(await storedHash(member.userId)).toBe(hashBefore);
       expect(await linkRows(member.userId)).toEqual({ reset: { consumedAt: null, live: true } });
       await expect(setupTokenOwner(token)).resolves.toBe(member.userId);
+    } finally {
+      await fixture.cleanup();
+    }
+  }, 30_000);
+});
+
+/**
+ * A LINK STORED AFTER THE PASSWORD CHANGED, AND A RE-HASH THAT PUTS AN OLD
+ * PASSWORD BACK (#2172, spec-link-race). Both are compare-and-set: the write
+ * applies only while what was read is still what is stored.
+ */
+async function passwordChangedAtOf(userId: string): Promise<Date | null> {
+  const [row] = await getDb().select({ at: localCredentials.passwordChangedAt })
+    .from(localCredentials).where(eq(localCredentials.userId, userId));
+  return row?.at ?? null;
+}
+
+async function issuedRows(userId: string): Promise<number> {
+  const rows = await getDb().select({ id: auditLog.id }).from(auditLog)
+    .where(and(eq(auditLog.entityId, userId), eq(auditLog.action, "setup_link_issued")));
+  return rows.length;
+}
+
+async function rowsFor(userId: string) {
+  return getDb().select({ tokenHash: credentialSetupTokens.tokenHash, consumedAt: credentialSetupTokens.consumedAt })
+    .from(credentialSetupTokens).where(eq(credentialSetupTokens.userId, userId));
+}
+
+describe("persistSetupToken with passwordChangedAt (spec-link-race section 1)", () => {
+  it("readRecipient reports the stored moment, and null for an account with no password", async () => {
+    const fixture = await createIntegrationFixture("link-race-recipient");
+    try {
+      const member = await fixture.session("member");
+      expect((await readRecipient(member.userId)).recipient.passwordChangedAt).toBeNull();
+      await seedLocalCredential(member.userId, OLD_PASSWORD);
+      const stored = await passwordChangedAtOf(member.userId);
+      expect((await readRecipient(member.userId)).recipient.passwordChangedAt).toEqual(stored);
+    } finally {
+      await fixture.cleanup();
+    }
+  }, 30_000);
+
+  it("refuses 409 password_changed when the moment differs, writing nothing and ending no other link", async () => {
+    const fixture = await createIntegrationFixture("link-race-differs");
+    try {
+      const member = await fixture.session("member");
+      await seedLocalCredential(member.userId, OLD_PASSWORD);
+      const otherToken = await storeLink(member.userId, "recovery");
+      const minted = mintSetupToken("recovery");
+      const issuedBefore = await issuedRows(member.userId);
+
+      await expect(persistSetupToken(member.userId, minted, null, { passwordChangedAt: new Date(0) }))
+        .rejects.toMatchObject({ code: "password_changed", status: 409 });
+
+      const rows = await rowsFor(member.userId);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].tokenHash).not.toBe(minted.tokenHash);
+      expect(rows[0].consumedAt).toBeNull();
+      expect(await issuedRows(member.userId)).toBe(issuedBefore);
+      await expect(setupTokenOwner(otherToken)).resolves.toBe(member.userId);
+    } finally {
+      await fixture.cleanup();
+    }
+  }, 30_000);
+
+  it("refuses when null is given but the account has a password now", async () => {
+    const fixture = await createIntegrationFixture("link-race-null-given");
+    try {
+      const member = await fixture.session("member");
+      await seedLocalCredential(member.userId, OLD_PASSWORD);
+      const minted = mintSetupToken("recovery");
+
+      await expect(persistSetupToken(member.userId, minted, null, { passwordChangedAt: null }))
+        .rejects.toMatchObject({ code: "password_changed", status: 409 });
+      expect(await rowsFor(member.userId)).toEqual([]);
+    } finally {
+      await fixture.cleanup();
+    }
+  }, 30_000);
+
+  it("stores the link when the given moment is the stored one", async () => {
+    const fixture = await createIntegrationFixture("link-race-same");
+    try {
+      const member = await fixture.session("member");
+      await seedLocalCredential(member.userId, OLD_PASSWORD);
+      const minted = mintSetupToken("recovery");
+      const issuedBefore = await issuedRows(member.userId);
+
+      const stored = await persistSetupToken(member.userId, minted, null, {
+        passwordChangedAt: await passwordChangedAtOf(member.userId),
+      });
+
+      expect(stored).toBe(true);
+      expect((await rowsFor(member.userId)).map((row) => row.tokenHash)).toEqual([minted.tokenHash]);
+      expect(await issuedRows(member.userId)).toBe(issuedBefore + 1);
+    } finally {
+      await fixture.cleanup();
+    }
+  }, 30_000);
+
+  it("stores the link as today when the option is left out, whatever the password did", async () => {
+    const fixture = await createIntegrationFixture("link-race-omitted");
+    try {
+      const member = await fixture.session("member");
+      await seedLocalCredential(member.userId, OLD_PASSWORD);
+      const minted = mintSetupToken("recovery");
+
+      await expect(persistSetupToken(member.userId, minted, null)).resolves.toBe(true);
+      expect((await rowsFor(member.userId)).map((row) => row.tokenHash)).toEqual([minted.tokenHash]);
+    } finally {
+      await fixture.cleanup();
+    }
+  }, 30_000);
+
+  it("does not refuse an account that has no password now", async () => {
+    const fixture = await createIntegrationFixture("link-race-no-password");
+    try {
+      const member = await fixture.session("member");
+      const minted = mintSetupToken("setup");
+
+      await expect(persistSetupToken(member.userId, minted, null, { passwordChangedAt: null })).resolves.toBe(true);
+      await expect(persistSetupToken(member.userId, mintSetupToken("setup"), null, { passwordChangedAt: new Date(0) }))
+        .resolves.toBe(true);
+    } finally {
+      await fixture.cleanup();
+    }
+  }, 30_000);
+
+  it("refuses the address first when both the address and the password changed", async () => {
+    const fixture = await createIntegrationFixture("link-race-both");
+    try {
+      const member = await fixture.session("member");
+      await seedLocalCredential(member.userId, OLD_PASSWORD);
+
+      await expect(persistSetupToken(member.userId, mintSetupToken("recovery"), null, {
+        sentToAddressIndex: "an-index-that-is-not-stored",
+        passwordChangedAt: new Date(0),
+      })).rejects.toMatchObject({ code: "address_changed", status: 409 });
+    } finally {
+      await fixture.cleanup();
+    }
+  }, 30_000);
+});
+
+describe("verifyCredential's re-hash is a compare-and-set (spec-link-race section 2)", () => {
+  const SIGN_IN_PASSWORD = "the-password-signed-in-with";
+
+  /** A hash that is not Argon2id (the cheap test policy has no weaker cost to use), so a sign-in wants to replace it. */
+  async function legacyHash(password: string): Promise<string> {
+    const weaker = await argonHash(password, {
+      memoryCost: 8,
+      timeCost: 1,
+      parallelism: 1,
+      outputLen: 32,
+      algorithm: 0 as Algorithm,
+    });
+    expect(needsRehash(weaker)).toBe(true);
+    return weaker;
+  }
+
+  async function seedLegacy(userId: string): Promise<string> {
+    const weaker = await legacyHash(SIGN_IN_PASSWORD);
+    await getDb().insert(localCredentials).values({ userId, passwordHash: weaker });
+    return weaker;
+  }
+
+  async function credential(userId: string) {
+    const [row] = await getDb().select({
+      hash: localCredentials.passwordHash,
+      changedAt: localCredentials.passwordChangedAt,
+      failed: localCredentials.failedAttemptCount,
+      lockedUntil: localCredentials.lockedUntil,
+    }).from(localCredentials).where(eq(localCredentials.userId, userId));
+    return row;
+  }
+
+  it("a password changed between the read and the write stays: new verifies, old does not, the moment is untouched, and the sign-in still answers verified", async () => {
+    const fixture = await createIntegrationFixture("rehash-race");
+    try {
+      const member = await fixture.session("member");
+      await seedLegacy(member.userId);
+      const replacement = await hashPassword(NEW_PASSWORD);
+      let afterChange: Awaited<ReturnType<typeof credential>> | undefined;
+      vi.mocked(hashPassword).mockImplementationOnce(async (password, lane) => {
+        /* The change lands here: after the sign-in read the old hash, before it writes. */
+        await setPassword(member.userId, replacement, member.userId);
+        afterChange = await credential(member.userId);
+        const original = await vi.importActual<typeof import("@/lib/auth/password")>("@/lib/auth/password");
+        return original.hashPassword(password, lane);
+      });
+
+      const verdict = await verifyCredentialForUser(member.userId, SIGN_IN_PASSWORD);
+
+      expect(verdict).toEqual({ outcome: "verified", userId: member.userId });
+      const row = await credential(member.userId);
+      expect(row.hash).toBe(replacement);
+      expect(row.changedAt).toEqual(afterChange!.changedAt);
+      expect(row.failed).toBe(afterChange!.failed);
+      expect(row.lockedUntil).toEqual(afterChange!.lockedUntil);
+      expect((await verifyCredentialForUser(member.userId, NEW_PASSWORD)).outcome).toBe("verified");
+      expect((await verifyCredentialForUser(member.userId, SIGN_IN_PASSWORD)).outcome).toBe("rejected");
+    } finally {
+      await fixture.cleanup();
+    }
+  }, 30_000);
+
+  it("two sign-ins that upgrade the same hash both succeed, and the stored hash is the upgraded one", async () => {
+    const fixture = await createIntegrationFixture("rehash-two");
+    try {
+      const member = await fixture.session("member");
+      const weaker = await seedLegacy(member.userId);
+      let arrived = 0;
+      const original = await vi.importActual<typeof import("@/lib/auth/password")>("@/lib/auth/password");
+      /* Both sign-ins have read the old hash before either one writes. */
+      vi.mocked(hashPassword).mockImplementation(async (password, lane) => {
+        arrived += 1;
+        await until("both sign-ins reached the re-hash", () => arrived >= 2);
+        return original.hashPassword(password, lane);
+      });
+      try {
+        const verdicts = await Promise.all([
+          verifyCredentialForUser(member.userId, SIGN_IN_PASSWORD),
+          verifyCredentialForUser(member.userId, SIGN_IN_PASSWORD),
+        ]);
+        expect(verdicts.map((verdict) => verdict.outcome)).toEqual(["verified", "verified"]);
+      } finally {
+        vi.mocked(hashPassword).mockImplementation(original.hashPassword);
+      }
+
+      const row = await credential(member.userId);
+      expect(row.hash).not.toBe(weaker);
+      expect(needsRehash(row.hash)).toBe(false);
+      expect((await verifyCredentialForUser(member.userId, SIGN_IN_PASSWORD)).outcome).toBe("verified");
+    } finally {
+      await fixture.cleanup();
+    }
+  }, 30_000);
+
+  it("an ordinary upgrade is still stored, and the moment the password was set is untouched", async () => {
+    const fixture = await createIntegrationFixture("rehash-ordinary");
+    try {
+      const member = await fixture.session("member");
+      const weaker = await seedLegacy(member.userId);
+      const before = await credential(member.userId);
+
+      expect((await verifyCredentialForUser(member.userId, SIGN_IN_PASSWORD)).outcome).toBe("verified");
+
+      const row = await credential(member.userId);
+      expect(row.hash).not.toBe(weaker);
+      expect(needsRehash(row.hash)).toBe(false);
+      expect(row.changedAt).toEqual(before.changedAt);
+      expect((await verifyCredentialForUser(member.userId, SIGN_IN_PASSWORD)).outcome).toBe("verified");
     } finally {
       await fixture.cleanup();
     }
