@@ -69,6 +69,7 @@ function scratchDir(prefix) {
 }
 
 const gitEnv = {
+  GIT_CONFIG_GLOBAL: "/dev/null",
   GIT_CONFIG_NOSYSTEM: "1",
   GIT_TERMINAL_PROMPT: "0",
   GIT_AUTHOR_NAME: "Test",
@@ -77,10 +78,9 @@ const gitEnv = {
   GIT_COMMITTER_EMAIL: "test@example.invalid",
 };
 
-// Fixture repositories are built with the host's own HOME, so its global git
-// config (and the commit gates it points at) runs on every fixture commit
-// instead of being sidestepped (#1526, the #1523 pattern). Only system config
-// is switched off.
+// Fixture repositories are throwaway, so the host's git settings, and the
+// commit gate they point at, stay out of them (#1990, owner decision 139a;
+// this replaces #1526, which ran that gate on every fixture commit).
 const fixtureGitEnv = { PATH: process.env.PATH, HOME: process.env.HOME ?? tmpdir(), ...gitEnv };
 
 function git(cwd, args, { buffer = false, input } = {}) {

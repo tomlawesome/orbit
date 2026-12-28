@@ -441,6 +441,7 @@ chunks:kit:
       scripts/test-wait-pty-pins.test.mjs
       scripts/test-wait.test.mjs
       scripts/test-workers-1864.test.mjs
+      scripts/throwaway-git-settings-1990.test.mjs
       scripts/tool-parity.test.mjs
       scripts/tour-veil-shared-teardown-1994.test.mjs
       scripts/trivy-db-retry.test.mjs
