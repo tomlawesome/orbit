@@ -355,12 +355,6 @@ timeout on this one case rather than a global raise.
 
 - 2026-10-31 · c17bfabd (!1122, policy dates and the Trivy pin only) · pipeline 3266 / `launcher_install_compat` job 42511 · the install stopped at "OIDC provider is unavailable" before reaching the port clash, so `live_test.go:1528` never saw the compose-up reason; same minutes as the `integration` job's DNS timeout above. Retried as job 42513: passed. First sighting.
 
-## v19-mail-sender-check.spec.ts:123 "a member sends the check email from the settings mail screen, opens the link, and the relay starts listening" — desktop-chromium
-
-- 2026-10-31 · 88c445af (`chore/1353-admin-settings-twins`) · local `scripts/test-e2e-local.sh` from a worktree, other sessions' builds on the host · `page.goto: net::ERR_ABORTED` at `/api/auth/login?returnTo=/home`; the spec alone passed. First sighting for this browser (the desktop-webkit heading above is a different symptom).
-- 2026-11-28 · dev 69afd2fcb · nightly pipeline 5817 / smoke (job 70994, retried as job 71162, green; the test is now at :116) · flaky: the visible "sending from" row never contained `w1-member@example.test` within 5000ms (element not found); passed on the in-job retry. Second sighting for this browser.
-- 2026-12-24 · dev 7c83e2a6f · nightly pipeline 8382 / smoke (job 100603) · flaky, now at :116: the "sending from" row was not there within 5000ms on a loaded runner; passed on the in-job retry.
-
 ## cleanup-stacks.test.mjs:302 (the image list line "orbit-local:bbb222 (1 day ago, 419MB)")
 
 - 2026-10-31 · the v0.3.3 seventh batch dry run (dev 756aa2b6 + ten lanes) · local `npx vitest run`, loaded host, eleven other files timing out alongside it · wrong line; the file alone passed 23 of 23. First sighting.
@@ -566,7 +560,7 @@ timeout on this one case rather than a global raise.
 
 ## web/tests/rig/relay-in-settings-1509.spec.js:344 "leaving the tab and coming back › a rotate in flight stays held, and its answer shows once it lands" — rig-webkit-desktop
 
-- 2026-12-02 · dev fa23c92c9 (v0.3.10) · nightly pipeline 6221 / rig_webkit 1/4 (job 75168, retried, green) · flaky: "the second press fired the write" — the request log was empty, without `PUT /api/settings/mail-relay`; passed on the in-job retry; the tests ran 2-3x slower than in pipeline 5919. The same test flaked under rig-webkit-phone (see that heading). First sighting under this heading.
+- 2026-12-02 · dev fa23c92c9 (v0.3.10) · nightly pipeline 6221 / rig_webkit 1/4 (job 75168, retried, green) · flaky: "the second press fired the write" — the request log was empty, without `PUT /api/settings/mail-relay`; passed on the in-job retry; the tests ran 2-3x slower than in pipeline 5919. The same test flaked under rig-webkit-phone, fixed by the paused clock. First sighting under this heading.
 
 ## web/tests/rig/renew-card-1881.spec.js:145 "a lapsed hold turns the card into its lapsed state, with the way back to sign in" — rig-webkit-desktop
 
@@ -971,12 +965,6 @@ timeout on this one case rather than a global raise.
 
 - 2026-11-28 · dev eecb2052e · nightly pipeline 5783 / rig_webkit 3/4 (job 70736, the second retry; green) · flaky: "#1439: the dusk never arrived"; passed on the in-job retry. First sighting. Same spec line as the "every device" test above.
 
-## web/tests/rig/relay-in-settings-1509.spec.js:344 "leaving the tab and coming back › a rotate in flight stays held, and its answer shows once it lands" — rig-webkit-phone
-
-- 2026-11-28 · dev eecb2052e · nightly pipeline 5783 / rig_webkit 3/4 (job 70736, green) · flaky: "the second press fired the write" — the request log did not contain `PUT /api/settings/mail-relay`; passed on the in-job retry. It also flaked in pipeline 5714 / job 69746 (named in the `settings-sign-out.spec.js:107` heading's bullet). First sighting under this heading.
-- 2026-11-28 · dev 69afd2fcb · nightly pipeline 5817 / rig_webkit 3/4 (job 70984, rig-webkit-phone, retried as job 71164) · failed both attempts: "the second press fired the write" — the request log did not contain `PUT /api/settings/mail-relay`. Second sighting under this heading.
-- 2026-12-24 · dev 7c83e2a6f · nightly pipeline 8382 / rig_webkit_phone 2/5 (job 100593) · failed both attempts: "the second press fired the write", request log empty after 15 s. Both taps took over 4 s on the loaded runner (the first click 4.5 s and 3.3 s, the second 4.3 s and 4.9 s), so the second landed after the button's own 4 s arm (`arm.js`, a real timer) had relaxed and only armed it again; Orbit behaved as designed. Fixed in this commit: the rig opens Settings on the page's paused clock (`installClock`), so the arm cannot relax between taps, and the phone test that checks the relaxing plays the clock 4.1 s past it.
-
 ## web/tests/rig/v19-about-loading.spec.js:112 "the loading announcement goes into a live region that was already on the page, empty" — rig-webkit-phone
 
 - 2026-11-28 · dev eecb2052e · nightly pipeline 5783 / rig_webkit 3/4 (job 70727, retried as job 70736, green) · flaky: `locator.click` on the About link in the menu sheet timed out after 15 s although the link was visible, enabled and stable; passed on the in-job retry. First sighting.
@@ -999,12 +987,6 @@ timeout on this one case rather than a global raise.
 
 - 2026-11-28 · dev eecb2052e · nightly pipeline 5783 / rig_webkit 3/4 (job 70562, rig-webkit-phone; the same job also hit the other three archive-card tests, all on the missing dialog) · flaky: the "Confirm it's you" dialog never became visible (60 s test timeout); passed on the in-job retry. First sighting.
 - 2026-11-28 · dev 69afd2fcb · nightly pipeline 5817 / rig_webkit 3/4 (job 70984, rig-webkit-phone, retried as job 71164) · flaky: the "Confirm it's you" dialog never became visible within 15 s; passed on the in-job retry. Second sighting.
-
-## web/tests/rig/relay-lows-1810.spec.js:218 "W-S: remove is arm, then tap again › a second tap within 4 seconds sends the DELETE and the row leaves" — rig-webkit-phone
-
-- 2026-11-28 · dev eecb2052e · nightly pipeline 5783 / rig_webkit 3/4 (job 70562, rig-webkit-phone) · failed both attempts: `#p-mail` still showed the removed address after 15 s (`toHaveCount(0)`, received 1). First sighting.
-- 2026-11-28 · dev 69afd2fcb · nightly pipeline 5817 / rig_webkit 3/4 (job 70984, rig-webkit-phone, retried as job 71164) · failed both attempts: `#p-mail` still showed the removed address after 15 s (`toHaveCount(0)`, received 1). Second sighting.
-- 2026-12-24 · dev 7c83e2a6f · nightly pipeline 8382 / rig_webkit_phone 2/5 (job 100593, now at :219) · failed both attempts: `#p-mail` still showed the removed address after 15 s (`toHaveCount(0)`, received 1) and no DELETE was sent. The same cause as the 1509 sightings: the taps were over 4 s apart (the second click took 4.8 s and 11.1 s), past the 4 s arm. Fixed in this commit: the page's paused clock, and the "4 seconds relax it" test plays the clock past the arm instead of waiting real seconds. The W-R2 test, which also taps twice, is on the same clock.
 
 ## web/tests/rig/relay-lows-1810.spec.js:238 "W-S: remove is arm, then tap again › Escape relaxes it, and no DELETE is sent" — rig-webkit-phone
 
@@ -1035,12 +1017,6 @@ timeout on this one case rather than a global raise.
 ## tests/e2e/v19-mail-sender-check.spec.ts:166 "the mail settings page shows no relay footer note (#1649)" — mobile-chromium
 
 - 2026-11-28 · dev 69afd2fcb · nightly pipeline 5817 / smoke (job 70994, retried as job 71162, green) · flaky: the visible status row (`.kv, .p-row` holding "status") was not found within 5000ms; passed on the in-job retry. First sighting.
-
-## tests/e2e/v19-membership.spec.ts:139 "a newcomer sees the labelled sky, asks, is approved, and enters the system" — desktop-chromium
-
-- 2026-11-28 · dev 69afd2fcb · nightly pipeline 5817 / smoke (job 70994, retried as job 71162, green) · flaky: `.card` never became visible within 5000ms; passed on the in-job retry (the administration screen). First sighting.
-- 2026-12-23 · local, test/2131 ports on 76666015b · one run of 36 at load average about 17 · another step: the household's label was not on the newcomer's sky within 5000ms. The page's own read of `/api/workspace` took 5.9 s and the label is drawn from its answer; it then appears without a reload. Fixed in this commit: the test waits for home to say it is drawn, and for the second read after asking to join.
-- 2026-12-24 · dev 7c83e2a6f · nightly pipeline 8382 / smoke (job 100603) · failed both attempts at the administration step: the People heading was not there within 5000ms. The trace shows the screen's reads starting at 04:57:37.2 and the last, the household's members, answering at 04:57:42.9, on a loaded runner; the section is drawn from all of them. Fixed in this commit: the test waits for that last read.
 
 ## web/tests/rig/v19-feedback-recovery.spec.js:309 "a save on /create that cannot reach Orbit is announced, and the act can be repeated by keyboard" — rig-webkit-desktop
 
@@ -1288,12 +1264,6 @@ timeout on this one case rather than a global raise.
 
 - 2026-12-10 · !1577 c14c0080d · pipeline 7046 / fast 3/5 (job 83649) · `runInstallOnTerminal: the pty child produced no output for 20000ms and was killed` after the `yes` answer, on a loaded runner; the change touches none of it. Retried as job 83796 (failed on another flake), then 83813, passed. First sighting.
 - 2026-12-24 · !1656 0601c5d6b · pipeline 8384 / test:node:install-update-finish-rollback (job 100622, retried as job 100896) · `runInstallOnTerminal: the pty child produced no output for 20000ms and was killed` after the `yes` answer, in a 1187 s run on a loaded runner; the change is release text.
-
-## sidecar_images job: the image cache refused the connection mid-scan
-
-- 2026-12-12 · !1591 batch-a 3863688298 · pipeline 7300 / sidecar_images (job 86536) · the image cache refused the connection part-way through the scan; the change touches none of it. Retried as job 86623, passed. First sighting.
-- 2026-12-20 · preview push fd4143534 · pipeline 7857 / sidecar_images (job 93898) · Trivy could not fetch a node layer: the runner's local image cache refused the connection. Infrastructure, not the scan. Second sighting.
-- 2026-12-24 · preview push 0197a2f00 · pipeline 8529 / sidecar_images (job 102317) · one scan was refused its first connection to the runner's image cache; the retry did not recognise the message (#2171). Third sighting.
 
 ## tests/support/temp-root.ts afterAll (removing the per-file temp root) "Hook timed out in 10000ms", seen on scripts/publish-channel.test.mjs
 
