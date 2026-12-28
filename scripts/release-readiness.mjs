@@ -52,6 +52,7 @@ export const PREVIEW_CHECKS = Object.freeze([
   "changelog",
   "in-app-notes",
   "contains-target",
+  "main-in-preview",
   "base-image",
   "sidecar-pins",
   "upgrade-matrix",
@@ -466,6 +467,13 @@ export async function runReadiness({ target, repoDir, lookups }) {
         : {
             ok: false,
             message: "the source branch does not contain the target branch, so the semi-linear merge would be refused: merge preview into dev first (the preview -> dev back-merge), then promote from the new dev tip",
+          },
+    "main-in-preview": async () =>
+      (await lookups.previewContainsMain())
+        ? { ok: true, message: "preview contains main" }
+        : {
+            ok: false,
+            message: "preview does not contain main, so the later merge into main would be refused: merge main into preview first (the main -> preview back-merge, docs/releasing.md step 4). Do it now: once this promotion has built its image, a back-merge no longer fixes it",
           },
     "base-image": async () =>
       (await lookups.baseImageCurrent())
@@ -1337,6 +1345,17 @@ export function realLookups({ repoDir, target, remote: requestedRemote, sharedCh
     containsTarget: async () => {
       requireTarget();
       return gitSucceeds(repoDir, ["merge-base", "--is-ancestor", targetRef, sourceSha]);
+    },
+    // #2186: the remote's branches, never the local ones, which may be old.
+    previewContainsMain: async () => {
+      const [main, preview] = ["main", "preview"].map((branch) => {
+        const ref = `refs/remotes/${remote}/${branch}`;
+        if (!gitSucceeds(repoDir, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`])) {
+          throw new Error(`${remote}/${branch} is not fetched: run git fetch ${remote} ${branch} first`);
+        }
+        return ref;
+      });
+      return gitSucceeds(repoDir, ["merge-base", "--is-ancestor", main, preview]);
     },
     baseImageCurrent: async () => {
       const result = runWithLimit("bash", [join(repoDir, "scripts", "check-base-image-current.sh")], { cwd: repoDir, env: scriptEnv(), stdio: ["ignore", "pipe", "pipe"] });

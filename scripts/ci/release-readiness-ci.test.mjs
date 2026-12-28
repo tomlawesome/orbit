@@ -130,11 +130,13 @@ describe("release_readiness waits for nothing and everything waits for it (#1860
   }
 
   // A hotfix branch with a later commit is accepted only if that commit is in the clone (#2179).
-  it("fetches the target branch and every hotfix branch before the check", () => {
+  it("fetches the target branch, main and every hotfix branch before the check", () => {
     const block = jobBlocks(ci).get("release_readiness");
     const fetch = /git fetch ([^\n]*\\\n)+[^\n]*\n/u.exec(block);
     expect(fetch?.[0]).toContain('"+refs/heads/${CI_MERGE_REQUEST_TARGET_BRANCH_NAME}:refs/remotes/origin/${CI_MERGE_REQUEST_TARGET_BRANCH_NAME}"');
     expect(fetch?.[0]).toContain('"+refs/heads/hotfix/*:refs/remotes/origin/hotfix/*"');
+    // #2186: a promotion into preview needs main inside preview.
+    expect(fetch?.[0]).toContain('"+refs/heads/main:refs/remotes/origin/main"');
     expect(fetch.index).toBeLessThan(block.indexOf("node scripts/release-readiness.mjs"));
   });
 
