@@ -7,6 +7,9 @@ import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
 import { GITHUB_REPOSITORY, realLookups, runReadiness } from "./release-readiness.mjs";
 
+const TWO_DAYS_MS = 2 * 86_400_000;
+const TEN_DAYS_MS = 10 * 86_400_000;
+
 /*
  * #2179: after a hotfix is merged into preview, no GHCR image carries the merge
  * commit's name; the hotfix tip's does. For target "main", `ghcrImage` and
@@ -187,7 +190,7 @@ function newWorld() {
       if (previewDigest) writeFileSync(join(map, "preview"), previewDigest);
       writeExec(
         join(dir, "scripts", "ci", "verify-validation-evidence.sh"),
-        verifier ?? `#!/bin/bash\nenv > "${dump}"\necho "recorded at ${new Date(Date.now() - 2 * 86_400_000).toISOString().replace(/\.\d+Z$/u, "Z")}"\nexit 0\n`,
+        verifier ?? `#!/bin/bash\nenv > "${dump}"\necho "recorded at ${new Date(Date.now() - TWO_DAYS_MS).toISOString().replace(/\.\d+Z$/u, "Z")}"\nexit 0\n`,
       );
       vi.stubGlobal("fetch", async (url) => {
         world.fetched.push(String(url));
@@ -474,12 +477,12 @@ describe("evidenceAgeDays for a commit reached through a merge", () => {
   }, TIMEOUT);
 
   it("fails an evidence age past the window for a hotfix commit, as it does today (exit 13)", async () => {
-    const old = new Date(Date.now() - 10 * 86_400_000).toISOString().replace(/\.\d+Z$/u, "Z");
+    const old = new Date(Date.now() - TEN_DAYS_MS).toISOString().replace(/\.\d+Z$/u, "Z");
     const verifier = (days) => `#!/bin/bash\necho "recorded at ${days}"\nexit 13\n`;
     const w = newWorld();
     const f = w.hotfixMerge();
     w.image(f.tip);
-    const fresh = new Date(Date.now() - 2 * 86_400_000).toISOString().replace(/\.\d+Z$/u, "Z");
+    const fresh = new Date(Date.now() - TWO_DAYS_MS).toISOString().replace(/\.\d+Z$/u, "Z");
     const check = async (recorded, exit = 13) => {
       const lookups = await w.lookups(f.merge, "main", { verifier: verifier(recorded).replace("exit 13", `exit ${exit}`) });
       const readiness = await runReadiness({

@@ -954,6 +954,7 @@ timeout on this one case rather than a global raise.
 ## src/lib/recovery-bundle.determinism.test.ts "determinism > contrast: the ORBKEK envelope is deliberately non-deterministic (fresh salt/IV every call, recovery-crypto.mjs #3)"
 
 - 2026-11-28 · !1519 a228319a (batch-a into dev; same tree as !1518) · pipeline 5754 / job 70212, retried as job 70325 · `Test timed out in 30000ms`; host load about 5 to 8. First sighting.
+- 2026-12-28 · !1675 a9f7a0f7 (base image pin only) · pipeline 8823 / test:node:lib-cli (job 106139, retried as job 107018) · `Test timed out in 30000ms`. Second sighting.
 
 ## scripts/process-budget.test.mjs "process budgets > carries the output captured before the kill"
 
@@ -1424,3 +1425,7 @@ timeout on this one case rather than a global raise.
 ## tests/integration/local-sign-in.test.ts "answers seven wrong passwords alike for a real account and for an address nobody has"
 
 - 2026-12-28 · dev 8289e4946 · weekly pipeline 8761 / test:integration:auth (job 105293, retried as 105884) · `Test timed out in 15000ms` on a loaded runner; 2.9 s locally on the same tree, where the file's 17 tests passed. First sighting.
+
+## tests/integration/provider-link-removal-mail.test.ts "mail mode: stranded members get the existing setup mail (#1676) > mails exactly the members left with no way in, once each, and leaves the others unmailed"
+
+- 2026-12-28 · !1676 ebae283b (no product code) · pipeline 8834 / test:integration:mail-in (job 106325, retried as job 106405) · `Test timed out in 15000ms`; passed in the next pipeline (job 106470). First sighting.

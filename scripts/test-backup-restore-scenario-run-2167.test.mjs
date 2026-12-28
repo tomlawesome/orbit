@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -47,6 +47,7 @@ remove_own_stack() { :; }
 
 stub() {
   printf 'ran %s\n' "$scenario_current" >> "$LOG"
+  # shell-sleep-ok -- a real lapse: the drill reports how long each scenario took
   if [[ "$scenario_current" == "$STUB_SLEEP_AT" ]]; then sleep "$STUB_SLEEP"; fi
   if [[ "$scenario_current" == "$STUB_FAIL_AT" ]]; then
     printf 'mid-before %s\n' "$scenario_current" >> "$LOG"
