@@ -6,6 +6,8 @@ import { documentPreviewStateOf, documentRowOf } from "../../web/src/lib/data/be
 import { readPickedDocument } from "../../web/src/lib/data/document-read.js";
 import { drawerDocumentOf } from "../../web/src/lib/data/workspace.js";
 import { DOCUMENTS_FIXTURE } from "../../web/src/lib/data/fixtures/workspace.js";
+import { SESSION_FIXTURE } from "../../web/src/lib/data/fixtures/workspace.js";
+import { answerWith } from "../../web/src/lib/data/answer-with.js";
 
 /*
  * #1419, the member's held view (direction P, design/v19/held-paper/round-1;
@@ -111,7 +113,7 @@ describe("the /create lane while the scanner is down", () => {
   function scannerDownAnswers() {
     vi.stubGlobal("fetch", vi.fn(async (/** @type {string} */ url) => {
       const href = String(url);
-      if (href.includes("/api/auth/session")) return new Response(JSON.stringify({ user: { id: "u1" }, csrfToken: "t1" }), { status: 200 });
+      if (href.includes("/api/auth/session")) return new Response(JSON.stringify(answerWith(SESSION_FIXTURE, { csrfToken: "t1" })), { status: 200 });
       return new Response(JSON.stringify({ error: {
         code: "document_scanner_unreachable",
         message: "Document preview is not possible because the malware scanner cannot be reached. It stays blocked until the scanner is running.",
@@ -132,7 +134,7 @@ describe("the /create lane while the scanner is down", () => {
   it("says the held line when the refusal arrives as a stream event", async () => {
     vi.stubGlobal("fetch", vi.fn(async (/** @type {string} */ url) => {
       const href = String(url);
-      if (href.includes("/api/auth/session")) return new Response(JSON.stringify({ user: { id: "u1" }, csrfToken: "t1" }), { status: 200 });
+      if (href.includes("/api/auth/session")) return new Response(JSON.stringify(answerWith(SESSION_FIXTURE, { csrfToken: "t1" })), { status: 200 });
       const line = JSON.stringify({ error: { code: "document_scanner_unreachable", message: "The malware scanner cannot be reached." } });
       return new Response(`${line}\n`, { status: 200, headers: { "content-type": "application/x-ndjson" } });
     }));

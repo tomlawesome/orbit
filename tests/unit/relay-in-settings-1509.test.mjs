@@ -51,7 +51,7 @@ describe("/settings/mail redirects to /settings#mail, and no longer carries ?sen
 
 describe("the verify route lands on the check's own screen (#2077)", () => {
   it("redirects to /settings/mail/checked and builds no ?sender= address", () => {
-    const route = read("src/routes/api/settings/mail-relay/verify/+server.js");
+    const route = readFileSync(resolve(import.meta.dirname, "../../src/server/http/routes/settings/mail-relay/verify.ts"), "utf8");
     expect(route).toContain("/settings/mail/checked");
     expect(route).not.toMatch(/sender=/u);
     expect(route).not.toMatch(/const RELAY_PAGE = "\/settings";/u);

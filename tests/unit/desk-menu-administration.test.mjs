@@ -70,7 +70,8 @@ describe("the root layout says who an administrator is", () => {
   /** @param {unknown} session */
   async function layoutSays(session) {
     const { load } = await import("../../web/src/routes/+layout.server.js");
-    return /** @type {any} */ (load)({ locals: { session } }).isAdmin;
+    /* What the layout may ask of the engine (#1326) has no bearing on this fact. */
+    return (await /** @type {any} */ (load)({ locals: { session }, fetch: async () => Response.json({ documentReading: false }) })).isAdmin;
   }
 
   it("is true for an instance administrator's session", async () => {

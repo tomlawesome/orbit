@@ -12,8 +12,7 @@ import { describe, expect, it } from "vitest";
  * The screen's side is administration-step-up-2131.test.mjs.
  */
 const flat = (/** @type {string} */ text) => text.replace(/\s+/gu, " ");
-const web = (/** @type {string} */ path) => flat(readFileSync(new URL(`../../web/${path}`, import.meta.url), "utf8"));
-const route = web("src/routes/api/admin/users/+server.js");
+const route = flat(readFileSync(new URL("../../src/server/http/routes/admin/users.ts", import.meta.url), "utf8"));
 
 describe("the administrator_set step-up intent (#1633)", () => {
   it("is in stepUpIntents, beside setup_link_issue and not instead of it", async () => {

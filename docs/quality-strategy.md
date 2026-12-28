@@ -128,7 +128,8 @@ fail on a global percentage.
    points above" check for such a run (CI never sets it, #1536).
 5. The front end is measured with the rest: `vitest.config.ts` includes
    `web/src/**/*.{js,ts}` and has its own `web/src` floor (#1066). Its unit tests
-   under `tests/unit/` import the route handlers and `$lib` modules directly.
+   under `tests/unit/` import its page loads, hook and `$lib` modules directly;
+   the API's route handlers count towards `src/server`.
    Svelte components are not in the number: they are checked by
    `svelte-check`, the rig's journeys and the fidelity pixel gate. Left out:
    `web/src/lib/door/**` (orbit-site's code, imported by

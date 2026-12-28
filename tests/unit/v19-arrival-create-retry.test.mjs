@@ -9,6 +9,8 @@ import { svelteCompile } from "../support/svelte-compiled.mjs";
 
 import { createEmptyWorkspace, workspaceSchema } from "@/lib/workspace";
 import { nextTurn } from "../../scripts/test-wait.mjs";
+import { SESSION_FIXTURE } from "../../web/src/lib/data/fixtures/workspace.js";
+import { answerWith } from "../../web/src/lib/data/answer-with.js";
 
 /*
  * #1316 (GAP-U1): the first-run create must survive a lost reply. The create
@@ -114,12 +116,12 @@ function stubFetch() {
     const href = String(url);
     if (href.includes("/api/auth/session")) {
       requests.push("session");
-      if (!createLost) return json({ user: { id: "u1" }, csrfToken: "t1", activeHouseholdId: null });
+      if (!createLost) return json(answerWith(SESSION_FIXTURE, { csrfToken: "t1", activeHouseholdId: null }));
       if (holdSession) await holdSession;
       if (sessionAfterLost === "hangs") await never(init);
       if (sessionAfterLost === "fails") throw new TypeError("Failed to fetch");
       const landed = sessionAfterLost === "landed" ? creates().at(-1)?.household.id ?? null : null;
-      return json({ user: { id: "u1" }, csrfToken: "t1", activeHouseholdId: landed });
+      return json(answerWith(SESSION_FIXTURE, { csrfToken: "t1", activeHouseholdId: landed }));
     }
     if (href.endsWith("/api/workspace") && !init?.method) {
       requests.push("workspace");

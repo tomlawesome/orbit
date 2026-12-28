@@ -76,4 +76,19 @@ describe("hooks.server init", () => {
 
     expect(exitSpy).not.toHaveBeenCalled();
   }, COLD_IMPORT_TIMEOUT_MS);
+
+  it("exits the process non-zero when the boot module cannot be loaded", async () => {
+    vi.doMock("orbit/server/boot", () => {
+      throw new Error("the boot module is broken");
+    });
+    try {
+      const { init } = await import("../../web/src/hooks.server.js");
+      await init();
+
+      expect(exitSpy).toHaveBeenCalledWith(1);
+      expect(exitSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.doMock("orbit/server/boot", () => ({ registerNode: mocks.registerNode }));
+    }
+  }, COLD_IMPORT_TIMEOUT_MS);
 });

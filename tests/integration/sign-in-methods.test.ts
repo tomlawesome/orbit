@@ -53,15 +53,16 @@ const { POST: startLink } = await loadRoute("auth/link/oidc/start");
 const { POST: startStepUp } = await loadRoute("auth/step-up/start");
 const { GET: callback } = await loadRoute("auth/callback");
 
-const ISSUER = "https://oidc.invalid.example";
+/* As the configuration writes it, trailing slash included: sign-in stores that form. */
+const ISSUER = "https://oidc.invalid.example/";
 const PASSWORD = "a-correct-local-password";
 const WRONG_PASSWORD = "a-wrong-local-password";
 
 const METADATA: OidcMetadata = {
   issuer: ISSUER,
-  authorization_endpoint: `${ISSUER}/authorize`,
-  token_endpoint: `${ISSUER}/token`,
-  jwks_uri: `${ISSUER}/jwks`,
+  authorization_endpoint: `${ISSUER}authorize`,
+  token_endpoint: `${ISSUER}token`,
+  jwks_uri: `${ISSUER}jwks`,
   code_challenge_methods_supported: ["S256"],
 };
 
@@ -539,5 +540,127 @@ describe("removing a sign-in method (ADR-0023 §6)", () => {
     expect(await identityRows(actorId)).toHaveLength(1);
     // Spent: the answer clears the cookie rather than leaving it to be reused.
     expect(readSetCookie(accepted, stepUpProofCookieName(config))).toMatchObject({ value: "", maxAge: 0 });
+  });
+});
+
+describe("which identities count as a way in (ADR-0023 §6)", () => {
+  const RETIRED_ISSUER = "https://retired.invalid.example";
+
+  /** The issuer sign-in currently trusts; read while the provider is on. */
+  function configuredIssuer(): string {
+    const issuer = getAuthConfig().oidc?.issuer;
+    if (issuer === undefined) throw new Error("provider sign-in is expected to be on");
+    return issuer;
+  }
+
+  /** A member whose password (or lack of one) and identity issuers are exactly as named. */
+  async function member(label: string, options: { password: boolean; issuers: string[] }): Promise<string> {
+    const userId = await localUser(label);
+    const db = getDb();
+    if (!options.password) await db.delete(localCredentials).where(eq(localCredentials.userId, userId));
+    for (const [index, issuer] of options.issuers.entries()) {
+      await db.insert(externalIdentities).values({ userId, issuer, subject: `methods-${label}-${index}` });
+    }
+    return userId;
+  }
+
+  async function identityIdAt(userId: string, issuer: string): Promise<string> {
+    const [row] = await getDb().select({ id: externalIdentities.id })
+      .from(externalIdentities)
+      .where(and(eq(externalIdentities.userId, userId), eq(externalIdentities.issuer, issuer)));
+    return row.id;
+  }
+
+  async function unlinkProof(actor: Actor): Promise<Challenge> {
+    return { proof: await sealStepUpProof(actor.sessionId, "unlink_method", getAuthConfig()) };
+  }
+
+  async function passwordRows(userId: string) {
+    return getDb().select({ userId: localCredentials.userId })
+      .from(localCredentials)
+      .where(eq(localCredentials.userId, userId));
+  }
+
+  it("does not let an identity at a retired issuer stand in for the configured one", async () => {
+    const current = configuredIssuer();
+    const userId = await member("retired-pair", { password: false, issuers: [RETIRED_ISSUER, current] });
+    const actor = await actorFor(userId);
+    const retiredId = await identityIdAt(userId, RETIRED_ISSUER);
+    const currentId = await identityIdAt(userId, current);
+
+    const refused = await deleteIdentity(actor, currentId, await unlinkProof(actor));
+    expect(refused.status).toBe(409);
+    expect(await errorCode(refused)).toBe("link_last_method");
+    expect((await identityRows(userId)).map((row) => row.id).sort()).toEqual([retiredId, currentId].sort());
+    expect(await auditActions(userId)).not.toContain("identity_unlinked");
+
+    const removed = await deleteIdentity(actor, retiredId, await unlinkProof(actor));
+    expect(removed.status).toBe(200);
+    expect((await identityRows(userId)).map((row) => row.id)).toEqual([currentId]);
+  });
+
+  it("keeps a password whose only identity is at a retired issuer", async () => {
+    const userId = await member("retired-only", { password: true, issuers: [RETIRED_ISSUER] });
+    const actor = await actorFor(userId);
+
+    const refused = await deleteLocal(actor, { currentPassword: PASSWORD });
+    expect(refused.status).toBe(409);
+    expect(await errorCode(refused)).toBe("link_last_method");
+    expect(await passwordRows(userId)).toHaveLength(1);
+    expect(await auditActions(userId)).not.toContain("password_removed");
+  });
+
+  it("removes the password when an identity at the configured issuer remains", async () => {
+    const userId = await member("current-remains", { password: true, issuers: [configuredIssuer()] });
+    const actor = await actorFor(userId);
+
+    const removed = await deleteLocal(actor, { currentPassword: PASSWORD });
+    expect(removed.status).toBe(200);
+    expect(await passwordRows(userId)).toHaveLength(0);
+  });
+
+  it("unlinks the configured identity while the password remains, whatever other identities exist", async () => {
+    const current = configuredIssuer();
+    const userId = await member("password-kept", { password: true, issuers: [RETIRED_ISSUER, current] });
+    const actor = await actorFor(userId);
+
+    const removed = await deleteIdentity(actor, await identityIdAt(userId, current), { currentPassword: PASSWORD });
+    expect(removed.status).toBe(200);
+    expect((await identityRows(userId)).map((row) => row.subject)).toEqual(["methods-password-kept-0"]);
+    expect(await passwordRows(userId)).toHaveLength(1);
+  });
+
+  it("unlinks one of two identities at the configured issuer when there is no password", async () => {
+    const current = configuredIssuer();
+    const userId = await member("two-current", { password: false, issuers: [current, current] });
+    const actor = await actorFor(userId);
+    const [first] = await identityRows(userId);
+
+    const removed = await deleteIdentity(actor, first.id, await unlinkProof(actor));
+    expect(removed.status).toBe(200);
+    expect(await identityRows(userId)).toHaveLength(1);
+  });
+
+  it("refuses to leave only identities, or remove a password beside identities, while the provider is off", async () => {
+    const current = configuredIssuer();
+    const noPasswordId = await member("off-no-password", { password: false, issuers: [current, current] });
+    const withPasswordId = await member("off-with-password", { password: true, issuers: [RETIRED_ISSUER, current] });
+    const noPassword = await actorFor(noPasswordId);
+    const withPassword = await actorFor(withPasswordId);
+    const [target] = await identityRows(noPasswordId);
+    const proof = await unlinkProof(noPassword);
+
+    process.env.ORBIT_AUTH_OIDC = "false";
+    resetAuthConfigForTests();
+
+    const unlink = await deleteIdentity(noPassword, target.id, proof);
+    expect(unlink.status).toBe(409);
+    expect(await errorCode(unlink)).toBe("link_last_method");
+    expect(await identityRows(noPasswordId)).toHaveLength(2);
+
+    const removePassword = await deleteLocal(withPassword, { currentPassword: PASSWORD });
+    expect(removePassword.status).toBe(409);
+    expect(await errorCode(removePassword)).toBe("link_last_method");
+    expect(await passwordRows(withPasswordId)).toHaveLength(1);
   });
 });

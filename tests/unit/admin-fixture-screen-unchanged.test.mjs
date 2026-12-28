@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SESSION_FIXTURE } from "../../web/src/lib/data/fixtures/workspace.js";
+import { answerWith } from "../../web/src/lib/data/answer-with.js";
 
 /*
  * #1697, review finding: once the four admin reads answer in fixture mode,
@@ -32,11 +34,11 @@ vi.mock("orbit/lib/env", () => ({ getAuthConfig: () => ({}) }));
 vi.mock("orbit/lib/auth/session", () => ({ requireSession: async () => { throw DATABASE_DOWN; }, assertCsrf: () => undefined }));
 
 const ROUTE_FILES = {
-  "/api/admin/health": "../../web/src/routes/api/admin/health/+server.js",
-  "/api/admin/documents/health": "../../web/src/routes/api/admin/documents/health/+server.js",
-  "/api/admin/documents/rotation": "../../web/src/routes/api/admin/documents/rotation/+server.js",
-  "/api/admin/recovery-bundle": "../../web/src/routes/api/admin/recovery-bundle/+server.js",
-  "/api/admin/archive-storage": "../../web/src/routes/api/admin/archive-storage/+server.js",
+  "/api/admin/health": "../../src/server/http/routes/admin/health.ts",
+  "/api/admin/documents/health": "../../src/server/http/routes/admin/documents/health.ts",
+  "/api/admin/documents/rotation": "../../src/server/http/routes/admin/documents/rotation.ts",
+  "/api/admin/recovery-bundle": "../../src/server/http/routes/admin/recovery-bundle.ts",
+  "/api/admin/archive-storage": "../../src/server/http/routes/admin/archive-storage.ts",
 };
 const HOUSEHOLD = { id: "hh-1", name: "Household", today: "2026-08-13" };
 
@@ -45,7 +47,7 @@ function stubFetch(mode) {
   vi.stubGlobal("fetch", vi.fn(async (url) => {
     const href = new URL(String(url), "http://localhost").pathname;
     if (href.includes("/api/auth/session")) {
-      return new Response(JSON.stringify({ user: { id: "u1" }, csrfToken: "t" }), { status: 200 });
+      return new Response(JSON.stringify(answerWith(SESSION_FIXTURE, { csrfToken: "t" })), { status: 200 });
     }
     if (href.includes("/api/workspace")) {
       return new Response(
@@ -55,13 +57,14 @@ function stubFetch(mode) {
     }
     if (href in ROUTE_FILES) {
       if (mode === "failing") return new Response(JSON.stringify({ error: "unexpected_failure" }), { status: 500 });
-      // chunk-inputs: web/src/routes/api/admin/health/+server.js
-      // chunk-inputs: web/src/routes/api/admin/documents/health/+server.js
-      // chunk-inputs: web/src/routes/api/admin/documents/rotation/+server.js
-      // chunk-inputs: web/src/routes/api/admin/recovery-bundle/+server.js
-      // chunk-inputs: web/src/routes/api/admin/archive-storage/+server.js
+      // chunk-inputs: src/server/http/routes/admin/health.ts
+      // chunk-inputs: src/server/http/routes/admin/documents/health.ts
+      // chunk-inputs: src/server/http/routes/admin/documents/rotation.ts
+      // chunk-inputs: src/server/http/routes/admin/recovery-bundle.ts
+      // chunk-inputs: src/server/http/routes/admin/archive-storage.ts
       const { GET } = await import(/* @vite-ignore */ ROUTE_FILES[href]);
-      return GET({ cookies: {}, request: new Request(`http://localhost${href}`) });
+      const { harness } = await import("../../web/src/lib/server/fixture-routes.js");
+      return GET({ cookies: {}, request: new Request(`http://localhost${href}`) }, (seen) => harness({ id: href, method: "GET" }, seen));
     }
     if (href.includes("/api/admin/users")) return new Response(JSON.stringify({ users: [] }), { status: 200 });
     if (href.includes("/members")) return new Response(JSON.stringify({ members: [] }), { status: 200 });

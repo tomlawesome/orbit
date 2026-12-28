@@ -29,6 +29,10 @@ export function invitationTokenDigest(token: string): string {
   return createHash("sha256").update(token, "utf8").digest("hex");
 }
 
+/** An invited address, in characters, as typed. */
+export const INVITATION_ADDRESS_MIN = 3;
+export const INVITATION_ADDRESS_MAX = 320;
+
 /**
  * Trimmed and case-folded, which is the whole of the ratified rule.
  *

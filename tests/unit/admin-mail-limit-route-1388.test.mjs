@@ -26,7 +26,7 @@ vi.mock("orbit/server/mail-limit", async (importOriginal) => ({
 }));
 vi.mock("orbit/server/key-state", () => ({ assertKeyUsable: mocks.assertKeyUsable, noteRefusedSignIn: vi.fn() }));
 
-const { GET, POST } = await import("../../web/src/routes/api/admin/mail-limit/+server.js");
+const { GET, POST } = await import("../../src/server/http/routes/admin/mail-limit.ts");
 const { csrfTokenForSession } = await import("orbit/lib/auth/session");
 const { AuthError } = await import("orbit/lib/auth/errors");
 const { AppError } = await import("orbit/lib/app-error");

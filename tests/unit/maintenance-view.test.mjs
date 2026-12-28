@@ -1,14 +1,14 @@
 /*
  * What the maintenance screen is handed, and how it tells the time (#526).
  *
- * Two pure modules from web/, reached the way the v19 unit tests reach
- * theirs. `maintenanceView` is the boundary between the administrator's
+ * The page's own load is the boundary between the administrator's
  * `MaintenanceState` and the screen a blocked stranger sees, so the test
  * pins what crosses it and, more to the point, what does not.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { maintenanceView } from "../../web/src/lib/server/maintenance-view.js";
+import { withEngine } from "../support/shell-fetch.mjs";
+import { load } from "../../web/src/routes/maintenance/+page.server.js";
 import { clock, when } from "../../web/src/routes/maintenance/when.js";
 
 const at = (iso) => new Date(iso);
@@ -50,9 +50,20 @@ const state = {
   scheduledWindows: [{ id: "should-not-cross" }],
 };
 
+const readMaintenanceState = vi.hoisted(() => vi.fn());
+vi.mock("orbit/server/maintenance", () => ({ readMaintenanceState }));
+
+/** What the page is handed of an open window, without the two fields that say it is one. */
+async function maintenanceView(open) {
+  readMaintenanceState.mockResolvedValue(open);
+  const { maintenance: { kind, contactAddress, ...view } } = await load(withEngine({ url: new URL("http://orbit.invalid/maintenance"), setHeaders: vi.fn() }));
+  expect({ kind, contactAddress }).toEqual({ kind: "window", contactAddress: null });
+  return view;
+}
+
 describe("maintenanceView", () => {
-  it("hands the screen the open window's entries newest first, as ISO strings", () => {
-    const view = maintenanceView(state);
+  it("hands the screen the open window's entries newest first, as ISO strings", async () => {
+    const view = await maintenanceView(state);
     expect(view.entries.map((entry) => entry.publishedAt)).toEqual([
       "2026-09-04T21:48:00.000Z",
       "2026-09-04T21:25:00.000Z",
@@ -66,28 +77,28 @@ describe("maintenanceView", () => {
     });
   });
 
-  it("prefers the window's own expected end over the state's", () => {
-    expect(maintenanceView(state).expectedEndAt).toBe("2026-09-04T22:30:00.000Z");
+  it("prefers the window's own expected end over the state's", async () => {
+    expect((await maintenanceView(state)).expectedEndAt).toBe("2026-09-04T22:30:00.000Z");
   });
 
-  it("carries nothing but entries and the expected end", () => {
+  it("carries nothing but entries and the expected end", async () => {
     // Decision 8: no version, actor, window ids or scheduled windows. The
     // shape is the boundary, so the whole key set is pinned.
-    const view = maintenanceView(state);
+    const view = await maintenanceView(state);
     expect(Object.keys(view).sort()).toEqual(["entries", "expectedEndAt"]);
     expect(Object.keys(view.entries[0]).sort()).toEqual(["body", "id", "kind", "publishedAt"]);
   });
 
-  it("reads well with nothing: no open window is an empty timeline", () => {
-    expect(maintenanceView({ ...state, openWindow: null, expectedEndAt: null })).toEqual({
+  it("reads well with nothing: no open window is an empty timeline", async () => {
+    expect(await maintenanceView({ ...state, openWindow: null, expectedEndAt: null })).toEqual({
       entries: [],
       expectedEndAt: null,
     });
   });
 
-  it("does not mutate the window's update order", () => {
+  it("does not mutate the window's update order", async () => {
     const before = state.openWindow.updates.map((entry) => entry.id);
-    maintenanceView(state);
+    await maintenanceView(state);
     expect(state.openWindow.updates.map((entry) => entry.id)).toEqual(before);
   });
 });

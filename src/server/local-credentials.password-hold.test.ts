@@ -74,7 +74,7 @@ describe("assertNotRefusedPassword", () => {
       code: "password_unchanged",
       status: 400,
     });
-    expect(state.verify).toHaveBeenCalledWith("h", "old-password");
+    expect(state.verify).toHaveBeenCalledWith("h", "old-password", "proven");
   });
 
   it("accepts a different password for a marked account", async () => {
@@ -99,22 +99,23 @@ describe("assertNotRefusedPassword", () => {
 describe("setupTokenOwner", () => {
   const future = new Date(Date.now() + 60_000);
   const past = new Date(Date.now() - 60_000);
+  const refusal = { code: "setup_token_invalid", status: 400 };
 
   it("names the account for an open token", async () => {
     state.answers = [[{ userId: USER, expiresAt: future, consumedAt: null }]];
     expect(await setupTokenOwner("a-token")).toBe(USER);
   });
 
-  it("names nobody for a token that is empty, unknown, spent or expired", async () => {
+  it("refuses a token that is empty, unknown, spent or expired", async () => {
     state.answers = [
       [],
       [{ userId: USER, expiresAt: future, consumedAt: new Date() }],
       [{ userId: USER, expiresAt: past, consumedAt: null }],
     ];
-    expect(await setupTokenOwner("")).toBeNull();
+    await expect(setupTokenOwner("")).rejects.toMatchObject(refusal);
     expect(state.answers).toHaveLength(3);
-    expect(await setupTokenOwner("unknown")).toBeNull();
-    expect(await setupTokenOwner("spent")).toBeNull();
-    expect(await setupTokenOwner("expired")).toBeNull();
+    await expect(setupTokenOwner("unknown")).rejects.toMatchObject(refusal);
+    await expect(setupTokenOwner("spent")).rejects.toMatchObject(refusal);
+    await expect(setupTokenOwner("expired")).rejects.toMatchObject(refusal);
   });
 });

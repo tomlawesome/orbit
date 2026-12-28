@@ -21,7 +21,8 @@ vi.mock("orbit/server/maintenance", () => ({ assertOutsideMaintenance: mocks.ass
 vi.mock("orbit/server/sign-in-approvals", () => ({ readDeniedSignInNotice: mocks.readDeniedSignInNotice }));
 vi.mock("orbit/server/key-state", () => ({ assertKeyUsable: mocks.assertKeyUsable, noteRefusedSignIn: vi.fn() }));
 
-const { GET } = await import("../../web/src/routes/api/auth/sign-in-notice/+server.js");
+const { GET } = await import("../../src/server/http/routes/auth/sign-in-notice.ts");
+const { harness } = await import("../../web/src/lib/server/fixture-routes.js");
 const { AuthError } = await import("orbit/lib/auth/errors");
 const { MaintenanceActiveError } = await import("orbit/lib/errors");
 
@@ -32,7 +33,6 @@ const event = (search = "") => ({
 });
 
 beforeEach(() => {
-  vi.unstubAllEnvs();
   for (const m of Object.values(mocks)) m.mockReset();
   mocks.getAuthConfig.mockReturnValue({});
   mocks.requireSession.mockResolvedValue({ user: { id: "u-1" } });
@@ -70,8 +70,7 @@ describe("GET /api/auth/sign-in-notice", () => {
   });
 
   it("answers null under fixtures without reaching the engine", async () => {
-    vi.stubEnv("ORBIT_FIXTURES", "1");
-    const response = await GET(event());
+    const response = await GET(event(), (seen) => harness({ id: "/api/auth/sign-in-notice", method: "GET" }, seen));
     expect(await response.json()).toEqual({ notice: null });
     expect(response.headers.get("cache-control")).toBe("no-store");
     expect(mocks.readDeniedSignInNotice).not.toHaveBeenCalled();

@@ -1,10 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   VERIFICATION_MAX_CONCURRENT,
   VERIFICATION_MAX_QUEUED,
   VERIFICATION_QUEUE_WAIT_MS,
   VerificationGate,
+  type VerificationLane,
 } from "./verification-gate";
+import { nextTurn } from "../../../scripts/test-wait.mjs";
 
 /** A promise this test resolves by hand, standing in for a derivation. */
 function deferred<T>() {
@@ -70,5 +72,129 @@ describe("the Argon2id verification gate", () => {
 
     expect(gate.running).toBe(0);
     await expect(gate.run(async () => "after")).resolves.toBe("after");
+  });
+});
+
+describe("the verification gate lanes", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** A run held on a promise this test resolves; records when it starts and how it ends. */
+  function hold(gate: VerificationGate, lane: VerificationLane, label: string, started: string[]) {
+    const task = deferred<string>();
+    const state: { outcome?: string } = {};
+    const run = gate
+      .run(async () => {
+        started.push(label);
+        return task.promise;
+      }, lane)
+      .then(
+        (value) => {
+          state.outcome = value;
+        },
+        (error: { reason?: string }) => {
+          state.outcome = `refused:${error.reason}`;
+        },
+      );
+    return { label, state, run, release: () => task.resolve(label) };
+  }
+
+  /** Always releases and awaits what a test started, so no slot stays held. */
+  async function drain(runs: ReturnType<typeof hold>[]) {
+    for (const entry of runs) entry.release();
+    await Promise.all(runs.map((entry) => entry.run));
+  }
+
+  it("queues a proven caller on a full queue by refusing the newest open waiter", async () => {
+    const gate = new VerificationGate();
+    const started: string[] = [];
+    const runs = Array.from({ length: 18 }, (_, index) => hold(gate, "open", `open-${index}`, started));
+    try {
+      expect(gate.running).toBe(2);
+      expect(gate.waiting).toBe(16);
+
+      runs.push(hold(gate, "proven", "proven", started));
+      await nextTurn();
+
+      expect(runs[17].state.outcome).toBe("refused:queue_full");
+      expect(runs[16].state.outcome).toBeUndefined();
+      expect(gate.running).toBe(2);
+      expect(gate.waiting).toBe(16);
+    } finally {
+      await drain(runs);
+    }
+  });
+
+  it("runs a proven waiter on the next release, ahead of earlier open waiters", async () => {
+    const gate = new VerificationGate();
+    const started: string[] = [];
+    const runs = Array.from({ length: 18 }, (_, index) => hold(gate, "open", `open-${index}`, started));
+    try {
+      runs.push(hold(gate, "proven", "proven", started));
+      runs[0].release();
+      await runs[0].run;
+      await nextTurn();
+
+      expect(started).toEqual(["open-0", "open-1", "proven"]);
+      expect(gate.running).toBe(2);
+    } finally {
+      await drain(runs);
+    }
+  });
+
+  it("refuses a seventeenth proven waiter and any open caller when sixteen proven are waiting", async () => {
+    const gate = new VerificationGate();
+    const started: string[] = [];
+    const runs = Array.from({ length: 18 }, (_, index) => hold(gate, "proven", `proven-${index}`, started));
+    try {
+      runs.push(hold(gate, "proven", "proven-extra", started), hold(gate, "open", "open-extra", started));
+      await nextTurn();
+
+      expect(runs[18].state.outcome).toBe("refused:queue_full");
+      expect(runs[19].state.outcome).toBe("refused:queue_full");
+      for (const entry of runs.slice(0, 18)) expect(entry.state.outcome).toBeUndefined();
+      expect(gate.waiting).toBe(16);
+    } finally {
+      await drain(runs);
+    }
+  });
+
+  it("never runs more than two or queues more than sixteen in any mix of lanes", async () => {
+    const gate = new VerificationGate();
+    const started: string[] = [];
+    const runs: ReturnType<typeof hold>[] = [];
+    try {
+      for (let index = 0; index < 40; index += 1) {
+        runs.push(hold(gate, index % 3 === 0 ? "proven" : "open", `caller-${index}`, started));
+        if (index % 7 === 6) runs[index - 5].release();
+        await nextTurn();
+        expect(gate.running).toBeLessThanOrEqual(2);
+        expect(gate.waiting).toBeLessThanOrEqual(16);
+      }
+    } finally {
+      await drain(runs);
+    }
+    expect(gate.running).toBe(0);
+    expect(gate.waiting).toBe(0);
+  });
+
+  it("refuses a proven waiter that waits the full five seconds", async () => {
+    vi.useFakeTimers();
+    const gate = new VerificationGate();
+    const started: string[] = [];
+    const runs = [hold(gate, "open", "first", started), hold(gate, "open", "second", started)];
+    try {
+      const waiter = hold(gate, "proven", "proven", started);
+      runs.push(waiter);
+      expect(gate.waiting).toBe(1);
+
+      await vi.advanceTimersByTimeAsync(VERIFICATION_QUEUE_WAIT_MS);
+
+      expect(waiter.state.outcome).toBe("refused:queue_timeout");
+      expect(gate.waiting).toBe(0);
+    } finally {
+      await drain(runs);
+    }
   });
 });

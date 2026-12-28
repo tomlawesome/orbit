@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { WorkspaceError, json } from "../../web/src/lib/data/workspace.js";
 import { holds, until } from "../../scripts/test-wait.mjs";
+import { SESSION_FIXTURE } from "../../web/src/lib/data/fixtures/workspace.js";
+import { answerWith } from "../../web/src/lib/data/answer-with.js";
 
 /*
  * #1151 W2-R3: `json()` is the one place every caller in workspace.js decodes
@@ -132,7 +134,7 @@ describe("signOut() against a dead or stale session (#1316)", () => {
     const calls = [];
     vi.stubGlobal("fetch", vi.fn(async (url, init) => {
       calls.push({ url, init });
-      if (url === "/api/auth/session") return reply(200, { csrfToken: token });
+      if (url === "/api/auth/session") return reply(200, answerWith(SESSION_FIXTURE, { csrfToken: token }));
       return reply(200, { redirectTo: null });
     }));
     const { readSession, signOut } = await import("../../web/src/lib/data/workspace.js");
@@ -153,7 +155,7 @@ describe("signOut() against a dead or stale session (#1316)", () => {
       if (url === "/api/auth/session") {
         return sessionDown
           ? reply(503, { error: { message: "Unavailable", code: "unavailable" } })
-          : reply(200, { csrfToken: "A" });
+          : reply(200, answerWith(SESSION_FIXTURE, { csrfToken: "A" }));
       }
       return reply(200, { redirectTo: null });
     }));
@@ -196,7 +198,7 @@ describe("signOut() against a dead or stale session (#1316)", () => {
         if (signedOut && status === 401) {
           return reply(401, { error: { message: "Sign in required", code: "unauthenticated" } });
         }
-        return reply(200, { csrfToken: "A" });
+        return reply(200, answerWith(SESSION_FIXTURE, { csrfToken: "A" }));
       }
       return reply(200, { redirectTo: null });
     }));
@@ -213,7 +215,7 @@ describe("signOut() against a dead or stale session (#1316)", () => {
 
   it("still rejects with a 403 WorkspaceError when the logout POST is refused", async () => {
     vi.stubGlobal("fetch", vi.fn(async (url) => {
-      if (url === "/api/auth/session") return reply(200, { csrfToken: "A" });
+      if (url === "/api/auth/session") return reply(200, answerWith(SESSION_FIXTURE, { csrfToken: "A" }));
       return reply(403, { error: { message: "CSRF failed", code: "csrf_failed" } });
     }));
     const { signOut, WorkspaceError: FreshError } = await import("../../web/src/lib/data/workspace.js");
@@ -348,7 +350,7 @@ describe("a 401 after the reader signed out (#1520)", () => {
       return route();
     }));
   }
-  const session = () => reply(200, { csrfToken: "token" });
+  const session = () => reply(200, answerWith(SESSION_FIXTURE, { csrfToken: "token" }));
 
   beforeEach(() => {
     vi.resetModules();

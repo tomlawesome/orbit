@@ -1,5 +1,5 @@
 import { ZodError } from "zod";
-import { appErrorResponse, KeyUnavailableError, MaintenanceActiveError, MalformedJsonError } from "@/lib/app-error";
+import { appErrorResponse, KeyUnavailableError, MaintenanceActiveError, MalformedJsonError, reportUnexpectedError } from "@/lib/app-error";
 import { AuthError, asAuthError } from "@/lib/auth/errors";
 import {
   reportAuthConfiguration,
@@ -15,6 +15,9 @@ export function authErrorResponse(error: unknown): Response {
   if (error instanceof KeyUnavailableError) return appErrorResponse(error);
   /* Nor is a body that is not JSON (#1688): the client's 400, as everywhere. */
   if (error instanceof MalformedJsonError) return appErrorResponse(error);
+  /* The answer below hides an unexpected fault as provider_error, so the log
+     has to say it (#1326). */
+  if (!(error instanceof AuthError) && !(error instanceof ZodError)) reportUnexpectedError(error);
   const authError = error instanceof ZodError
     ? new AuthError("auth_not_configured", "Authentication runtime configuration is incomplete", 503, { cause: error })
     : asAuthError(error);

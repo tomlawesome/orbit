@@ -21,8 +21,8 @@ import { AppError } from "@/lib/errors";
  *
  * `dispose()` reads the rest of the body away, whatever state the reader is
  * in, so a refusal leaves the connection able to answer the next request
- * (hooks.server.js's `drainUnread` skips a body that is locked, as this one
- * is from the start).
+ * (src/server/http/router.ts's `drainUnread` skips a body that is locked, as
+ * this one is from the start).
  */
 
 const CRLF = Buffer.from("\r\n");

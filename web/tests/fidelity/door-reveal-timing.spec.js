@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { APP } from "./pocket-states.js";
+import { AVAILABILITY_FIXTURES, HEALTH_FIXTURES, SIGNED_OUT_FIXTURE } from "../../src/lib/data/fixtures/sign-in.js";
 
 /*
  * THE DOOR'S FIRST LIGHT: ITS ORDER AND OFFSETS (#1253, #1515). Since the
@@ -33,8 +34,7 @@ import { APP } from "./pocket-states.js";
 /* the door as a configured instance with a provider and local sign-in
    shows it (the gate, and the local-login line under it), answered
    per page so no fixture state leaks in (as longtask measure did, #1253) */
-const HEALTHY = { configured: true, phase: "running", contactAddress: null };
-const DOOR = { ...HEALTHY, claimed: true, methods: { local: true, oidc: true, localAccounts: true } };
+const DOOR = AVAILABILITY_FIXTURES.mixed;
 /** @param {import("@playwright/test").Route} route @param {number} status @param {unknown} body */
 const answer = (route, status, body) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
 
@@ -109,9 +109,9 @@ for (const size of SIZES) {
   test(`door first light: the site's order and offsets, ${size.name}`, async ({ page, browserName }) => {
     test.setTimeout(40_000);
     await page.setViewportSize(size.viewport);
-    await page.route("**/api/health", (r) => answer(r, 200, { status: "ready" }));
+    await page.route("**/api/health", (r) => answer(r, 200, HEALTH_FIXTURES.ready));
     await page.route("**/api/auth/availability", (r) => answer(r, 200, DOOR));
-    await page.route("**/api/auth/session", (r) => answer(r, 401, { error: "unauthenticated" }));
+    await page.route("**/api/auth/session", (r) => answer(r, 401, SIGNED_OUT_FIXTURE));
     await page.addInitScript(installReveal);
 
     await page.goto(`${APP}/login`, { waitUntil: "load" });

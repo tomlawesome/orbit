@@ -14,13 +14,14 @@ vi.mock("orbit/lib/auth/session", () => ({ requireSession: vi.fn(), assertCsrf: 
 
 const post = async (filename) => {
   vi.stubEnv("ORBIT_FIXTURES", "1");
-  const { POST } = await import("../../web/src/routes/api/households/[householdId]/item-document-inspection/+server.js");
+  const { POST } = await import("../../src/server/http/routes/households/[householdId]/item-document-inspection.ts");
+  const { harness } = await import("../../web/src/lib/server/fixture-routes.js");
   const headers = filename === undefined ? {} : { "x-orbit-filename": encodeURIComponent(filename) };
   const response = await POST({
     cookies: { get: () => undefined, set: () => {} },
     params: { householdId: "household-id" },
     request: new Request("http://localhost/x", { method: "POST", headers }),
-  });
+  }, (seen) => harness({ id: "/api/households/[householdId]/item-document-inspection", method: "POST" }, seen));
   return { response, body: await response.json() };
 };
 
