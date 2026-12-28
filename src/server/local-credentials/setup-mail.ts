@@ -96,6 +96,8 @@ interface Recipient {
    * account still holds this index (#1869): see `issueAndSend`.
    */
   emailIndex: string | null;
+  /** When the password was last set, null for none. The link is written only while this holds: see `issueAndSend`. */
+  passwordChangedAt: Date | null;
 }
 
 /**
@@ -146,7 +148,8 @@ export function unreadableAddressError(state: MetadataFieldState | undefined): A
  * per-user lock across an SMTP exchange is not an option, so the write is
  * optimistic instead: `persistSetupToken` writes only while the account still
  * holds the address index read here, and otherwise refuses 409
- * `address_changed`, leaving the link that went to the old mailbox dead.
+ * `address_changed`, leaving the link that went to the old mailbox dead. A
+ * password set in between is refused the same way, 409 `password_changed`.
  */
 async function issueAndSend(
   recipient: Recipient,
@@ -200,6 +203,7 @@ async function issueAndSend(
   await persistSetupToken(recipient.id, minted, actorUserId, {
     onlyIfNoLiveLink: Boolean(outcome.sendError),
     sentToAddressIndex: recipient.emailIndex,
+    passwordChangedAt: recipient.passwordChangedAt,
   });
 
   return { sentTo: email, expiresAt: minted.expiresAt, sendError: outcome.sendError };
@@ -291,6 +295,7 @@ export async function readRecipient(userId: string): Promise<{
       displayName: users.displayName,
       disabledAt: users.disabledAt,
       credential: localCredentials.userId,
+      passwordChangedAt: localCredentials.passwordChangedAt,
     })
     .from(users)
     .leftJoin(localCredentials, eq(localCredentials.userId, users.id))
@@ -303,7 +308,13 @@ export async function readRecipient(userId: string): Promise<{
   const address = (await openInstanceMetadataReader(db))
     .text("users.email", row.id, { encrypted: row.emailEnc });
   return {
-    recipient: { id: row.id, displayName: row.displayName, email: address.value, emailIndex: row.emailIndex },
+    recipient: {
+      id: row.id,
+      displayName: row.displayName,
+      email: address.value,
+      emailIndex: row.emailIndex,
+      passwordChangedAt: row.passwordChangedAt,
+    },
     addressState: address.state,
     hasCredential: Boolean(row.credential),
     disabledAt: row.disabledAt,

@@ -449,7 +449,11 @@ async function attemptVerification(
       updatedAt: new Date(),
       ...(upgradedHash ? { passwordHash: upgradedHash } : {}),
     })
-    .where(eq(localCredentials.userId, account.userId));
+    .where(and(
+      eq(localCredentials.userId, account.userId),
+      /* Only over the hash that was checked: a password set meanwhile stays. */
+      upgradedHash ? eq(localCredentials.passwordHash, account.passwordHash) : undefined,
+    ));
 
   return { outcome: "verified", userId: account.userId };
 }
@@ -690,12 +694,22 @@ export function mintSetupToken(
  * provider sign-in re-encrypts an unchanged address, which is no change. That refuses 409
  * `address_changed` and writes nothing; the mail that went carries a link
  * that never works.
+ *
+ * `passwordChangedAt`, when given, is when the account's password was last set,
+ * null for none, read before the send. A password set since then ended the
+ * account's links under this same lock (ADR-0055 section 5), so this one is
+ * refused the same way: 409 `password_changed`, nothing written.
  */
 export async function persistSetupToken(
   userId: string,
   minted: MintedSetupToken,
   createdByUserId: string | null,
-  options: { onlyIfNoLiveLink?: boolean; sentToAddressIndex?: string | null; sendConfirmed?: boolean } = {},
+  options: {
+    onlyIfNoLiveLink?: boolean;
+    sentToAddressIndex?: string | null;
+    passwordChangedAt?: Date | null;
+    sendConfirmed?: boolean;
+  } = {},
 ): Promise<boolean> {
   const { sendConfirmed = true } = options;
   return await getDb().transaction(async (transaction) => {
@@ -709,6 +723,18 @@ export async function persistSetupToken(
         "This account's address changed while the link was being sent, so that link will not work; send a new one",
         409,
       );
+    }
+
+    if (options.passwordChangedAt !== undefined) {
+      const [credential] = await transaction.select({ changedAt: localCredentials.passwordChangedAt })
+        .from(localCredentials).where(eq(localCredentials.userId, userId)).limit(1);
+      if (credential && credential.changedAt.getTime() !== options.passwordChangedAt?.getTime()) {
+        throw new AppError(
+          "password_changed",
+          "This account's password changed while the link was being sent, so that link will not work; send a new one if it is still needed",
+          409,
+        );
+      }
     }
 
     const supersededAt = new Date();

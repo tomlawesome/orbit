@@ -709,7 +709,7 @@ describe("PUT /api/admin/users/{userId}/email: racing what goes to the address",
 });
 
 /**
- * A LINK MAILED WHILE THE PASSWORD CHANGES (#2172, spec-link-race §1): the
+ * A LINK MAILED WHILE THE PASSWORD CHANGES (#2172, ADR-0055 section 5): the
  * password twin of the address race above. The stand-in mailer changes the
  * password while it "sends", so the change lands between the read and the
  * store. The link must not be stored, and the mailed token must not work.

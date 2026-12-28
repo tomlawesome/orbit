@@ -539,7 +539,7 @@ describe("a new password retires every other live link (ADR-0055 §5, \"A new pa
 
 /**
  * A LINK STORED AFTER THE PASSWORD CHANGED, AND A RE-HASH THAT PUTS AN OLD
- * PASSWORD BACK (#2172, spec-link-race). Both are compare-and-set: the write
+ * PASSWORD BACK (#2172, ADR-0055 section 5). Both are compare-and-set: the write
  * applies only while what was read is still what is stored.
  */
 async function passwordChangedAtOf(userId: string): Promise<Date | null> {
@@ -559,7 +559,7 @@ async function rowsFor(userId: string) {
     .from(credentialSetupTokens).where(eq(credentialSetupTokens.userId, userId));
 }
 
-describe("persistSetupToken with passwordChangedAt (spec-link-race section 1)", () => {
+describe("persistSetupToken with passwordChangedAt (ADR-0055 section 5)", () => {
   it("readRecipient reports the stored moment, and null for an account with no password", async () => {
     const fixture = await createIntegrationFixture("link-race-recipient");
     try {
@@ -675,7 +675,7 @@ describe("persistSetupToken with passwordChangedAt (spec-link-race section 1)", 
   }, 30_000);
 });
 
-describe("verifyCredential's re-hash is a compare-and-set (spec-link-race section 2)", () => {
+describe("verifyCredential's re-hash is a compare-and-set", () => {
   const SIGN_IN_PASSWORD = "the-password-signed-in-with";
 
   /** A hash that is not Argon2id (the cheap test policy has no weaker cost to use), so a sign-in wants to replace it. */
