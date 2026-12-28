@@ -18,7 +18,7 @@ import { clearMailState, fakeTransporter, setUpSending } from "./support/mail-se
 import { callRoute, loadRoute } from "./support/request-event";
 
 /**
- * THE REQUIREMENT, END TO END (#2172, ADR-0053 section 6, build step 6).
+ * THE REQUIREMENT, END TO END (#2172, ADR-0055 section 6, build step 6).
  *
  * A member who has forgotten the password must get back in while sign-in is
  * flooded and while their account is locked, and an administrator must not
@@ -187,7 +187,7 @@ describe("a member who forgot the password, while sign-in is flooded and the acc
     expect(await getDb().select({ id: credentialSetupTokens.id }).from(credentialSetupTokens)
       .where(eq(credentialSetupTokens.userId, primary.id))).toEqual([]);
 
-    /* ADR-0053 build step 6 says a second administrator's recovery link lets
+    /* ADR-0055 build step 6 says a second administrator's recovery link lets
        the primary administrator in; `sendSetupLink` refuses that by design
        (ADR-0022 section 5): their way back is the recovery link on the server. */
     await expect(sendSetupLink(adminId, primary.id, { mailer: { async sendEmail() {} } }))

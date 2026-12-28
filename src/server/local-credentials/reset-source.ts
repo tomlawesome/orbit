@@ -15,7 +15,7 @@ function slash64(address: string): string {
 
 /**
  * Who a forgotten-password request comes from, for its share of the intake
- * (#2172, ADR-0053 §2): the visitor's IPv4 address, or the /64 of an IPv6 one,
+ * (#2172, ADR-0055 §2): the visitor's IPv4 address, or the /64 of an IPv6 one,
  * since one visitor commonly has a whole /64. `null` when there is no address,
  * or when the ORBIT_TRUSTED_PROXIES setting cannot be read.
  */

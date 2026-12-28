@@ -535,7 +535,7 @@ function setupTokenDigest(token: string): string {
 /**
  * What a one-use link is for: a first password (`setup`), a forgotten one an
  * administrator or the CLI answers (`recovery`), or a forgotten one its owner
- * asked for (`reset`, ADR-0053).
+ * asked for (`reset`, ADR-0055).
  */
 export type CredentialSetupTokenPurpose = "setup" | "recovery" | "reset";
 
@@ -553,10 +553,10 @@ export type IssuedSetupTokenPurpose = Exclude<CredentialSetupTokenPurpose, "rese
  */
 export const RECOVERY_TOKEN_TTL_MS = 5 * 60 * 1000;
 
-/** ADR-0053 §4: how long a link its owner asked for lasts, before any lengthening for repeated requests. */
+/** ADR-0055 §4: how long a link its owner asked for lasts, before any lengthening for repeated requests. */
 export const RESET_TOKEN_TTL_MS = 20 * 60 * 1000;
 
-/** ADR-0053 §4: how long one lasts after repeated requests in a day. */
+/** ADR-0055 §4: how long one lasts after repeated requests in a day. */
 export const RESET_TOKEN_REPEATED_TTL_MS = 4 * 60 * 60 * 1000;
 
 /**
@@ -670,7 +670,7 @@ export function mintSetupToken(
  * With that option it answers whether it wrote.
  *
  * `sendConfirmed: false` is for a `reset`, whose row is written before its
- * mail is sent (ADR-0053 §2). It records no `setup_link_issued`:
+ * mail is sent (ADR-0055 §2). It records no `setup_link_issued`:
  * `settleResetToken` does, once the send has ended.
  *
  * Locked per user (#1151 A1-R4): the "supersede, then insert" pair below
@@ -761,7 +761,7 @@ async function recordSetupLinkIssued(
 }
 
 /**
- * Settles a `reset` link once its mail went, or may have (ADR-0053 §2). With
+ * Settles a `reset` link once its mail went, or may have (ADR-0055 §2). With
  * `acceptedUntil` the mail server took the mail: the link is confirmed and
  * lasts until then. With null nobody knows: it stays as it was written. Either
  * way `setup_link_issued` is recorded in the same transaction.
@@ -806,7 +806,7 @@ export async function settleResetToken(
 }
 
 /**
- * Deletes a `reset` link whose mail provably did not go (ADR-0053 §2), so that
+ * Deletes a `reset` link whose mail provably did not go (ADR-0055 §2), so that
  * it holds nobody up. A confirmed link is never deleted.
  */
 export async function discardUnsentResetToken(tokenHash: string): Promise<void> {
@@ -825,7 +825,7 @@ export async function discardUnsentResetToken(tokenHash: string): Promise<void> 
 export type WayBack = "sign_in_page" | "another_administrator" | "server";
 
 /**
- * Which way back works for this account (ADR-0053 §7, §8), null when there is
+ * Which way back works for this account (ADR-0055 §7, §8), null when there is
  * no such account. Both places that say who administers the instance are read
  * directly, disabled or not. Owning a household is not administering it.
  */
@@ -846,7 +846,7 @@ export async function wayBackFor(
 
 /**
  * Whether this account may set a new password through a mailed reset link
- * (ADR-0053 §7). An administrator may not: a mailbox alone must not be enough
+ * (ADR-0055 §7). An administrator may not: a mailbox alone must not be enough
  * to take over the instance.
  */
 export async function mayResetByMail(
@@ -933,7 +933,7 @@ async function applyPasswordChange(
 ): Promise<PasswordChangeOutcome> {
   const { replaced } = await writePasswordHash(executor, userId, passwordHash);
   const now = new Date();
-  /* A first password too: a link sent before it could replace it (ADR-0053
+  /* A first password too: a link sent before it could replace it (ADR-0055
      section 5). The link that brought this password is already consumed. */
   await retireLiveLinks(executor, userId, now);
   let sessionsRevoked = 0;
@@ -1083,7 +1083,7 @@ const setupTokenState = {
 /**
  * Refuses a link that is unknown, spent or expired, or whose account is
  * disabled, and a `reset` whose account has no password left to replace
- * (ADR-0053 §5): one answer for all of them.
+ * (ADR-0055 §5): one answer for all of them.
  */
 function assertSetupTokenUsable<Row extends {
   purpose: string;
@@ -1097,7 +1097,7 @@ function assertSetupTokenUsable<Row extends {
   if (row.purpose === "reset" && !row.hasPassword) throw setupTokenInvalid();
 }
 
-/** Refuses a `reset` link of somebody who is an administrator by now, as any dead link (ADR-0053 §5, §7). */
+/** Refuses a `reset` link of somebody who is an administrator by now, as any dead link (ADR-0055 §5, §7). */
 async function assertResetAllowed(
   row: { userId: string; purpose: string },
   executor: ReturnType<typeof getDb> | Executor,

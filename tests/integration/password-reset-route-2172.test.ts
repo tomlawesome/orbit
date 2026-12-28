@@ -15,7 +15,7 @@ import { cleanupIntegrationEnvironment, createIntegrationFixture } from "./suppo
 import { callRoute, loadRoute, type MinimalRequestEvent } from "./support/request-event";
 
 /**
- * THE FORGOTTEN-PASSWORD ROUTE AND ITS PIPELINE (#2172, ADR-0053 section 2,
+ * THE FORGOTTEN-PASSWORD ROUTE AND ITS PIPELINE (#2172, ADR-0055 section 2,
  * section 10, build step 4, as revised 2026-12-26).
  *
  * `POST /api/auth/local/reset` offers what was typed to the pipeline and

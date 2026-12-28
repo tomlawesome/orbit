@@ -9,7 +9,7 @@ import { until } from "../../../scripts/test-wait.mjs";
 import { sendBoundedMail } from "./send";
 
 /**
- * A SEND WHOSE SIGNAL FIRES CLOSES ITS CONNECTION (#2172, ADR-0053 §2, "The
+ * A SEND WHOSE SIGNAL FIRES CLOSES ITS CONNECTION (#2172, ADR-0055 §2, "The
  * cut-off closes that send's connection").
  *
  * The 60-second cut-off of a reset mail is only a limit if the socket really

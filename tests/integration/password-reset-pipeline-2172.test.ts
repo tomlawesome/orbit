@@ -15,7 +15,7 @@ import { useCheapPasswordHashing } from "./support/cheap-password-hashing";
 import { cleanupIntegrationEnvironment, createIntegrationFixture } from "./support/fixtures";
 
 /**
- * THE PIPELINE ON A REAL DATABASE, WITHOUT THE ROUTE (#2172, ADR-0053 section
+ * THE PIPELINE ON A REAL DATABASE, WITHOUT THE ROUTE (#2172, ADR-0055 section
  * 2, section 4, section 9, build steps 3 and 4, as revised 2026-12-26).
  *
  * The unit file `reset-pipeline.test.ts` tries the intake, the share and the

@@ -1,5 +1,5 @@
 /**
- * TELLING AN ACCOUNT THAT A LINK REPLACED ITS PASSWORD (#2172, ADR-0053 §8).
+ * TELLING AN ACCOUNT THAT A LINK REPLACED ITS PASSWORD (#2172, ADR-0055 §8).
  *
  * Best effort: by the time this runs the password is changed and the answer
  * has been given, so nothing here can alter either. It is tried once.

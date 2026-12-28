@@ -13,7 +13,7 @@ import { clearMailState, fakeTransporter, setUpSending } from "./support/mail-se
 import { callRoute, loadRoute } from "./support/request-event";
 
 /**
- * THE NOTICE THAT A PASSWORD WAS CHANGED (#2172, ADR-0053 section 8, build
+ * THE NOTICE THAT A PASSWORD WAS CHANGED (#2172, ADR-0055 section 8, build
  * step 5).
  *
  * Using a `reset` or `recovery` link replaces an existing password, and the
@@ -123,7 +123,7 @@ describe("the notice that a password was changed", () => {
     expect(String(messages[0].text)).not.toMatch(/\/setup\//u);
   }, 20_000);
 
-  /* Who can get them in again decides the last paragraph (ADR-0053 section 8). */
+  /* Who can get them in again decides the last paragraph (ADR-0055 section 8). */
   it.each([
     ["a member", "none", /from the\s+sign-in page now/u],
     ["an administrator", "flag", /Ask another administrator for a\s+new\s+link now/u],

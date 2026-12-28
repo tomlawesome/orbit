@@ -55,7 +55,7 @@ import type { AvailabilityAnswer } from "@/server/http/types";
  * for the same reason `localAccounts` is -- a hiccup understates what the
  * instance does rather than promising something it cannot do.
  *
- * `passwordReset` (#2172, ADR-0053 §7) says whether the door may offer to mail
+ * `passwordReset` (#2172, ADR-0055 §7) says whether the door may offer to mail
  * a link that resets a forgotten password: outgoing mail is set up and some
  * account has a password to replace (`localAccounts`). It describes the
  * instance, never an account, and is false when either read fails, for the

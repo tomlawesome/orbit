@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { renderPasswordChangedMail, renderResetMail } from "./mail";
 
 /**
- * The two mails around a forgotten-password reset, pinned (#2172, ADR-0053 §3
+ * The two mails around a forgotten-password reset, pinned (#2172, ADR-0055 §3
  * and §8). Rendering only: nothing here reaches a database or a clock.
  *
  * The reset mail is asked for by anybody who types an address, so it must
@@ -20,7 +20,7 @@ const RESET = {
 };
 
 /*
- * ADR-0053 §8 ends the changed mail three ways, by the account as it is when
+ * ADR-0055 §8 ends the changed mail three ways, by the account as it is when
  * the mail is made: `wayBack` names who or what can get its owner in again.
  */
 const MEMBER = {
@@ -49,7 +49,7 @@ function readerWords(html: string): string {
     .replace(/&(?:#39|#x27|apos|rsquo|#8217);/giu, "'");
 }
 
-describe("the reset mail (ADR-0053 §1, reworded 2026-12-26)", () => {
+describe("the reset mail (ADR-0055 §1, reworded 2026-12-26)", () => {
   it("carries the link exactly as it was given, in the text and in the html", () => {
     const mail = renderResetMail(RESET);
     expect(mail.text).toContain(RESET.link);
@@ -139,7 +139,7 @@ describe("the reset mail (ADR-0053 §1, reworded 2026-12-26)", () => {
   });
 });
 
-describe("the password changed mail (ADR-0053 §8, reworded 2026-12-26)", () => {
+describe("the password changed mail (ADR-0055 §8, reworded 2026-12-26)", () => {
   it("is titled that the password was changed, with the new preheader", () => {
     const mail = renderPasswordChangedMail(MEMBER);
     expect(mail.subject).toBe("Your Orbit password was changed");

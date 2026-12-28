@@ -229,7 +229,7 @@ describe("PostgreSQL public-contact-address contracts (#860)", () => {
 
 
 /**
- * #2172, ADR-0053 section 7 and build step 7: `methods.passwordReset` is true
+ * #2172, ADR-0055 section 7 and build step 7: `methods.passwordReset` is true
  * when mail is configured and local accounts are on, false without mail, and
  * says the same to everybody. Mail is set up and taken away through the real
  * sending settings, with only nodemailer's transport stood in.

@@ -11,7 +11,7 @@ import { cleanupIntegrationEnvironment, createIntegrationFixture } from "./suppo
 import { callRoute, loadRoute } from "./support/request-event";
 
 /**
- * THE STORE UNDER A FORGOTTEN-PASSWORD LINK (#2172, ADR-0053, build steps 1
+ * THE STORE UNDER A FORGOTTEN-PASSWORD LINK (#2172, ADR-0055, build steps 1
  * and 2 of the database part).
  *
  * A reset link is a third kind of one-use link beside setup and recovery. It
@@ -19,7 +19,7 @@ import { callRoute, loadRoute } from "./support/request-event";
  * of any kind is refused for a disabled account, and a reset link is refused
  * once the account has no local password to reset.
  *
- * ADR-0053 build step 1, as revised 2026-12-26: a row says whether the mail
+ * ADR-0055 build step 1, as revised 2026-12-26: a row says whether the mail
  * for it was accepted (`send_confirmed`, true for everything written before and
  * for every administrator's link), and a reset link no longer works for an
  * account that has become an administrator since it was mailed, whether by
@@ -189,7 +189,7 @@ async function sendConfirmed(userId: string): Promise<boolean[]> {
   return rows.map((row) => Boolean((row as { send_confirmed: boolean }).send_confirmed));
 }
 
-describe("whether the mail for a link was accepted (send_confirmed, ADR-0053 §3)", () => {
+describe("whether the mail for a link was accepted (send_confirmed, ADR-0055 §3)", () => {
   it("is true for a row written the way every row was written before, and for a reset row nobody marked", async () => {
     const fixture = await createIntegrationFixture("reset-confirmed-default");
     try {
@@ -235,7 +235,7 @@ describe("whether the mail for a link was accepted (send_confirmed, ADR-0053 §3
   }, 30_000);
 });
 
-describe("a reset link for an account that has become an administrator since (ADR-0053 §5, §7)", () => {
+describe("a reset link for an account that has become an administrator since (ADR-0055 §5, §7)", () => {
   async function makeAdministrator(userId: string, how: "flag" | "primary"): Promise<void> {
     if (how === "flag") {
       await getDb().update(users).set({ isInstanceAdmin: true }).where(eq(users.id, userId));
@@ -372,7 +372,7 @@ describe("a reset link for an account that has become an administrator since (AD
   }, 30_000);
 });
 
-describe("a new password retires every other live link (ADR-0053 §5, \"A new password retires every other live link\")", () => {
+describe("a new password retires every other live link (ADR-0055 §5, \"A new password retires every other live link\")", () => {
   const MEMBERS_OWN_PASSWORD = "a-password-from-settings";
 
   async function newHash(password = MEMBERS_OWN_PASSWORD): Promise<string> {

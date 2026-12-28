@@ -30,7 +30,7 @@ import { api } from "@/server/http/wrap";
  * no prior session to revoke.
  *
  * A replaced password is told to the account by mail, after this answers and
- * whatever it answers (ADR-0053 §8).
+ * whatever it answers (ADR-0055 §8).
  */
 export const POST = api(
   async (event) => {

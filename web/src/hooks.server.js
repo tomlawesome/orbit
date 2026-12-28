@@ -367,7 +367,7 @@ export async function handle({ event, resolve }) {
 
 /**
  * The setup link's answer, told never to pass its own address on (#2172,
- * ADR-0053 §5): the address holds a one-use secret. Set here rather than in the
+ * ADR-0055 §5): the address holds a one-use secret. Set here rather than in the
  * page's load, so that the locked and maintenance screens answered at that
  * address carry it too, and it says nothing about whether the link works. Any
  * other page is returned as it is. Rebuilt for the reason `neverStored` gives.

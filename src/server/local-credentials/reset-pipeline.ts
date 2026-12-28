@@ -1,5 +1,5 @@
 /**
- * THE PIPELINE BEHIND THE FORGOTTEN-PASSWORD FORM (#2172, ADR-0053 §2).
+ * THE PIPELINE BEHIND THE FORGOTTEN-PASSWORD FORM (#2172, ADR-0055 §2).
  *
  * The route offers what was typed and answers at once, so the answer cannot
  * depend on the address. Two stages then deal with it, walled off from each
@@ -54,7 +54,7 @@ export interface PasswordResetPipeline {
   /**
    * Drops what waits and takes nothing more. Resolves at once and never
    * rejects. A turn in progress is left alone: its link was written before its
-   * mail left, so no promise depends on this being called (ADR-0053 §2).
+   * mail left, so no promise depends on this being called (ADR-0055 §2).
    */
   stop(): Promise<void>;
 }

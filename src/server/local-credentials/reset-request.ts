@@ -1,5 +1,5 @@
 /**
- * ONE ACCOUNT'S TURN TO BE MAILED A RESET LINK (#2172, ADR-0053 §2 to §4, §7, §9).
+ * ONE ACCOUNT'S TURN TO BE MAILED A RESET LINK (#2172, ADR-0055 §2 to §4, §7, §9).
  *
  * Anybody can type any address, and the form answers before any of this runs.
  * So nothing here tells the asker anything: the outcome is one bounded word
@@ -67,19 +67,19 @@ export interface PasswordResetSender {
   handle(accountId: string): Promise<PasswordResetOutcome>;
 }
 
-/** ADR-0053 §2: the longest wait for one database step. */
+/** ADR-0055 §2: the longest wait for one database step. */
 export const DATABASE_STEP_LIMIT_MS = 5_000;
-/** ADR-0053 §2: the longest one send may take, from start to finish. */
+/** ADR-0055 §2: the longest one send may take, from start to finish. */
 const SEND_LIMIT_MS = 60_000;
-/** ADR-0053 §2: how long an account is left alone after a send that provably failed. */
+/** ADR-0055 §2: how long an account is left alone after a send that provably failed. */
 const FAILED_SEND_PAUSE_MS = 60_000;
-/** ADR-0053 §4: this many short links in the window, then the longer ones. */
+/** ADR-0055 §4: this many short links in the window, then the longer ones. */
 const SHORT_LINKS_PER_WINDOW = 3;
 const LINK_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 type AddressedRecipient = Awaited<ReturnType<typeof readRecipient>>["recipient"] & { email: string };
 
-/** Who may be mailed a reset link; null for everybody else. The whole rule is here (ADR-0053 §2, §7). */
+/** Who may be mailed a reset link; null for everybody else. The whole rule is here (ADR-0055 §2, §7). */
 async function readEligible(accountId: string): Promise<AddressedRecipient | null> {
   const { recipient, hasCredential, disabledAt } = await readRecipient(accountId);
   if (disabledAt || !hasCredential || !recipient.email) return null;
@@ -90,7 +90,7 @@ async function readEligible(accountId: string): Promise<AddressedRecipient | nul
 /**
  * Whether any link of this account is live, whatever its purpose, and how many
  * resets the window holds. Only those whose mail the server took are counted:
- * an outage must not move an account to the longer lifetime (ADR-0053 §4).
+ * an outage must not move an account to the longer lifetime (ADR-0055 §4).
  */
 async function readLinks(userId: string): Promise<{ live: boolean; recentResets: number }> {
   const at = new Date();
@@ -243,7 +243,7 @@ function accountMoved(error: unknown): boolean {
  * short lifetime and counts for nothing. `issueAndSend` sends first instead,
  * because an administrator's link replaces the one before it; this one never
  * does, or a stranger asking again could retire the link its owner already
- * has (ADR-0053 §2, §4). `persistSetupToken` and `settleResetToken` have the
+ * has (ADR-0055 §2, §4). `persistSetupToken` and `settleResetToken` have the
  * last word on that, each under the per-user lock.
  *
  * The pauses are the sender's own memory, by account; a restart forgets them.

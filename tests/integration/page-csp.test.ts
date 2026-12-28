@@ -345,7 +345,7 @@ describe("every response carries X-Frame-Options: DENY (#1411)", () => {
 
 /* -------------------------------------------------- the link page's referrer policy */
 
-/* #2172, ADR-0053 section 5: a page that holds a one-use secret in its address
+/* #2172, ADR-0055 section 5: a page that holds a one-use secret in its address
    must not hand that address to whatever it links to or loads. `/setup/<token>`
    is rendered per request; it answers the header for a link that works and
    for one that does not, so the header says nothing about which it was.

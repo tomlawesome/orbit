@@ -38,7 +38,7 @@ import { callRoute, loadRoute } from "./support/request-event";
 
 /**
  * A PROVIDER SIGN-IN THAT CHANGES THE ADDRESS RETIRES WHAT WAS MAILED TO THE
- * OLD ONE (#2151, ADR-0053 §5).
+ * OLD ONE (#2151, ADR-0055 §5).
  *
  * Changing an address through `setUserAddress` already expires every live
  * setup, recovery and reset link and every unspent sign-in approval, in the

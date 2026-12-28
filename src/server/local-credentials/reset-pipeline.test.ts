@@ -5,7 +5,7 @@ import { createPasswordResetPipeline } from "./reset-pipeline";
 import type { ResetClock } from "./reset-request";
 
 /**
- * THE PIPELINE BEHIND THE FORGOTTEN-PASSWORD FORM (#2172, ADR-0053 §2,
+ * THE PIPELINE BEHIND THE FORGOTTEN-PASSWORD FORM (#2172, ADR-0055 §2,
  * revised 2026-12-25): intake, share, order.
  *
  * The route offers what was typed, and the source it came from, and answers.

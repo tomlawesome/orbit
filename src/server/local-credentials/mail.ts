@@ -1,6 +1,6 @@
 /**
  * THE MAILS ABOUT A LOCAL PASSWORD AND ITS ADDRESS, AND NOTHING ELSE (#911,
- * ADR-0023 §3; #2172, ADR-0053 §1 and §8).
+ * ADR-0023 §3; #2172, ADR-0055 §1 and §8).
  *
  * The link an administrator issues is emailed to the address the account is
  * registered with and is never shown to the administrator (owner ruling,
@@ -165,7 +165,7 @@ export interface ResetMailContext {
   displayName: string;
   /** One absolute link, built from the instance's public base URL. */
   link: string;
-  /** How long the link works from now: 20 minutes, or 4 hours after repeated requests (ADR-0053 §4). */
+  /** How long the link works from now: 20 minutes, or 4 hours after repeated requests (ADR-0055 §4). */
   expiresInMs: number;
 }
 
@@ -177,7 +177,7 @@ function lifetimeWords(milliseconds: number): string {
 }
 
 /**
- * The mail a forgotten-password request sends (#2172, ADR-0053 §1). Anybody who
+ * The mail a forgotten-password request sends (#2172, ADR-0055 §1). Anybody who
  * types the address can cause it, so it says so, and it speaks for nobody
  * else: no administrator sent it.
  */
@@ -227,7 +227,7 @@ export interface PasswordChangedMailContext {
   wayBack: WayBack;
 }
 
-/** What the notice tells somebody to do whose password was changed by another (ADR-0053 §8). */
+/** What the notice tells somebody to do whose password was changed by another (ADR-0055 §8). */
 const WAY_BACK_LINES: Record<WayBack, string[]> = {
   sign_in_page: [
     "Was that not you? Reset your password from the sign-in page now, then tell",
@@ -238,7 +238,7 @@ const WAY_BACK_LINES: Record<WayBack, string[]> = {
 };
 
 /**
- * The notice that a link replaced an account's password (#2172, ADR-0053 §8).
+ * The notice that a link replaced an account's password (#2172, ADR-0055 §8).
  * It says what happened and what to do if it was somebody else, and holds no
  * link at all: a notice must never be a way to set a password.
  */

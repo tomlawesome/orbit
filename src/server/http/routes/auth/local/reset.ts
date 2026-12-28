@@ -33,7 +33,7 @@ function peerAddress(event: ApiEvent): string | null {
 }
 
 /**
- * Takes a request to reset a forgotten password (#2172, ADR-0053 §2).
+ * Takes a request to reset a forgotten password (#2172, ADR-0055 §2).
  *
  * Signed out by design, so it takes the bare wrapper and asserts same-origin.
  *

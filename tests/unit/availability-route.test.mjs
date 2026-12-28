@@ -201,7 +201,7 @@ describe("GET /api/auth/availability", () => {
 
 
 /*
- * #2172, ADR-0053 section 7 ("No outgoing mail") and build step 7. The door
+ * #2172, ADR-0055 section 7 ("No outgoing mail") and build step 7. The door
  * offers "forgot your password?" only when `methods.passwordReset` is true:
  * mail is configured and local accounts are on. It is its own field, apart
  * from `secondFactor`, because #1675 will let the two differ. It describes the
@@ -209,7 +209,7 @@ describe("GET /api/auth/availability", () => {
  * direction every other field here fails in.
  *
  * "Local accounts are on" means `methods.localAccounts` is true: some account
- * has a password (ADR-0053 section 7). So passwordReset is mail ready AND
+ * has a password (ADR-0055 section 7). So passwordReset is mail ready AND
  * localAccounts, and false if either read fails.
  */
 describe("GET /api/auth/availability: methods.passwordReset (#2172)", () => {

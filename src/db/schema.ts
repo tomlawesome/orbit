@@ -434,11 +434,11 @@ export const localCredentials = pgTable("local_credentials", {
  * `purpose` is `setup` (an administrator-created user's first password),
  * `recovery` (a forgotten one, including the primary administrator's CLI
  * path, ADR-0022 §5) or `reset` (a forgotten one, asked for by its owner,
- * ADR-0053). `tokenHash` is the sha256 digest of a 32-byte token;
+ * ADR-0055). `tokenHash` is the sha256 digest of a 32-byte token;
  * the token itself is never stored. `createdByUserId` is null when the CLI
  * issued it, and for every `reset`: nobody signed in asked for that one.
  * `sendConfirmed` is false only for a `reset` whose mail the mail server has
- * not said it took (ADR-0053 §3); whether a link works never depends on it.
+ * not said it took (ADR-0055 §3); whether a link works never depends on it.
  */
 export const credentialSetupTokens = pgTable("credential_setup_tokens", {
   id: uuid("id").primaryKey().defaultRandom(),

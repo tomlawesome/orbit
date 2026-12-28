@@ -28,7 +28,7 @@ import { useCheapPasswordHashing } from "./support/cheap-password-hashing";
 import { cleanupIntegrationEnvironment, createIntegrationFixture } from "./support/fixtures";
 
 /**
- * THE SEND STAGE OF THE FORGOTTEN-PASSWORD FORM (#2172, ADR-0053 §2 stage 2,
+ * THE SEND STAGE OF THE FORGOTTEN-PASSWORD FORM (#2172, ADR-0055 §2 stage 2,
  * §3, §4, §7 and §9, build step 3, as revised 2026-12-26).
  *
  * `handle(accountId)` is one account's turn in the send stage. It decides
@@ -527,7 +527,7 @@ describe("an eligible account asking to reset a forgotten password", () => {
     expect(mail.sent[0].text).toMatch(/4 hours/u);
   }, 30_000);
 
-  it("does not count unconfirmed rows towards the 4-hour step, however many there are (ADR-0053 §4)", async () => {
+  it("does not count unconfirmed rows towards the 4-hour step, however many there are (ADR-0055 §4)", async () => {
     const who = await member();
     // Five unconfirmed rows in the last day, all expired, and two confirmed ones: two counted, not seven.
     for (let index = 0; index < 5; index += 1) {
@@ -559,7 +559,7 @@ describe("an eligible account asking to reset a forgotten password", () => {
   }, 30_000);
 });
 
-describe("the row is written before the mail leaves (ADR-0053 §2, write first)", () => {
+describe("the row is written before the mail leaves (ADR-0055 §2, write first)", () => {
   it("is already stored when the mailer is called: unconfirmed, expiring 20 minutes after it was made, with no creator", async () => {
     const who = await member();
     const seen: { rows?: Awaited<ReturnType<typeof resetRows>>; flags?: boolean[] | string; at?: number } = {};
@@ -720,7 +720,7 @@ describe("an account that is not to be mailed", () => {
   }, 30_000);
 });
 
-describe("who counts as an administrator for the mail (ADR-0053 §7)", () => {
+describe("who counts as an administrator for the mail (ADR-0055 §7)", () => {
   it("mails the owner of a household who is not an administrator, and writes one confirmed row", async () => {
     const [flags] = await getDb().select({ admin: users.isInstanceAdmin }).from(users).where(eq(users.id, householdOwner.id));
     expect(flags.admin).toBe(false);
@@ -827,7 +827,7 @@ describe("an address changed while the reset mail is being sent", () => {
   }, 30_000);
 });
 
-describe("a link retired while its mail is on its way is not brought back by the mark (ADR-0053 §2 step 4)", () => {
+describe("a link retired while its mail is on its way is not brought back by the mark (ADR-0055 §2 step 4)", () => {
   const retired = (row: { expiresAt: Date; consumedAt?: Date | null }) => row.expiresAt.getTime() <= Date.now();
 
   it("changing the address mid-send, then the server accepts: not_eligible, the row stays expired, the token is refused, and no reset audit row", async () => {

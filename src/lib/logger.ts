@@ -275,7 +275,7 @@ export const operationalEvents = {
      was involved — and an operator reading the log should be able to tell the
      three apart at a glance. */
   "auth.local": "authentication",
-  /* What became of one forgotten-password request (ADR-0053 §9), as one word
+  /* What became of one forgotten-password request (ADR-0055 §9), as one word
      in the detail. Never an address or a user id. */
   "auth.reset": "authentication",
   /* The limits on wrong passwords by visitor address (ADR-0054 section 7), as
