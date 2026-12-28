@@ -746,6 +746,7 @@ timeout on this one case rather than a global raise.
 ## scripts/pty-deadline.test.mjs "pty deadline reporting > carries the output captured before the kill, so the stall can be located" (500 ms kill deadline)
 
 - 2026-11-28 · fix/2001-menu-room 28958a5ba · local full gate (not CI) · `script` plus bash had printed nothing before the 500 ms kill, so the expected /reached-the-profile-menu/ text was missing; neither the file nor scripts/pty-deadline.mjs has changed since 2026-11-21. It passed alone three times on the same commit. First sighting.
+- 2026-12-28 · !1677 fd06ff1bb · pipeline 8884 / test:node:scripts (job 107290, retried as job 107339, passed) · the expected /reached-the-profile-menu/ text was missing from the kill message again. Second sighting.
 
 ## tests/unit/document-preview-page-route.test.mjs "preview routes: ?page=N and X-Orbit-Page-Count (#1300) > draws page one when no page is asked for, and carries the page count"
 
@@ -1103,12 +1104,6 @@ timeout on this one case rather than a global raise.
 
 - 2026-12-01 · !1535 fix/2040-openssl-exception 00d107d3 (JSON and Dockerfile only; touches neither the test nor the scripts) · pipeline 6188 / fast 2/2 (job 74849, retried as job 74901, passed) · "expected 'cd /tmp/orbit-vitest-eHYvux/orbit-ins…' to contain ' && docker volume rm -- '" at :62. First sighting.
 
-## scripts/install.update-resume-1988.test.mjs:464 "install.sh --update: a `backed-up` record, read against the folder (#1988 ruling G) > a lock left by a killed engine: the waiting line once, then the move, the removal and the resume" (#2029)
-
-- 2026-11-30 · local run, worktree two-fixc, #1987/#1988 test files · host load average about 20-30 (other projects' test runs), run-gate log 20261130-160212-2134500.log · `AssertionError: expected [] to have a length of 1 but got +0` at :472, the line that counts the waiting line in stderr. The file rerun alone on the same code passed. First sighting.
-- 2026-11-30 · local run, fix/2023-staging-tombstone d09e2c0c8, this file alone · host load average about 22, run-gate log 20261130-202811-3310453.log · the same assertion at :472. The same test passed on the base commit c4acfa734 in between.
-- 2026-11-30 · local run, the same commit, three tests picked with -t · host load average about 22, run-gate log 20261130-204328-3619036.log · the same assertion at :472. The test rerun alone on the same code passed (log 20261130-204600-3689119.log). Third sighting: issue #2029. Cause: the test gives the update three seconds to reach the lock.
-
 ## scripts/install.update-rollback-1987.test.mjs:255 "install.sh --update: a complete rollback (#1987) > after the rollback's start, removes orbit-clamav when the put-back .env-orbit has DOCUMENT_SCAN_MODE=disabled"
 
 - 2026-11-30 · local run, worktree two-fixc, #1987/#1988 test files · host load average about 20-30 (other projects' test runs), run-gate log 20261130-160212-2134500.log · `runInstall: the child was killed after its 30000ms deadline without exiting`. The file rerun alone on the same code passed. First sighting.
@@ -1252,6 +1247,7 @@ timeout on this one case rather than a global raise.
 ## scripts/install.update-measure-1986.test.mjs:572 "install.sh --update: the heartbeat moves while the run is still going (#1986) > the beat is timed by the clock, not by counting sleeps ..."
 
 - 2026-12-10 · !1577 000530c42 · pipeline 7017 / fast 1/5 (job 83407) · `expected 2 to be greater than or equal to 3` on a loaded runner; the change (scan exceptions and sidecar pins) touches none of it. First sighting.
+- 2026-12-28 · !1677 fd06ff1bb · pipeline 8884 / test:node:install-undo (job 107295, retried as job 107338, passed) · `expected 2 to be greater than or equal to 3` again. Second sighting.
 
 ## tests/dkim-dns/server.test.mjs:114 "answers NXDOMAIN for other._domainkey.example.test"
 
@@ -1432,6 +1428,7 @@ timeout on this one case rather than a global raise.
 ## tests/integration/local-sign-in.test.ts "answers seven wrong passwords alike for a real account and for an address nobody has"
 
 - 2026-12-28 · dev 8289e4946 · weekly pipeline 8761 / test:integration:auth (job 105293, retried as 105884) · `Test timed out in 15000ms` on a loaded runner; 2.9 s locally on the same tree, where the file's 17 tests passed. First sighting.
+- 2026-12-28 · !1677 fd06ff1bb · pipeline 8884 / test:integration:auth (job 107312, retried as job 107337, passed) · `Test timed out in 15000ms` again. Second sighting.
 
 ## tests/integration/provider-link-removal-mail.test.ts "mail mode: stranded members get the existing setup mail (#1676) > mails exactly the members left with no way in, once each, and leaves the others unmailed"
 
