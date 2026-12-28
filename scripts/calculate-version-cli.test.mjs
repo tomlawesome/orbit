@@ -9,10 +9,8 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 const scriptSource = join(dirname(fileURLToPath(import.meta.url)), "calculate-version.mjs");
 const gitEnv = {
   ...process.env,
-  // Only the system config is emptied (it holds git-lfs filters, no gates). The
-  // global config is left alone so the host's commit gates run on the fixture's
-  // commit instead of being sidestepped (#1526, the #1523 pattern).
-  GIT_CONFIG_SYSTEM: "/dev/null",
+  // The host's git settings are already kept out, by
+  // tests/support/throwaway-git.ts (#1990).
   GIT_AUTHOR_NAME: "Test",
   GIT_AUTHOR_EMAIL: "test@example.invalid",
   GIT_COMMITTER_NAME: "Test",
@@ -33,19 +31,17 @@ function git(root, ...args) {
 }
 
 // The script reads its files from disk and only the tags from git, so the one
-// commit is empty (Minimal Fixture) and the host's commit gates run on it as
-// they do everywhere else: no empty global config, no --no-verify (#1526, the
-// #1523 pattern). The gates take about ten seconds a commit on a busy host, so
-// it is made once and each fixture gets a copy of its .git.
-let gatedGitTemplate;
+// commit is empty (Minimal Fixture). It is made once and each fixture gets a copy
+// of its .git.
+let gitTemplate;
 beforeAll(() => {
   const repo = mkdtempSync(join(tmpdir(), "orbit-calc-version-head-"));
-  gatedGitTemplate = join(repo, ".git");
+  gitTemplate = join(repo, ".git");
   git(repo, "init", "--quiet");
   git(repo, "commit", "--quiet", "--allow-empty", "-m", "fixture");
 }, 120_000);
 afterAll(() => {
-  if (gatedGitTemplate !== undefined) rmSync(dirname(gatedGitTemplate), { recursive: true, force: true });
+  if (gitTemplate !== undefined) rmSync(dirname(gitTemplate), { recursive: true, force: true });
 });
 
 // Builds a throwaway repository laid out like orbit: scripts/, package.json,
@@ -66,7 +62,7 @@ function makeRepo({ tags, releaseLine, packageVersion = "0.2.0", retractedTags =
   if (releaseLine !== undefined) {
     writeFileSync(join(root, "scripts", "release-line.json"), releaseLine);
   }
-  cpSync(gatedGitTemplate, join(root, ".git"), { recursive: true });
+  cpSync(gitTemplate, join(root, ".git"), { recursive: true });
   for (const tag of tags) {
     git(root, "tag", tag);
   }
