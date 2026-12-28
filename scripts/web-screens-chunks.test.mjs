@@ -37,9 +37,12 @@ async function list(env = {}) {
     const tests = stdout
       .split("\n")
       .filter((line) => /^\s+\[fidelity\] › /u.test(line))
-      .map((line) => line.replace(/^\s+\[fidelity\] › /u, "").trim());
+      // No line numbers: listings made at the same time share Playwright's compile
+      // cache, and one can print the compiled file's lines. Playwright refuses two
+      // tests of one title in a file, so file and title name each test exactly.
+      .map((line) => line.replace(/^\s+\[fidelity\] › /u, "").replace(/^(\S+?):\d+:\d+ › /u, "$1 › ").trim());
     const total = /^Total: (\d+) tests? in (\d+) files?/mu.exec(stdout);
-    return { tests, files: new Set(tests.map((test) => test.split(" › ")[0].replace(/:\d+:\d+$/u, ""))), total: total ? Number(total[1]) : undefined };
+    return { tests, files: new Set(tests.map((test) => test.split(" › ")[0])), total: total ? Number(total[1]) : undefined };
   } catch (error) {
     return { error: `${error.message}\n${error.stderr ?? ""}` };
   }
@@ -90,7 +93,7 @@ describe("the fidelity project's list of tests (#2163 point 4)", () => {
     ok(whole, "unsharded");
     for (const [listing, file] of [[withShots, REVIEW], [withClash, CLASH]]) {
       ok(listing, file);
-      expect(listing.tests.filter((test) => !test.startsWith(`${file}:`))).toEqual(whole.tests);
+      expect(listing.tests.filter((test) => !test.startsWith(`${file} › `))).toEqual(whole.tests);
     }
   });
 });
