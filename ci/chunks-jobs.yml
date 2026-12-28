@@ -1323,6 +1323,7 @@ chunks:kit:
   script:
     - |
       cat > .chunk-vitest <<'EOF'
+      tests/integration/account-lock-order-2151.test.ts
       tests/integration/admin-alert.test.ts
       tests/integration/admin-operations-evidence.test.ts
       tests/integration/admin-own-address-1900.test.ts

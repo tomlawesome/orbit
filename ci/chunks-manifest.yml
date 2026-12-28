@@ -254,6 +254,7 @@ chunks:
         - "tests/greenmail/"
         - "tests/integration/about-release-notes.test.ts"
         - "tests/integration/account-lifecycle.test.ts"
+        - "tests/integration/account-lock-order-2151.test.ts"
         - "tests/integration/admin-alert.test.ts"
         - "tests/integration/admin-operations-evidence.test.ts"
         - "tests/integration/admin-own-address-1900.test.ts"
@@ -5126,6 +5127,7 @@ chunks:
   "test:integration:auth":
     tests:
       paths:
+        - "tests/integration/account-lock-order-2151.test.ts"
         - "tests/integration/admin-alert.test.ts"
         - "tests/integration/admin-operations-evidence.test.ts"
         - "tests/integration/admin-own-address-1900.test.ts"
@@ -5493,6 +5495,7 @@ chunks:
         - "src/server/workspace-access.ts"
         - "src/server/workspace-repository.ts"
         - "supply-chain/coverage-floors.mjs"
+        - "tests/integration/account-lock-order-2151.test.ts"
         - "tests/integration/admin-alert.test.ts"
         - "tests/integration/admin-operations-evidence.test.ts"
         - "tests/integration/admin-own-address-1900.test.ts"
