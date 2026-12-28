@@ -7,7 +7,7 @@
 // write throws, as a dead process writes nothing, and the folder stays as it was at that moment. A recursive removal
 // is walked entry by entry, so it can be cut short too. Checks read the folder, not the calls; the one exception is the
 // flush of rollback/ before a saved file is moved, which nothing on disk shows short of a power cut.
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -210,6 +210,48 @@ describe("the undo puts files back from a copy of the saved ones (#1990 L9a)", (
     disarm();
     expect(failures).toEqual([{ path: ".env-orbit", reason: "restore-failed" }]);
     expect(treesOf(targetDir)).toEqual({ ...before, ".env-orbit": expect.toSatisfy((live) => live !== before[".env-orbit"]) });
+    expect(existsSync(sign), "the sign").toBe(true);
+    expect(treesOf(tx.originalDir), "the saved copy").toEqual(before);
+  });
+
+  it("only the rename of the ready folder into place fails: the live folder is moved back as it was, reported restore-failed, and the signed copy is whole", () => {
+    const { targetDir, tx, before, sign } = changedRun();
+    const live = join(targetDir, ".orbit-secrets");
+    chmodSync(live, 0o750); // so the live folder and the saved one differ in mode too
+    const stood = tree(live);
+    // The inode shows that the same folder came back, not a copy of it.
+    const identity = () => (({ ino, uid, gid }) => ({ ino, uid, gid }))(lstatSync(live));
+    const stoodAs = identity();
+    let refused = 0;
+    // Only what holds the saved contents is refused; moving the live folder back onto its place is let through.
+    disk.refuse = (op, from, to) => {
+      const ready = op === "rename" && to === live && tree(from) === before[".orbit-secrets"];
+      if (ready) refused += 1;
+      return ready;
+    };
+    disk.armed = true;
+    const { failures } = tx.rollback();
+    disarm();
+    expect(refused).toBe(1);
+    expect(failures).toEqual([{ path: ".orbit-secrets", reason: "restore-failed" }]);
+    expect(treesOf(targetDir)).toEqual({ ...before, ".orbit-secrets": stood });
+    expect(identity()).toEqual(stoodAs);
+    expect(existsSync(sign), "the sign").toBe(true);
+    expect(treesOf(tx.originalDir), "the saved copy").toEqual(before);
+  });
+
+  it("the flush of the live parent folder fails after the rename: the file is back but reported restore-failed, the others too are back, and the staging folder is kept", () => {
+    const { targetDir, tx, before, sign } = changedRun();
+    disk.refuse = (op, path) => op === "fsync" && path === join(targetDir, "scripts");
+    disk.armed = true;
+    const { failures } = tx.rollback();
+    const live = treesOf(targetDir);
+    const disposed = tx.dispose();
+    disarm();
+    expect(failures).toEqual([{ path: "scripts/configure.sh", reason: "restore-failed" }]);
+    expect(live).toEqual(before);
+    expect(disposed).toMatchObject({ rollbackSucceeded: false, stagingDirectoryRemoved: false, preservedStagingDirectory: tx.stagingDir });
+    expect(treesOf(targetDir)).toEqual(before);
     expect(existsSync(sign), "the sign").toBe(true);
     expect(treesOf(tx.originalDir), "the saved copy").toEqual(before);
   });
