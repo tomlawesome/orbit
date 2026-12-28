@@ -572,8 +572,8 @@
     {
       "name": "Orbit base image (Alpine plus Node from official signed source)",
       "tag": "ghcr.io/tomlawesome/orbit-base-image:latest",
-      "reference": "ghcr.io/tomlawesome/orbit-base-image:latest@sha256:04f7e2d8aae95923d83105bae0cf1b01ac952632b5416d442f927e519c24cf68",
-      "indexDigest": "sha256:04f7e2d8aae95923d83105bae0cf1b01ac952632b5416d442f927e519c24cf68",
+      "reference": "ghcr.io/tomlawesome/orbit-base-image:latest@sha256:f1079ec005c1fa99ab31243ce6ec413e3f51175aa5b2106ab9ddb76f70e0ef8c",
+      "indexDigest": "sha256:f1079ec005c1fa99ab31243ce6ec413e3f51175aa5b2106ab9ddb76f70e0ef8c",
       "platform": "linux/amd64",
       "locations": [
         "Dockerfile"
@@ -583,7 +583,7 @@
       "license": "MIT",
       "licenseSource": "https://github.com/nodejs/node/blob/main/LICENSE",
       "updateOwner": "Orbit maintainers",
-      "resolvedOn": "2026-12-24",
+      "resolvedOn": "2026-12-28",
       "reviewBy": "2027-01-31"
     },
     {
