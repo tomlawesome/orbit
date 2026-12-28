@@ -37,7 +37,9 @@ async function list(grep, env = {}) {
     const tests = stdout
       .split("\n")
       .filter((line) => /^\s+\[pocket-measure\] › /u.test(line))
-      .map((line) => line.replace(/^\s+\[pocket-measure\] › /u, "").trim());
+      // Without the line number: a listing made beside another can print the compiled
+      // file's lines, and Playwright refuses two tests of one title in a file.
+      .map((line) => line.replace(/^\s+\[pocket-measure\] › /u, "").replace(/^([^:›]+):\d+:\d+ › /u, "$1 › ").trim());
     const total = /^Total: (\d+) tests? in (\d+) files?/mu.exec(stdout);
     return { tests, total: total ? Number(total[1]) : undefined };
   } catch (error) {

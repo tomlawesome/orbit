@@ -32,6 +32,7 @@ const lookups = (jobs) => ({
   version: async () => "v0.3.9",
   tagExists: async () => false,
   containsTarget: async () => true,
+  previewContainsMain: async () => true, // #2186
   baseImageCurrent: async () => true,
   sidecarPinsCurrent: async () => true,
   upgradeMatrix: async () => ({ matrix: "true", launcher: "true", updateFrom: ["v0.3.7", "v0.3.6", "v0.3.5"], newestStable: ["v0.3.7", "v0.3.6", "v0.3.5"] }),

@@ -390,7 +390,7 @@ if [[ "${ORBIT_PROMOTE_SKIP_UPDATE_PATH:-}" != "1" || -n "${ORBIT_RELEASE_MANIFE
   manifest_dir=""
   if [[ -z "${ORBIT_RELEASE_MANIFEST:-}" ]]; then
     # Found through the tested commit's own pipelines, never by branch: a hotfix
-    # branch is deleted when it merges (#2066), and the newest pipeline on
+    # branch may be deleted when it merges (#2066), and the newest pipeline on
     # `preview` has no manifest after an empty back-merge (#2127). The shared
     # helper (scripts/ci/fetch-tested-manifest.sh) writes the manifest (from
     # record_image) and its .sig (from the same pipeline's sign_evidence),

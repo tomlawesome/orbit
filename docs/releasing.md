@@ -69,22 +69,8 @@ Then, still before step 1 (#1860):
    PASS line. On the promotion it may stand only on a pass from an earlier
    merge request into `preview`. A SKIP that names no job (the latest-1 slot
    is empty) proves nothing: fill the slot, re-run the pipeline, and link the
-   run that shows the PASS line. The
-   matrix does not cover Fedora, so the
-   launcher's `live-fedora` update leg is still run by hand (#1601). Start an
-   `ai/orbit-launcher` pipeline by hand on `dev` with `RUN_LIVE=true` and four
-   `ai/orbit` job IDs:
-   - `ORBIT_TO_RECORD_IMAGE_JOB` and `ORBIT_TO_SIGN_EVIDENCE_JOB`: this
-     preview's `record_image` and `sign_evidence` jobs.
-   - `ORBIT_FIRST_RECORD_IMAGE_JOB` and `ORBIT_FIRST_SIGN_EVIDENCE_JOB`: the
-     same two jobs of the release it updates from.
-
-   Set all four: without the `FIRST` pair the "from" release is the launcher
-   branch's own previous build. `RUN_LIVE=true` starts both live legs; the
-   one this step needs is `live-fedora`. It installs the earlier release,
-   seeds a household, an item and a document, updates to this preview, and
-   fails naming anything that changed. Link the green `live-fedora` job on
-   the acceptance issue.
+   run that shows the PASS line. Updates
+   on Fedora are not tested before a release (owner, 2026-12-27, #2184).
 3. Update [the roadmap](roadmap.md) for the release: set each row's status
    and evidence to what the accepted code does, mark kept promises
    `delivered`, and add a row for any promise found anywhere new. A promise
@@ -123,6 +109,9 @@ For a promotion into `preview` (`--target preview`):
   `src/release-notes/index.ts` imports it and lists it in `releaseNotes`.
 - `contains-target`: the source branch contains the target branch, so the
   semi-linear merge is not refused as needing a rebase.
+- `main-in-preview`: `preview` contains `main`, so the last release's
+  `main` → `preview` back-merge (step 4) was made and `main` can later take
+  this promotion (#2186).
 - `base-image`: `scripts/check-base-image-current.sh` could run. A moved tag or
   stale packages only warn (exit 3; the readiness check passes and prints the
   warning), because the scan of the built image blocks HIGH and CRITICAL
@@ -200,13 +189,19 @@ For a promotion into `main` (`--target main`): `tag-free`, `changelog`,
 - `main-tree-equals-preview`: `main` is contained in `preview`, and the merge
   result's files equal the `preview` tip's (what
   `scripts/stable-promotion-policy.mjs` requires after the merge).
-- `ghcr-image`: GHCR holds `:sha-<preview tip>`, `:preview` points at it, and
-  the `handoff-<preview tip>` release exists in the handoff repository
-  (#1821, #1824). The repository's name comes from
+- `ghcr-image`: GHCR holds `:sha-<tested commit>`, `:preview` points at it, and
+  the `handoff-<tested commit>` release exists in the handoff repository
+  (#1821, #1824). The tested commit is the `preview` tip when GHCR has its
+  image; after a merged hotfix or an empty back-merge it is the commit
+  `promote_stable` would find: the first one with an image along identical-tree
+  second parents, at most two hops from the tip (`promote_stable` allows three,
+  counted from `main`'s merge commit, one above the tip; #2179). The repository's name comes from
   `.github/workflows/publish-from-gitlab.yml`, never from the protected
   variable.
-- `evidence-window`: the `preview` tip's validation evidence is no more than
-  7 days old (`scripts/ci/verify-validation-evidence.sh`).
+- `evidence-window`: the same tested commit's validation evidence is no more
+  than 7 days old (`scripts/ci/verify-validation-evidence.sh`). When that is not
+  the tip itself, the image's labels must name that commit and `preview` or a
+  `hotfix/*` branch, and that branch must still hold the commit on GitLab.
 - `upgrade-proof`: every upgrade cell shows a real pass on exactly the files
   `preview` holds (#2152, #2178, [ADR-0053](adr/0053-upgrade-cells-stand-on-earlier-pass.md)).
   The cells are read from the newest pipeline, for its final commit, of the
@@ -288,7 +283,7 @@ record names each one's evidence:
 
 - Release acceptance on the deployed preview (step 2): the release agent
   does it on the acceptance issue, with the `upgrade-cell PASS … shape=launcher`
-  line and the `live-fedora` leg; only the owner waives it.
+  line; only the owner waives it.
 - The roadmap update (step 3): the release agent.
 - Checking the notes against the issues merged since the last release
   (step 4): the promotion merge request's reviewer.
@@ -360,7 +355,8 @@ release record for its version; step 4's readiness checks need them.
    (`calculate-version.mjs --channel hotfix`) already exists. Nothing else
    starts, and `release_readiness` is not one of them: it stays for the
    promotions (`dev` into `preview`, `preview` into `main`), and its
-   `slow-gates-green` check is unchanged. You approve and merge by hand.
+   `slow-gates-green` check is unchanged. You approve and merge by hand. Keep the hotfix branch: leave
+   the merge request's delete-source-branch option off.
 2. **The `preview` push after the merge.** `hotfix_promotion_gate` runs first.
    It says the push is a promoted hotfix only if all of these hold, read from
    git and the registry (never the merge message or the merge request API):
@@ -396,8 +392,13 @@ release record for its version; step 4's readiness checks need them.
    image), then the hotfix tip (the image). `promote-stable` finds the
    signed release manifest by commit, not by branch, for every source: it looks
    up the tested commit's pipeline and fetches the manifest from its successful
-   `record_image` job. A hotfix branch is deleted when it merges, and the newest
-   `preview` pipeline has no manifest after an empty back-merge.
+   `record_image` job. The newest `preview` pipeline has no manifest after an
+   empty back-merge.
+   Keep the hotfix branch until `promote_stable` has finished: it refuses
+   unless the branch still holds the tested commit. If the branch is gone,
+   restore it at that commit with
+   `git push -o ci.skip <remote> <commit>:refs/heads/hotfix/<name>`. A plain push
+   would run the whole hotfix gate again, and its new build can move the digest.
    `upgrade-proof` reads the 18 cells from the hotfix branch's own push
    pipeline, so link that pipeline on the acceptance issue for the launcher
    cell. If the merge into `preview` changed any file, promote through `dev`

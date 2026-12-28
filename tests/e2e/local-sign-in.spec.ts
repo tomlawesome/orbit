@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { answerTo } from "./support/answers";
 import { claimCodeFromLog, stackLog } from "./support/bootstrap";
 import { resetDatabaseBetweenSpecFiles } from "./support/database";
 
@@ -51,6 +52,10 @@ const ADMINISTRATOR = {
 
 test.describe.configure({ mode: "serial", retries: 0 });
 
+/* The suite keeps a trace on the first retry, and this file never has one
+   (#2182). */
+test.use({ trace: "retain-on-failure" });
+
 test.beforeAll(async ({ request }) => {
   test.skip(
     test.info().project.name !== DESKTOP_PROJECT,
@@ -96,8 +101,10 @@ async function signOut(page: Page): Promise<void> {
  * No limit is raised: the expectation still has its own default budget.
  */
 function doorReads(page: Page): Promise<unknown> {
-  const answered = (path: string) => page.waitForResponse((response) => new URL(response.url()).pathname === path);
-  return Promise.all([answered("/api/auth/availability"), answered("/api/health")]);
+  const reads = Promise.all([answerTo(page, "GET /api/auth/availability"), answerTo(page, "GET /api/health")]);
+  /* a navigation that fails before the caller awaits this reports itself */
+  reads.catch(() => {});
+  return reads;
 }
 
 test("the operator claims a provider-less Orbit and becomes its administrator", async ({ page, request }) => {
@@ -131,7 +138,11 @@ test("the operator claims a provider-less Orbit and becomes its administrator", 
   await expect(page.locator("#gate")).toHaveCount(0);
 
   await page.fill("#claimcode", code as string);
+  /* The create card is drawn from the claim's own answer (SignIn.svelte
+     submitClaim), which took about 7 s on a loaded runner (#2182). */
+  const claimed = answerTo(page, "POST /api/auth/bootstrap/claim");
   await page.locator("#claimbtn").click();
+  expect((await claimed).status()).toBe(200);
 
   /* THE CREATE CARD, revealed by the claim: the identity of the first
      administrator. And no provider line under it, because there is no

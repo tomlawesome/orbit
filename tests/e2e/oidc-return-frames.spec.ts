@@ -3,6 +3,8 @@ import type { Page } from "@playwright/test";
 import { signIn, seedHousehold, READER, cleanup } from "./support/signed-in";
 import { resetDatabaseBetweenSpecFiles } from "./support/database";
 import { until } from "./support/until";
+import { answerTo } from "./support/answers";
+import { homeIsLive } from "./support/keyboard";
 
 resetDatabaseBetweenSpecFiles();
 
@@ -135,16 +137,27 @@ test("sign-in through the door: no dial before the flight, no bare door during i
 
 test("sign-out through the provider: the returning /logout document is staged from its first frame", async ({ page }) => {
   test.setTimeout(180_000);
+  /* #2182: the landing finishes before /home is opened again: its own read
+     of the households, and, where it landed on /home, home's marker. */
+  const landed = answerTo(page, "GET /api/workspace");
   await signIn(page);
+  await landed;
+  if (new URL(page.url()).pathname === "/home") await homeIsLive(page);
   const household = await seedHousehold(page, "Frames1700b");
+  /* home sets its marker once its read of the households is back, so each
+     visit waits for that answer first */
+  const opened = answerTo(page, "GET /api/workspace");
   await page.goto("/home");
+  await opened;
   const bodyOf = page.locator("body");
   /* the app's own marker that /home has settled */
   await expect(bodyOf).toHaveAttribute("data-home-ready", "true");
   const frames = await recordFrames(page);
   let bodyFailed = true;
   try {
+    const reopened = answerTo(page, "GET /api/workspace");
     await page.reload();
+    await reopened;
     await expect(bodyOf).toHaveAttribute("data-home-ready", "true");
     /* #2039: the returning /logout's own session check (its onMount) proves it
        has hydrated; listen before the sign-out so an early answer is not missed.

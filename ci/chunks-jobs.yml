@@ -22,7 +22,7 @@ include:
   # The chunks tool's jobs (`chunks:kit`, `.chunk`). .gitlab-ci.yml includes the
   # same file; `chunks-jobs.mjs --check` fails when the two commits differ.
   - project: ai/agent-infra
-    ref: 7392eef3ae8e613e642aa42b60f7de07bfbb7a74
+    ref: c89ae490e70c1bcece719aefd8714dbdbdfeb9aa
     file: scripts/chunks/ci-template.yml
 
 stages:
@@ -400,6 +400,7 @@ chunks:kit:
       scripts/release-on-tag-workflow.test.mjs
       scripts/release-readiness-fast-coverage-1933.test.mjs
       scripts/release-readiness-git-trust-1951.test.mjs
+      scripts/release-readiness-hotfix-image-2179.test.mjs
       scripts/release-readiness-limits-1866.test.mjs
       scripts/release-readiness-lookups.test.mjs
       scripts/release-readiness-package-warn.test.mjs
@@ -441,6 +442,7 @@ chunks:kit:
       scripts/test-wait-pty-pins.test.mjs
       scripts/test-wait.test.mjs
       scripts/test-workers-1864.test.mjs
+      scripts/throwaway-git-settings-1990.test.mjs
       scripts/tool-parity.test.mjs
       scripts/tour-veil-shared-teardown-1994.test.mjs
       scripts/trivy-db-retry.test.mjs
@@ -551,6 +553,7 @@ chunks:kit:
       scripts/ci/batch-intake-spec.test.mjs
       scripts/ci/branch-class.test.mjs
       scripts/ci/build-launcher.test.mjs
+      scripts/ci/carry-previous-release-more.test.mjs
       scripts/ci/carry-previous-release-setup.test.mjs
       scripts/ci/carry-previous-release.test.mjs
       scripts/ci/channel-name.test.mjs
@@ -680,6 +683,9 @@ chunks:kit:
       scripts/install.backups.test.mjs
       scripts/install.interrupts-journal.test.mjs
       scripts/install.rollback.test.mjs
+      scripts/install.update-backup-1985.test.mjs
+      scripts/install.update-measure-1986.test.mjs
+      scripts/install.update-measure-stall-2033.test.mjs
       EOF
     - *chunk_node_run
   artifacts:
@@ -698,11 +704,8 @@ chunks:kit:
   script:
     - |
       cat > .chunk-vitest <<'EOF'
-      scripts/install.update-backup-1985.test.mjs
       scripts/install.update-backups-mount-2007.test.mjs
       scripts/install.update-gate-1987.test.mjs
-      scripts/install.update-measure-1986.test.mjs
-      scripts/install.update-measure-stall-2033.test.mjs
       scripts/install.update-owner-2014.test.mjs
       scripts/install.update-path.test.mjs
       scripts/install.update-plan-1984.test.mjs
@@ -803,6 +806,7 @@ chunks:kit:
   script:
     - |
       cat > .chunk-vitest <<'EOF'
+      scripts/install.update-resume-consent-2034-terminal.test.mjs
       scripts/install.update-resume-consent-2034.test.mjs
       EOF
     - *chunk_node_run

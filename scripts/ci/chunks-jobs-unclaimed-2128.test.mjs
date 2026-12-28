@@ -50,6 +50,7 @@ chunks:
       paths: []
     tools: [node]
     release: true
+    max_record_age_days: 25
   "test:integration:x":
     tests:
       paths: ["tests/integration/**/*.test.ts"]

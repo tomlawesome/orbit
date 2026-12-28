@@ -166,6 +166,7 @@ const FAKE_DOCKER = `#!/usr/bin/env bash
 exit 1
 `;
 const FAKE_SLEEP = `#!/usr/bin/env bash
+# shell-sleep-ok -- the fake that shortens the waits of the job under test
 exec /bin/sleep 0.05
 `;
 
@@ -198,6 +199,7 @@ function sandbox() {
   scratch.push(root);
   const bin = join(root, ".fake-bin");
   mkdirSync(bin);
+  // shell-sleep-ok -- a fake command's name and its text, not a call
   for (const [name, text] of [["go", FAKE_GO], ["setpriv", SETPRIV], ["node", FAKE_NODE], ["curl", FAKE_CURL], ["docker", FAKE_DOCKER], ["sleep", FAKE_SLEEP]]) {
     writeFileSync(join(bin, name), text);
     chmodSync(join(bin, name), 0o755);

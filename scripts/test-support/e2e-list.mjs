@@ -8,6 +8,8 @@ import { promisify } from "node:util";
  * would run without starting a browser or the stack. It is the real producer;
  * the tests that use it never compare against a copy of the expected text.
  */
+// Playwright loads every spec file to list it, so what they import from outside tests/e2e/ is an input too.
+// chunk-inputs: tests/e2e/ tests/support/ src/lib/household-date.ts
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const playwright = fileURLToPath(new URL("../../node_modules/.bin/playwright", import.meta.url));
 const run = promisify(execFile);
