@@ -642,8 +642,8 @@ describe("#2181: every chunk that hands on coverage files has max_record_age_day
     return { count: hits.length, raw: hits[0]?.replace(/^ {4}max_record_age_days:\s*/u, "").replace(/\s+#.*$/u, "").trim() };
   };
 
-  it("there are coverage chunks to hold (the set is read from the jobs file, 18 today)", () => {
-    expect(coverageJobs.length).toBe(18);
+  it("there are coverage chunks to hold (the set is read from the jobs file, 21 today)", () => {
+    expect(coverageJobs.length).toBe(21);
     for (const [name] of coverageJobs) expect(chunkText.has(name), `${name} is in the manifest`).toBe(true);
   });
 

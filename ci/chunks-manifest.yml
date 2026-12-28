@@ -3341,7 +3341,7 @@ chunks:
     release: true
     always: false
     max_record_age_days: 28
-  # 35 files, ~8.4 min wall as measured at 33 files
+  # 36 files, ~8.4 min wall as measured at 33 files
   "test:node:repair-steps":
     tests:
       paths:
