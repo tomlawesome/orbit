@@ -192,6 +192,9 @@ async function probeDocumentParser(checkedAt: string): Promise<AdministratorServ
  */
 export async function getAdministratorHealth(): Promise<AdministratorHealth> {
   const checkedAt = new Date().toISOString();
+  /* Read before the probes are waited for: the administrator's own request has
+     just been noted, and one that arrives meanwhile must not answer for it. */
+  const addressLimits = addressLimitsHealth();
   try {
     const [database, mailboxIngestion, virusScanner, documentParser] = await Promise.all([
       probeDatabase(checkedAt),
@@ -202,7 +205,7 @@ export async function getAdministratorHealth(): Promise<AdministratorHealth> {
     return {
       build: readBuildInfo(),
       services: [database, probeNotificationWorker(checkedAt), mailboxIngestion, virusScanner, documentParser],
-      addressLimits: addressLimitsHealth(),
+      addressLimits,
     };
   } catch {
     // Belt and braces: every probe above already catches its own failure, so
@@ -217,7 +220,7 @@ export async function getAdministratorHealth(): Promise<AdministratorHealth> {
         down("virus-scanner"),
         down("document-parser"),
       ],
-      addressLimits: addressLimitsHealth(),
+      addressLimits,
     };
   }
 }
