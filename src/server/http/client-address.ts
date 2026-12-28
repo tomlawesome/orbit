@@ -100,15 +100,27 @@ export function addressLimitKey(address: string | null): string | null {
   return `${groups.map((group) => group.toString(16)).join(":")}::/64`;
 }
 
-const NO_PROXIES = parseTrustedProxies(undefined);
-let readList: { text: string | undefined; trusted: TrustedProxies | null } = { text: undefined, trusted: NO_PROXIES };
+let readList: { text: string | undefined; trusted: TrustedProxies | null } | undefined;
 
-/** The proxies the setting names now. Parsed again only when its text changes; one that cannot be read names none. */
+/** The proxies the setting names now, or null when its text cannot be read. Parsed again only when the text changes. */
 function trustedProxies(): TrustedProxies | null {
   const text = process.env.ORBIT_TRUSTED_PROXIES;
-  if (text !== readList.text) readList = { text, trusted: parseTrustedProxies(text) ?? NO_PROXIES };
+  if (readList === undefined || text !== readList.text) readList = { text, trusted: parseTrustedProxies(text) };
   return readList.trusted;
 }
+
+/** What the setting says: no proxy, at least one, or something that cannot be read (which names none). */
+export function proxySetting(): "not_named" | "unreadable" | "named" {
+  const trusted = trustedProxies();
+  if (trusted === null) return "unreadable";
+  return trusted.size === 0 ? "not_named" : "named";
+}
+
+/**
+ * How a request came: `direct` from a peer nobody named, `forwarded` by a named
+ * proxy that said for whom, or `unusable`: from a named proxy that did not.
+ */
+export type RequestKind = "direct" | "forwarded" | "unusable";
 
 /** Where a request comes from, by the `ORBIT_TRUSTED_PROXIES` setting. */
 export interface RequestAddress {
@@ -120,13 +132,14 @@ export interface RequestAddress {
    * counting it would refuse everybody behind it at once.
    */
   limitKey: string | null;
+  kind: RequestKind;
 }
 
 /** `peer` is the socket's address, null when the shell knows none. */
 export function requestAddress(peer: string | null, forwardedHeader: string | null): RequestAddress {
   const from = peer === null ? null : asAddress(peer);
   const trusted = trustedProxies();
-  if (from === null || trusted === null) return { address: from, limitKey: null };
+  if (from === null || trusted === null || !trusted.includes(from)) return { address: from, limitKey: null, kind: "direct" };
   const address = resolveClientAddress(from, forwardedHeader, trusted);
-  return { address, limitKey: trusted.includes(from) ? addressLimitKey(address) : null };
+  return { address, limitKey: addressLimitKey(address), kind: address === null ? "unusable" : "forwarded" };
 }

@@ -1371,6 +1371,43 @@ describe.skipIf(recordTo)("the API answers what it answered before its handlers 
     }
   });
 
+  it("lists as changed every 200 administrator health answer, and no other (#2173)", () => {
+    const health = (recording?.answers ?? []).filter(({ probe, answer }) => probe.path.split("?")[0] === "/api/admin/health" && answer.status === 200).map(({ probe }) => probe.name);
+    const listed = [...CHANGED_ON_PURPOSE].filter(([, change]) => "addressLimits" in change).map(([name]) => name);
+    expect(health.length).toBeGreaterThan(0);
+    expect(listed.sort()).toEqual(health.sort());
+  });
+
+  it("holds a listed health answer to its exact change: missing, wrong, or anything beside it, fails (#2173)", () => {
+    for (const [name, change] of CHANGED_ON_PURPOSE) {
+      if (!("addressLimits" in change)) continue;
+      const recorded = answerOf(recording, name);
+      expect(recorded, name).toBeDefined();
+      if (!recorded) continue;
+      type Health = { health: Record<string, unknown> } & Record<string, unknown>;
+      const changed = (edit: (body: Health) => void = () => undefined): Answer => {
+        const parsed = JSON.parse(recorded.body) as Health;
+        parsed.health.addressLimits = change.addressLimits;
+        edit(parsed);
+        const body = JSON.stringify(parsed);
+        const grown = Buffer.byteLength(body) - Buffer.byteLength(recorded.body);
+        return { ...recorded, headers: { ...recorded.headers, "content-length": String(Number(recorded.headers["content-length"]) + grown) }, body };
+      };
+      expect(withoutTheChange(change, changed()), name).toEqual(recorded);
+      expect(() => withoutTheChange(change, recorded), name).toThrow("addressLimits");
+      expect(() => withoutTheChange(change, changed((b) => { b.health.addressLimits = { ...change.addressLimits, banned: 1 }; })), name).toThrow("addressLimits");
+      expect(() => withoutTheChange(change, changed((b) => { b.health.addressLimits = { ...change.addressLimits, state: "ok" }; })), name).toThrow("addressLimits");
+      expect(withoutTheChange(change, changed((b) => { b.health.another = 1; })), name).not.toEqual(recorded);
+      expect(withoutTheChange(change, changed((b) => { b.another = 1; })), name).not.toEqual(recorded);
+      const withCookie = changed();
+      withCookie.headers["set-cookie"] = ["x=1"];
+      expect(withoutTheChange(change, withCookie), name).not.toEqual(recorded);
+      const longer = changed();
+      longer.headers["content-length"] = String(Number(longer.headers["content-length"]) + 1);
+      expect(withoutTheChange(change, longer), name).not.toEqual(recorded);
+    }
+  });
+
   it("holds a listed answer to its exact change: the change missing, or anything beside it, fails", () => {
     for (const [name, change] of CHANGED_ON_PURPOSE) {
       if (!("hasHousehold" in change)) continue;

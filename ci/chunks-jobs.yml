@@ -1579,6 +1579,7 @@ chunks:kit:
       tests/unit/about-route.test.mjs
       tests/unit/account-card-close-before-descent.test.mjs
       tests/unit/add-chooser-card-1468.test.mjs
+      tests/unit/address-limits-health-2173.test.mjs
       tests/unit/admin-alert-repeat-1810.test.ts
       tests/unit/admin-alert-wording-1800.test.ts
       tests/unit/admin-archive-storage-route-1792.test.mjs

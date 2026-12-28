@@ -59,6 +59,7 @@ export const ADMIN_HEALTH_FIXTURE = {
       },
       { id: "document-parser", state: "ok", checkedAt: "2026-09-08T08:00:00.000Z" },
     ],
+    addressLimits: { state: "off", reason: "not_named", banned: 0 },
   },
 };
 

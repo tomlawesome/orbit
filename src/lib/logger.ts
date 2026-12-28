@@ -278,6 +278,9 @@ export const operationalEvents = {
   /* What became of one forgotten-password request (ADR-0053 §9), as one word
      in the detail. Never an address or a user id. */
   "auth.reset": "authentication",
+  /* The limits on wrong passwords by visitor address (ADR-0054 section 7), as
+     one word in the detail: `ban_started` or `store_full`. Never an address. */
+  "auth.address_limit": "authentication",
   "notification.worker": "notification",
   "document.worker": "document",
   "document.job": "document",
