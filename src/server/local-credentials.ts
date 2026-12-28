@@ -775,11 +775,9 @@ async function recordSetupLinkIssued(
  * Only a link that is still live is settled, and only while the account holds
  * the address the mail went to: a send that ends late must never bring a
  * retired or spent link back. Both are decided by the one statement that
- * writes, under the per-user lock. A new address and an administrator's link
- * retire what is live under that same lock. Using a link does not take it: the
- * link's own row decides that case, because this statement waits for that row
- * and then checks it again. When the link is no longer live nothing at all is
- * written.
+ * writes, under the per-user lock. A new address, an administrator's link and
+ * using a link all take that same lock, so whichever of them came first is
+ * seen here. When the link is no longer live nothing at all is written.
  */
 export async function settleResetToken(
   userId: string,
@@ -978,7 +976,11 @@ async function applyPasswordChange(
  * — and, when `replaced` comes back true, for re-issuing its own session.
  */
 export async function setPassword(userId: string, passwordHash: string, actorUserId: string): Promise<PasswordChangeOutcome> {
-  return getDb().transaction((transaction) => applyPasswordChange(transaction, userId, passwordHash, actorUserId));
+  return getDb().transaction(async (transaction) => {
+    /* Before any of the account's rows, as `userAddressLockKey` states (#2151). */
+    await transaction.execute(sql`select pg_advisory_xact_lock(hashtextextended(${userAddressLockKey(userId)}, 0))`);
+    return applyPasswordChange(transaction, userId, passwordHash, actorUserId);
+  });
 }
 
 /** True when `userId` already has a password to challenge for recent authentication (ADR-0023 §5). */
@@ -1151,6 +1153,8 @@ export async function completePasswordRenewal(
 ): Promise<PasswordChangeOutcome> {
   const lapsed = () => new AuthError("password_change_lapsed", "This sign-in has lapsed; sign in again", 400);
   return getDb().transaction(async (transaction) => {
+    /* Before any of the account's rows, as `userAddressLockKey` states (#2151). */
+    await transaction.execute(sql`select pg_advisory_xact_lock(hashtextextended(${userAddressLockKey(userId)}, 0))`);
     const [row] = await transaction
       .select({
         requiredAt: localCredentials.passwordChangeRequiredAt,
@@ -1188,7 +1192,8 @@ export interface ConsumedSetupToken extends PasswordChangeOutcome {
  *
  * The account-lifecycle lock comes first, before the token's row: disabling
  * an account and removing its password take the same lock, so neither can land
- * between the check here and the new password's commit.
+ * between the check here and the new password's commit. The per-user lock is
+ * second, as `userAddressLockKey` states (#2151).
  *
  * The actor of the resulting `password_set` / `password_changed` record is
  * the token's own owner: whoever redeemed it is
@@ -1199,6 +1204,17 @@ export async function consumeSetupToken(token: string, passwordHash: string): Pr
 
   return getDb().transaction(async (transaction) => {
     await transaction.execute(sql`select pg_advisory_xact_lock(hashtextextended(${ACCOUNT_LIFECYCLE_LOCK_KEY}, 0))`);
+    /* Whose link it is, read without a lock because it never changes, so the
+       account's lock can be taken before the row's. The link itself is read
+       and judged below, under all three. */
+    const [owner] = await transaction
+      .select({ userId: credentialSetupTokens.userId })
+      .from(credentialSetupTokens)
+      .where(eq(credentialSetupTokens.tokenHash, tokenHash))
+      .limit(1);
+    if (owner) {
+      await transaction.execute(sql`select pg_advisory_xact_lock(hashtextextended(${userAddressLockKey(owner.userId)}, 0))`);
+    }
     const [row] = await transaction
       .select({ id: credentialSetupTokens.id, ...setupTokenState })
       .from(credentialSetupTokens)

@@ -453,6 +453,8 @@ describe("setting a password", () => {
 
 describe("consumeSetupToken", () => {
   const live = { id: "t1", userId: USER, purpose: "setup", expiresAt: new Date(NOW.getTime() + 60_000), consumedAt: null };
+  /* Whose link it is comes first, unlocked, so the account's lock can precede the row's (#2151). */
+  const owner = { userId: USER };
 
   it.each([
     ["unknown", []],
@@ -460,25 +462,28 @@ describe("consumeSetupToken", () => {
     ["expired", [{ ...live, expiresAt: new Date(NOW.getTime() - 1) }]],
     ["expiring this instant", [{ ...live, expiresAt: NOW }]],
   ])("answers one generic refusal for a token that is %s, changing nothing", async (_name, found) => {
-    const { ops } = use([found]);
+    const { ops } = use([found.length ? [owner] : [], found]);
     await expect(repository.consumeSetupToken("tok", "$hash")).rejects.toMatchObject({ code: "setup_token_invalid", status: 400 });
     expect(ops.filter((op) => op.kind !== "select")).toHaveLength(0);
   });
 
   it("spends the token and sets the owner's first password, with the owner as the actor", async () => {
-    const { ops } = use([[live], []]);
+    const { ops } = use([[owner], [live], []]);
     expect(await repository.consumeSetupToken("tok", "$hash")).toEqual({ userId: USER, purpose: "setup", replaced: false, sessionsRevoked: 0 });
     expect(sets(ops, credentialSetupTokens)[0]).toEqual({ consumedAt: NOW });
-    const lookup = render(ops[0]!.args.where![0]);
-    expect(lookup.sql).toContain('"credential_setup_tokens"."token_hash" = $1');
-    expect(lookup.params).toEqual([createHash("sha256").update("tok").digest("hex")]);
-    expect(ops[0]!.args.for).toEqual(["update"]);
+    for (const read of [ops[0]!, ops[1]!]) {
+      const lookup = render(read.args.where![0]);
+      expect(lookup.sql).toContain('"credential_setup_tokens"."token_hash" = $1');
+      expect(lookup.params).toEqual([createHash("sha256").update("tok").digest("hex")]);
+    }
+    expect(ops[0]!.args.for).toBeUndefined();
+    expect(ops[1]!.args.for).toEqual(["update"]);
     expect(render(rows(ops, "update", credentialSetupTokens)[0]!.args.where![0]).params).toEqual(["t1"]);
     expect(audits(ops)[0]).toMatchObject({ actorUserId: USER, action: "password_set" });
   });
 
   it("a recovery token replaces the password and ends the sessions", async () => {
-    use([[{ ...live, purpose: "recovery" }], [{ userId: USER }], [{ id: "s1" }]]);
+    use([[owner], [{ ...live, purpose: "recovery" }], [{ userId: USER }], [{ id: "s1" }]]);
     expect(await repository.consumeSetupToken("tok", "$hash")).toEqual({ userId: USER, purpose: "recovery", replaced: true, sessionsRevoked: 1 });
   });
 });

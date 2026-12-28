@@ -276,7 +276,8 @@ type Transaction = Parameters<Parameters<ReturnType<typeof getDb>["transaction"]
 /**
  * Takes the per-user address lock an administrator's address change takes
  * (#1869), for the rest of `transaction`. The same lock serialises the
- * hourly mail allowance below (#1882): one lock per account, not two.
+ * hourly mail allowance below (#1882) and orders a decision against a password
+ * change (#2151): one lock per account, not three.
  */
 async function lockUser(transaction: Transaction, userId: string): Promise<void> {
   await transaction.execute(sql`select pg_advisory_xact_lock(hashtextextended(${userAddressLockKey(userId)}, 0))`);
@@ -666,6 +667,17 @@ export async function decideSignInApproval(
   const tokenHash = secretDigest(token);
 
   return getDb().transaction(async (transaction) => {
+    /* Whose approval it is, read without a lock because it never changes, so
+       the account's lock can be taken before the row's (`userAddressLockKey`,
+       #2151). Everything else is read below, under both. */
+    const [owner] = await transaction
+      .select({ userId: signInApprovals.userId })
+      .from(signInApprovals)
+      .where(byLink(tokenHash))
+      .limit(1);
+    if (!owner) return { recorded: false };
+    await lockUser(transaction, owner.userId);
+
     const [row] = await transaction
       .select({
         id: signInApprovals.id,
