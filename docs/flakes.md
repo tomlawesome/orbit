@@ -920,11 +920,6 @@ timeout on this one case rather than a global raise.
 
 - 2026-11-27 · !1507 batch-a b087410e4 · pipeline 5664 / fast 2/2 (job 68775) · `Test timed out in 5000ms`, in a 1268 s shard on a loaded runner. First sighting.
 
-## web/tests/fidelity/pocket-home-drawers.spec.js:280 "the north star rests in the dial's corner, floats once the dial has scrolled off, and comes back"
-
-- 2026-11-28 · dev 69668406 (the !1516 merge; no product code) · nightly pipeline 5714 / screens_chromium (job 69750) · `expect(Math.round(box.y + box.height)).toBe(664 - 20)` at :297: expected 644, received 645, with host load about 10-35; the retried job 69880 passed, and so did pipeline 5718 on the same commit. First sighting. Not a rounding miss, as this line first said: see the next one.
-- 2026-12-26 · dev c2282da1 · nightly pipeline 8610 / screens_chromium (job 103240) · the same line: expected 644, received 646. Second sighting. The cause of both: the star slides up 8 px over 200 ms as it floats (`p-north-in`, `web/src/lib/pocket/NorthStar.svelte`), `data-station="afloat"` is set as the slide starts, and the test measured at once, so it could read up to 8 px low. Fixed in this commit (#2182): the test waits for the slide to end; the expected 644 is unchanged.
-
 ## web/tests/rig/settings-sign-out.spec.js:107 "settings: sign out of every device plays the goodbye and leaves through the provider" — rig-webkit-phone
 
 - 2026-11-28 · dev 69668406 (the !1516 merge; no product code) · nightly pipeline 5714 / rig_webkit 3/4 (job 69746) · failed both attempts: "#1439: the dusk never arrived" (`#dusk` still absent after the 30 s predicate, :139); host load about 10-35. The job's other failed test is `v19-administration-gate.spec.js:45` (see its heading). Ten more tests failed a first attempt and passed on Playwright's in-job retry: `household-acts-1354.spec.js` :209, :217, :250, :274, :333 and :343, `local-sign-in.spec.js:120` (it has its own heading), `relay-in-settings-1509.spec.js:344`, `v19-administration-gate.spec.js` :30 and :39. The retried job 69881 passed. First sighting.
