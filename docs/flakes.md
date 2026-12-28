@@ -820,9 +820,11 @@ timeout on this one case rather than a global raise.
 - 2026-12-13 · !1600 79b664f3d and 786dd8e18 · pipeline 7405 / fast 3/5 (job 88083) · `execution took longer than 30m0s`, with shell-driven installer and repair tests timing out along the way (repair-held-1915, install.update-signals-1987, install.update-finish-rollback-1988); the other shards took 910-1333 s. Retried as job 88235. Third sighting: the host cause is agent-infra#170 (admit only as many jobs as there are cores, with a CPU quota per job), now linked from the heading.
 - 2026-12-13 · !1600 786dd8e18 · pipeline 7405 / fast 4/5 (job 88084) · `job_execution_timeout` at 1824 s, with six installer-update tests failing along the way (install.update-prune-undo-copies, install.update-resume-consent-2034 and others). Retried as job 88381. Fourth sighting.
 
-## upgrade_cell: [latest-1, mail] and [latest-1, secrets-file] hit the 8-minute job limit on a loaded runner, no step failing (host)
+## upgrade_cell: jobs hit the 8-minute job limit on a loaded runner, no step failing (host) (agent-infra#170)
 
 - 2026-11-26 · !1499 168be281 · pipeline 5547 / upgrade_cell: [latest-1, mail] (job 66903) and [latest-1, secrets-file] (job 66904) · `execution took longer than 8m0s` at 496 s and 483 s, while the pipeline's other 13 cells took 220-464 s; the change is the installer's key reader, and the cells run the installer with --plain, which reads no keys. Both passed on retry (jobs 67084, 67085, 250 s and 234 s). First sighting.
+- 2026-12-26 · !1667 217e9cd02 · pipeline 8633 / upgrade_cell: latest-1 secrets-file and all-keys, latest-2 plain and mail (jobs 103419, 103421, 103422, 103423) · `execution took longer than 8m0s`, no step failing, the runner at load 40 to 80 on 32 cores. Retried at load 25 to 35: 413, 258, 383 s and mail still running when this was written.
+- 2026-12-27 · !1669 0003eedc5 · pipeline 8672 / upgrade_cell: latest-1 oidc and all-keys, latest-2 plain, mail and secrets-file, and upgrade_cell_rollback latest-1 (jobs 103991 to 103995, 104003) · `execution took longer than 8m0s`, no step failing, the runner overloaded; all six passed on retry (jobs 104686 to 104691). Third sighting.
 
 ## scripts/install.readiness.test.mjs "install.sh: a service still running at the deadline is left in place (#1456 decision) > the database running with its probe still failing: no rollback, `repair`, left running, and an Update is accepted"
 
@@ -920,7 +922,8 @@ timeout on this one case rather than a global raise.
 
 ## web/tests/fidelity/pocket-home-drawers.spec.js:280 "the north star rests in the dial's corner, floats once the dial has scrolled off, and comes back"
 
-- 2026-11-28 · dev 69668406 (the !1516 merge; no product code) · nightly pipeline 5714 / screens_chromium (job 69750) · `expect(Math.round(box.y + box.height)).toBe(664 - 20)` at :297: expected 644, received 645, a one-pixel rounding miss, with host load about 10-35; the retried job 69880 passed, and so did pipeline 5718 on the same commit. First sighting.
+- 2026-11-28 · dev 69668406 (the !1516 merge; no product code) · nightly pipeline 5714 / screens_chromium (job 69750) · `expect(Math.round(box.y + box.height)).toBe(664 - 20)` at :297: expected 644, received 645, with host load about 10-35; the retried job 69880 passed, and so did pipeline 5718 on the same commit. First sighting. Not a rounding miss, as this line first said: see the next one.
+- 2026-12-26 · dev c2282da1 · nightly pipeline 8610 / screens_chromium (job 103240) · the same line: expected 644, received 646. Second sighting. The cause of both: the star slides up 8 px over 200 ms as it floats (`p-north-in`, `web/src/lib/pocket/NorthStar.svelte`), `data-station="afloat"` is set as the slide starts, and the test measured at once, so it could read up to 8 px low. Fixed in this commit (#2182): the test waits for the slide to end; the expected 644 is unchanged.
 
 ## web/tests/rig/settings-sign-out.spec.js:107 "settings: sign out of every device plays the goodbye and leaves through the provider" — rig-webkit-phone
 
@@ -1321,8 +1324,12 @@ timeout on this one case rather than a global raise.
 
 ## tests/e2e/local-sign-in.spec.ts:163 "and the password signs them back in" — desktop-chromium (`smoke_local_only`)
 
-- 2026-12-22 · preview push 8064453ff · pipeline 8139 / smoke_local_only (job 97330, retried as 97560) · `#idemail` not found within the default 5 s at :172; the page still showed the "Sign in" button it draws before the server's first answer, with no error state, and the sign-in page tests after it passed. The slow step was not found. First sighting. Job 90503 (dev, pipeline 7567) failed the same way one test earlier, waiting for `#idname` at :91.
+- 2026-12-22 · preview push 8064453ff · pipeline 8139 / smoke_local_only (job 97330, retried as 97560) · `#idemail` not found within the default 5 s at :172; the page still showed the "Sign in" button it draws before the server's first answer, with no error state, and the sign-in page tests after it passed. The slow step was not found. First sighting. Job 90503 (dev, pipeline 7567) failed the same way in the test at :91, next heading.
+
+## tests/e2e/local-sign-in.spec.ts:91 "the operator claims a provider-less Orbit and becomes its administrator" — desktop-chromium (`smoke_local_only`) — #2182
+
 - 2026-12-24 · dev 7c83e2a6f · nightly pipeline 8382 / smoke_local_only (job 100606) · failed at :115 (`#claimcode`, not found within 5 s; no retries in this file). The door asks `/api/auth/availability` and then `/api/health` before it draws a card, and the container's own health probe of `/api/health` took 10.7 s while the test waited. The slow step is that health read. Fixed in this commit: the claim-card and sign-in-card waits first wait for both answers, registered before the navigation; no limit raised.
+- 2026-12-26 · dev c2282da1 · nightly pipeline 8610 / smoke_local_only (job 103249) · `#idname` not found within 5 s: the server handled the claim about 2 s after the test gave up. What held it is not known. Changed in this commit (#2182), not yet run on a stack: the test waits for the claim's own answer and checks it is 200, and the file keeps a trace when it fails.
 
 ## scripts/test-backend-shard-1933.test.mjs "shard 1/5 runs the node --test guards", 10 s setup limit (host)
 
@@ -1388,3 +1395,37 @@ timeout on this one case rather than a global raise.
 ## tests/unit/contract-types-1357.test.mjs "the type check catches a broken fixture (#1357) > refuses a missing field, an extra field, a wrong type, lifecycle "stored" and null for an optional field; accepts the good value"
 
 - 2026-12-25 · !1663 ffa1c53cf · pipeline 8578 / test:node:unit (job 102873, retried as job 102929) · `Test timed out in 90000ms` on a loaded runner; the whole file took 95 s, against 48 s on the retry and 31 to 32 s in the two runs before (jobs 102773 and 102837). It runs the TypeScript checker, so its time follows the processor. First sighting.
+
+## tests/e2e/v19-upload-limit.spec.ts:53 "an administrator lowers the upload limit, an over-limit upload is refused, and the default comes back"
+
+- 2026-12-25 · dev 617cadf69 · nightly pipeline 8575 / smoke (job 102805) · failed both attempts: "Set by an admin" still shown at :93 after 5000ms, on a loaded runner. First sighting.
+- 2026-12-26 · !1667 217e9cd02 · pipeline 8633 / smoke (job 103415, retried as job 103630, green) · the same at :93; on the in-job retry the test's own 120 s ran out during the clean-up, the runner at load 40 to 80 on 32 cores. Second sighting.
+
+## tests/e2e/v19-document-preview.spec.ts:94 "pressing a paper opens the preview, and Esc closes it"
+
+- 2026-12-26 · !1667 217e9cd02 · pipeline 8633 / smoke (job 103415, retried as job 103630, green) · the test's own 60 s ran out during the clean-up; passed on the in-job retry, the runner at load 40 to 80 on 32 cores. First sighting.
+
+## upgrade_cell: [latest-1, oidc] stops at phase=oidc, provider-discovery
+
+- 2026-12-26 · !1667 217e9cd02 · pipeline 8633 / upgrade_cell: [latest-1, oidc] (job 103420, retried as job 103632, green) · the sign-in provider's details did not arrive within the 10 s limit, so the update stopped, the runner at load 40 to 80 on 32 cores. The code that asks is the same as in v0.3.13. First sighting.
+
+## Nightly pipeline 8673: browser jobs slow or stopped at their limit on an overloaded runner (host) (agent-infra#170)
+
+- 2026-12-27 · dev 0003eedc5 · nightly pipeline 8673 · stopped at the job limit: screens_chromium (job 104032, 15 min), rig_chromium 1/3 and 2/3 (104016, 104017, 15 min), rig_webkit_phone 5/5 (104031, 20 min, 56 passed), backup_drill (104036, 45 min). Failed both attempts: clock-support.spec.js:29 on rig-phone and :144 on rig-desktop, sign-out-descent.spec.js:201 (narrow desk, world forced), rig local-sign-in.spec.js:106 on rig-webkit-desktop (120 s test limit), v19-first-run-door.spec.ts:149 on mobile-webkit. Failed once: sign-out-descent.spec.js:201 (wide desk, both forms), v19-importance.spec.js:252, pocket-date-sheet-1468.spec.js:93, v19-section-colour.spec.js:273 and :364, home-suggestion-drawer.spec.js:177, pocket-home-drawers.spec.js:132, household-acts-1354.spec.js:336 on rig-webkit-desktop, v19-entry.spec.ts:98 on mobile-webkit. The same tree passed its landing and promotion pipelines. film_webkit's clock-settle failure that night was the test's own fault (#2182), and pocket_measure's was real (#1894).
+- 2026-12-27 · preview push def4a44eb · pipeline 8725 / screens_chromium (job 104718) · 184 passed, then stopped at the 15-minute limit; passed on retry.
+
+## tests/e2e/no-item-type-1468.spec.ts:96 "an item with no date is added and read as a suggestion body" — desktop-chromium
+
+- 2026-12-27 · preview push def4a44eb · pipeline 8725 / smoke (job 104722) · flaky: `expect(received).toBeDefined()`; passed on the in-job retry, the runner overloaded. First sighting.
+
+## tests/e2e/page-csp.spec.ts:127 "every page, signed in and signed out, runs without one CSP violation, and enforces a policy" — desktop-chromium
+
+- 2026-12-27 · preview push def4a44eb · pipeline 8725 / smoke (job 104722) · flaky: `page.waitForURL` ran out of its 20 s at sign-in; passed on the in-job retry, the runner overloaded. First sighting.
+
+## tests/e2e/v19-create.spec.ts:37 "the create form saves a real item into the orbit" — mobile-chromium
+
+- 2026-12-27 · preview push def4a44eb · pipeline 8725 / smoke (job 104722) · flaky: `toHaveURL` failed after the save; passed on the in-job retry, the runner overloaded. First sighting.
+
+## tests/integration/local-sign-in.test.ts "answers seven wrong passwords alike for a real account and for an address nobody has"
+
+- 2026-12-28 · dev 8289e4946 · weekly pipeline 8761 / test:integration:auth (job 105293, retried as 105884) · `Test timed out in 15000ms` on a loaded runner; 2.9 s locally on the same tree, where the file's 17 tests passed. First sighting.

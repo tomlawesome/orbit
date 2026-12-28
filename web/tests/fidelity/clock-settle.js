@@ -47,4 +47,3 @@ export const finiteCssEnded = (page) => page.evaluate(async () => {
     .filter((a) => a.playState === "running" && Number.isFinite(Number(a.effect?.getComputedTiming().endTime)))
     .map((a) => a.finished.catch(() => {})));
 });
-// Verified only in Chromium here; it still needs a WebKit run in CI.
