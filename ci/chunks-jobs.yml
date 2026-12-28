@@ -1324,6 +1324,7 @@ chunks:kit:
     - |
       cat > .chunk-vitest <<'EOF'
       tests/integration/account-lock-order-2151.test.ts
+      tests/integration/address-limits-sign-in-2173.test.ts
       tests/integration/admin-alert.test.ts
       tests/integration/admin-operations-evidence.test.ts
       tests/integration/admin-own-address-1900.test.ts
@@ -1910,6 +1911,7 @@ chunks:kit:
       tests/unit/shell-boundary-1326.test.mjs
       tests/unit/shell-gates-1326.test.mjs
       tests/unit/shell-loads-1326.test.mjs
+      tests/unit/sign-in-address-limits-2173.test.mjs
       tests/unit/sign-in-answers-2145.test.mjs
       tests/unit/sign-in-saved-card-1901.test.mjs
       tests/unit/sign-in-without-key-removed.test.mjs

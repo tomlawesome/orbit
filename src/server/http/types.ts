@@ -131,8 +131,13 @@ export interface ApiEvent {
   cookies: ApiCookies;
   /** The pattern that matched, e.g. `/api/documents/[documentId]/download`. */
   route: { id: string };
-  /** The reader's address as the shell knows it; null, or a throw, when it knows none. */
+  /**
+   * The visitor's address: the socket's, or the one a proxy named in
+   * ORBIT_TRUSTED_PROXIES passed on (#2173). Null, or a throw, when unknown.
+   */
   getClientAddress(): string | null;
+  /** What failed sign-ins from this request are counted under, or null when it is not counted by address. Never throws. */
+  addressLimitKey(): string | null;
 }
 
 /** An answer, or undefined for "ask the real handler"; a promise of either. */

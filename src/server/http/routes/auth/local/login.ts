@@ -15,6 +15,7 @@ import {
   startSignInApproval,
 } from "@/server/sign-in-approvals";
 import { readLenientJson } from "@/server/http/body";
+import { signInAttempts } from "@/server/http/sign-in-attempts";
 import { api } from "@/server/http/wrap";
 
 /**
@@ -27,8 +28,9 @@ import { api } from "@/server/http/wrap";
  * address, a wrong password, a locked or disabled account and one with no
  * password — one status, one body, one derivation's worth of time, so nobody
  * can ask this route whether an address has an Orbit account.
- * `too_many_attempts` answers only a saturated verification gate, whatever
- * the address. Neither carries a field name, a count or a
+ * `too_many_attempts` answers a saturated verification gate and a visitor's
+ * network address with too many failures (ADR-0054 §5), in the same words,
+ * whatever the account. Neither carries a field name, a count or a
  * remaining-time hint, because each of those would be the same question asked
  * more politely.
  *
@@ -49,6 +51,31 @@ import { api } from "@/server/http/wrap";
  */
 const INVALID_MESSAGE = "That email address and password do not match an Orbit account";
 
+const tooManyAttempts = () => new AuthError("too_many_attempts", "Too many sign-in attempts; try again shortly", 429);
+
+/**
+ * Checks the password, counted against the visitor's network address (ADR-0054
+ * §5). A refusal comes before any account is looked up. The place is taken
+ * before the check starts and settled whatever happens, so one address never
+ * has more than five checks under way; only a rejected password counts.
+ */
+async function checkPassword(limitKey: string | null, email: string, password: string) {
+  const place = signInAttempts.begin(limitKey);
+  if (place === null) throw tooManyAttempts();
+  try {
+    const verdict = await verifyCredential(email, password);
+    if (verdict.outcome === "throttled") throw tooManyAttempts();
+    if (verdict.outcome !== "verified") {
+      place.failed();
+      throw new AuthError("credentials_invalid", INVALID_MESSAGE, 401);
+    }
+    return verdict;
+  } finally {
+    /* Does nothing after `failed()`: the first call settles the place. */
+    place.release();
+  }
+}
+
 export const POST = api(
   async (event) => {
     const config = getAuthConfig();
@@ -60,24 +87,14 @@ export const POST = api(
     const body = await readLenientJson(event.request);
     const field = (name: string) => (typeof body[name] === "string" ? String(body[name]) : "");
 
-    const verdict = await verifyCredential(field("email"), field("password"));
-    if (verdict.outcome === "throttled") {
-      throw new AuthError("too_many_attempts", "Too many sign-in attempts; try again shortly", 429);
-    }
-    if (verdict.outcome !== "verified") {
-      throw new AuthError("credentials_invalid", INVALID_MESSAGE, 401);
-    }
+    const verdict = await checkPassword(event.addressLimitKey(), field("email"), field("password"));
 
     await deleteSessionToken(event.cookies.get(sessionCookieName(config)));
 
     if (await secondFactorConfigured()) {
-      /* The address the approval is judged on. The shell's own
-         `getClientAddress` is the whole of it: Orbit ships fronted by nothing
-         (docker-compose.yml publishes the app's port directly), so there is no
-         proxy-trust convention to honour and no forwarded-for header this
-         instance has any reason to believe. An operator who puts a proxy in
-         front of Orbit will need that convention before the address on the
-         approval page means what it says. */
+      /* The address the approval is judged on: the visitor's own when the
+         proxy is named in ORBIT_TRUSTED_PROXIES (ADR-0054 §2), and otherwise
+         the address that connected, which behind a proxy is the proxy's. */
       let clientAddress = null;
       try {
         clientAddress = event.getClientAddress();

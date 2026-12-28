@@ -1,5 +1,5 @@
 import { isIP } from "node:net";
-import type { TrustedProxies } from "@/lib/trusted-proxies";
+import { parseTrustedProxies, type TrustedProxies } from "@/lib/trusted-proxies";
 
 /**
  * One spelling for each address: no IPv6 zone, IPv6 in its short form, and an
@@ -60,4 +60,73 @@ export function resolveClientAddress(peer: string, forwardedHeader: string | nul
     end = comma;
   }
   return null;
+}
+
+/** Whether an IPv4 address is a public one: not private, shared, loopback, link-local, unspecified, multicast or reserved. */
+function isPublicIPv4(address: string): boolean {
+  const [a = 0, b = 0] = address.split(".").map(Number);
+  if (a === 0 || a === 10 || a === 127 || a >= 224) return false;
+  if (a === 100 && b >= 64 && b <= 127) return false;
+  if (a === 169 && b === 254) return false;
+  if (a === 172 && b >= 16 && b <= 31) return false;
+  return !(a === 192 && b === 168);
+}
+
+/** The first four groups of an IPv6 address in its short form: its /64. */
+function firstFourGroups(address: string): number[] {
+  const [head = "", tail] = address.split("::");
+  const groups = head === "" ? [] : head.split(":");
+  if (tail !== undefined) {
+    const after = tail === "" ? [] : tail.split(":");
+    while (groups.length + after.length < 8) groups.push("0");
+    groups.push(...after);
+  }
+  return groups.slice(0, 4).map((group) => Number.parseInt(group, 16));
+}
+
+/**
+ * What failed sign-ins from an address are counted under (ADR-0054 section 3,
+ * #2173): the whole IPv4 address, or the /64 of an IPv6 one. `null` when the
+ * address cannot tell visitors apart, because it is unknown or not public. For
+ * IPv6, public is the global unicast space, 2000::/3, which leaves out every
+ * loopback, link-local, unique-local and multicast address.
+ */
+export function addressLimitKey(address: string | null): string | null {
+  const plain = address === null ? null : asAddress(address);
+  if (plain === null) return null;
+  if (isIP(plain) === 4) return isPublicIPv4(plain) ? plain : null;
+  const groups = firstFourGroups(plain);
+  if (groups[0] >> 13 !== 1) return null;
+  return `${groups.map((group) => group.toString(16)).join(":")}::/64`;
+}
+
+const NO_PROXIES = parseTrustedProxies(undefined);
+let readList: { text: string | undefined; trusted: TrustedProxies | null } = { text: undefined, trusted: NO_PROXIES };
+
+/** The proxies the setting names now. Parsed again only when its text changes; one that cannot be read names none. */
+function trustedProxies(): TrustedProxies | null {
+  const text = process.env.ORBIT_TRUSTED_PROXIES;
+  if (text !== readList.text) readList = { text, trusted: parseTrustedProxies(text) ?? NO_PROXIES };
+  return readList.trusted;
+}
+
+/** Where a request comes from, by the `ORBIT_TRUSTED_PROXIES` setting. */
+export interface RequestAddress {
+  /** The visitor's address, or null when it is unknown. */
+  address: string | null;
+  /**
+   * What its failed sign-ins are counted under. `null` unless a named proxy
+   * passed the request on: any other peer may be a proxy nobody named, and
+   * counting it would refuse everybody behind it at once.
+   */
+  limitKey: string | null;
+}
+
+/** `peer` is the socket's address, null when the shell knows none. */
+export function requestAddress(peer: string | null, forwardedHeader: string | null): RequestAddress {
+  const from = peer === null ? null : asAddress(peer);
+  const trusted = trustedProxies();
+  if (from === null || trusted === null) return { address: from, limitKey: null };
+  const address = resolveClientAddress(from, forwardedHeader, trusted);
+  return { address, limitKey: trusted.includes(from) ? addressLimitKey(address) : null };
 }

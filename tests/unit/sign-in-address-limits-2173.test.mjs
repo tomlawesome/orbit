@@ -24,7 +24,7 @@ const mocks = vi.hoisted(() => {
   const by = {
     session: ["createSession", "deleteSessionToken"],
     password: ["hashNewPassword"],
-    credentials: ["verifyCredential", "consumeSetupToken", "setupTokenOwner"],
+    credentials: ["verifyCredential", "assertNotRefusedPassword", "consumeSetupToken", "setupTokenOwner"],
     approvals: ["secondFactorConfigured", "startSignInApproval"],
     maintenance: ["assertOutsideMaintenance"],
     boot: ["getBootPhase"],
@@ -304,5 +304,76 @@ describe("a banned address (ADR-0054 section 4)", () => {
     const used = await router.handle(link, context({ clientAddress: () => PROXY }));
     expect(used.status).toBe(200);
     expect(mocks.consumeSetupToken).toHaveBeenCalledExactlyOnceWith("a-token", "a hash");
+  });
+});
+
+describe("what the router makes of the setting and the header (ADR-0054 sections 2, 3 and 5)", () => {
+  /** As `signIn`, but the forwarded header goes in as one header line per entry of `lines`. */
+  async function signInWithLines(lines, { password = WRONG } = {}) {
+    const headers = new Headers({ origin: APP });
+    for (const line of lines) headers.append("x-forwarded-for", line);
+    const request = ask("/api/auth/local/login", { method: "POST", json: { email: "ned@harlow.example", password }, headers });
+    const response = await router.handle(request, context({ clientAddress: () => PROXY }));
+    expect(response, "the engine has no route for sign-in").not.toBeNull();
+    return response;
+  }
+
+  it("a setting that cannot be read (a trailing comma) names no proxy: nobody is refused by address, and the 6th with the right password goes through", async () => {
+    process.env.ORBIT_TRUSTED_PROXIES = `${PROXY},`;
+    const from = "198.51.100.101";
+    for (let attempt = 0; attempt < FIVE; attempt += 1) await expectWrong(await signIn({ from }));
+    const sixth = await signIn({ from, password: RIGHT });
+    expect(sixth.status).toBe(200);
+    expect(reached()).toBe(FIVE + 1);
+  });
+
+  it("a peer that arrives as the IPv4-mapped IPv6 form of the named proxy is still the proxy: the visitor is counted and refused after 5", async () => {
+    const from = "198.51.100.102";
+    const peer = `::ffff:${PROXY}`;
+    for (let attempt = 0; attempt < FIVE; attempt += 1) await expectWrong(await signIn({ peer, from }));
+    await expectRefused(await signIn({ peer, from, password: RIGHT }));
+    expect(reached()).toBe(FIVE);
+  });
+
+  it("forged entries on the left, a different one each time, change nothing: the visitor is counted under the rightmost unnamed address, and the forged ones start from nothing", async () => {
+    const real = "198.51.100.103";
+    const forged = ["198.51.100.104", "198.51.100.105", "198.51.100.106", "198.51.100.107", "198.51.100.108", "198.51.100.109"];
+    for (let attempt = 0; attempt < FIVE; attempt += 1) await expectWrong(await signIn({ from: `${forged[attempt]}, ${real}` }));
+    await expectRefused(await signIn({ from: `${forged[FIVE]}, ${real}`, password: RIGHT }));
+    expect(reached()).toBe(FIVE);
+
+    // Each forged address on its own has no count: a fresh visitor under it is let in, wrong password or right.
+    const before = reached();
+    await expectWrong(await signIn({ from: forged[0] }));
+    expect(reached()).toBe(before + 1);
+    expect((await signIn({ from: forged[1], password: RIGHT })).status).toBe(200);
+  });
+
+  it("a header sent as two repeated X-Forwarded-For lines is read as one list, the rightmost entry being the visitor", async () => {
+    const real = "198.51.100.110";
+    const forged = "198.51.100.111";
+    for (let attempt = 0; attempt < FIVE; attempt += 1) await expectWrong(await signInWithLines([forged, real]));
+    await expectRefused(await signInWithLines([forged, real], { password: RIGHT }));
+    expect(reached()).toBe(FIVE);
+    // The same list on one line is the same visitor.
+    await expectRefused(await signIn({ from: `${forged}, ${real}`, password: RIGHT }));
+    // And a proxy named in the last line is skipped, reaching back into the line before.
+    await expectRefused(await signInWithLines([`${forged}, ${real}`, PROXY], { password: RIGHT }));
+    expect(reached()).toBe(FIVE);
+  });
+
+  it("IPv6 visitors are counted by /64: two addresses in one /64 share a count, another /64 does not", async () => {
+    const one = "2001:db8:0:a1::5";
+    const sameSubnet = "2001:db8:0:a1:ffff:eeee:dddd:9";
+    const otherSubnet = "2001:db8:0:a2::5";
+    for (let attempt = 0; attempt < 3; attempt += 1) await expectWrong(await signIn({ from: one }));
+    for (let attempt = 0; attempt < 2; attempt += 1) await expectWrong(await signIn({ from: sameSubnet }));
+    await expectRefused(await signIn({ from: one, password: RIGHT }));
+    await expectRefused(await signIn({ from: sameSubnet, password: RIGHT }));
+    expect(reached()).toBe(FIVE);
+
+    const sixth = await signIn({ from: otherSubnet, password: RIGHT });
+    expect(sixth.status).toBe(200);
+    expect(reached()).toBe(FIVE + 1);
   });
 });
