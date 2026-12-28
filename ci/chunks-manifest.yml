@@ -255,6 +255,7 @@ chunks:
         - "tests/integration/about-release-notes.test.ts"
         - "tests/integration/account-lifecycle.test.ts"
         - "tests/integration/account-lock-order-2151.test.ts"
+        - "tests/integration/address-limits-sign-in-2173.test.ts"
         - "tests/integration/admin-alert.test.ts"
         - "tests/integration/admin-operations-evidence.test.ts"
         - "tests/integration/admin-own-address-1900.test.ts"
