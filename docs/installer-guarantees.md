@@ -747,7 +747,7 @@ lists the commands.
 31. Completed bundle tar is validated (`tar -tf`) before being treated as the deliverable.
     `backup.sh:172` — category: input-validation — criticality: MEDIUM
 32. Final bundle is written via a `.installing` temp name and published atomically with a hard link (`ln`, which fails on an existing name), refusing loudly to overwrite an existing same-named backup; `mv --no-clobber` was a separate check-then-rename that on a same-second collision silently exited 0 and reported the old bundle.
-    `backup.sh:30-43` as of commit `91250edce`, which brought the hard link — category: transactional/rollback / idempotency — criticality: HIGH
+    `backup.sh:28-42` as of commit `91250edce`, which brought the hard link — category: transactional/rollback / idempotency — criticality: HIGH
 33. `temporary_path` is cleared only after a successful publish, so the `EXIT` cleanup trap never deletes a successfully published backup, but does clean up any half-built one.
     `backup.sh:175,22-24` — category: transactional/rollback — criticality: MEDIUM
 34. `orbit-app` is explicitly restarted at the end of a successful backup (independent of the trap).
