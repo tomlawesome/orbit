@@ -69,22 +69,8 @@ Then, still before step 1 (#1860):
    PASS line. On the promotion it may stand only on a pass from an earlier
    merge request into `preview`. A SKIP that names no job (the latest-1 slot
    is empty) proves nothing: fill the slot, re-run the pipeline, and link the
-   run that shows the PASS line. The
-   matrix does not cover Fedora, so the
-   launcher's `live-fedora` update leg is still run by hand (#1601). Start an
-   `ai/orbit-launcher` pipeline by hand on `dev` with `RUN_LIVE=true` and four
-   `ai/orbit` job IDs:
-   - `ORBIT_TO_RECORD_IMAGE_JOB` and `ORBIT_TO_SIGN_EVIDENCE_JOB`: this
-     preview's `record_image` and `sign_evidence` jobs.
-   - `ORBIT_FIRST_RECORD_IMAGE_JOB` and `ORBIT_FIRST_SIGN_EVIDENCE_JOB`: the
-     same two jobs of the release it updates from.
-
-   Set all four: without the `FIRST` pair the "from" release is the launcher
-   branch's own previous build. `RUN_LIVE=true` starts both live legs; the
-   one this step needs is `live-fedora`. It installs the earlier release,
-   seeds a household, an item and a document, updates to this preview, and
-   fails naming anything that changed. Link the green `live-fedora` job on
-   the acceptance issue.
+   run that shows the PASS line. Updates
+   on Fedora are not tested before a release (owner, 2026-12-27, #2184).
 3. Update [the roadmap](roadmap.md) for the release: set each row's status
    and evidence to what the accepted code does, mark kept promises
    `delivered`, and add a row for any promise found anywhere new. A promise
@@ -294,7 +280,7 @@ record names each one's evidence:
 
 - Release acceptance on the deployed preview (step 2): the release agent
   does it on the acceptance issue, with the `upgrade-cell PASS … shape=launcher`
-  line and the `live-fedora` leg; only the owner waives it.
+  line; only the owner waives it.
 - The roadmap update (step 3): the release agent.
 - Checking the notes against the issues merged since the last release
   (step 4): the promotion merge request's reviewer.
