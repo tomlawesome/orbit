@@ -38,6 +38,17 @@ function flat(part: string): string {
 
 const PLAIN_ASCII = /^[\u0000-\u007f]*$/u;
 
+/** A letter, an apostrophe in either form, a letter: "don't", "it's". */
+const CONTRACTION = /[a-z]['’][a-z]/iu;
+
+/** The words a reader of the html sees: style and script blocks and tags gone, the entities an apostrophe can be written as decoded. */
+function readerWords(html: string): string {
+  return html
+    .replace(/<(style|script)\b[\s\S]*?<\/\1\s*>/giu, " ")
+    .replace(/<[^>]*>/gu, " ")
+    .replace(/&(?:#39|#x27|apos|rsquo|#8217);/giu, "'");
+}
+
 describe("the reset mail (ADR-0053 §1, reworded 2026-12-26)", () => {
   it("carries the link exactly as it was given, in the text and in the html", () => {
     const mail = renderResetMail(RESET);
@@ -107,8 +118,15 @@ describe("the reset mail (ADR-0053 §1, reworded 2026-12-26)", () => {
 
   it("uses no contraction, in the text or the html", () => {
     const mail = renderResetMail(RESET);
-    expect(mail.text).not.toMatch(/[a-z]'[a-z]/iu);
-    expect(mail.text).not.toMatch(/[a-z]\u2019[a-z]/iu);
+    for (const words of [mail.text, readerWords(mail.html)]) expect(words).not.toMatch(CONTRACTION);
+  });
+
+  it("the contraction check sees an apostrophe written as an entity in the html, and ignores quotes in tags and styles", () => {
+    for (const written of ["&#39;", "&#x27;", "&apos;", "&rsquo;", "&#8217;", "'", "\u2019"]) {
+      expect(readerWords(`<p>do${written}nt</p>`), written).toMatch(CONTRACTION);
+    }
+    expect(readerWords(`<style>a { font-family: 'Arial' } p:not(.x){}</style><a href='x' title="it's">don't</a>`)).toMatch(CONTRACTION);
+    expect(readerWords(`<style>td{font-family:'a'}</style><a href='x' title="it's">fine words</a>`)).not.toMatch(CONTRACTION);
   });
 
   it("greets by first name, escapes a hostile name in the html and stays plain ASCII in the text", () => {
