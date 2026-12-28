@@ -1,11 +1,11 @@
-import { setTransactionCookie } from "@/lib/auth/cookies";
-import { randomUrlSafe, safeReturnPath, sealLoginTransaction } from "@/lib/auth/crypto";
+import { safeReturnPath } from "@/lib/auth/crypto";
 import { AuthError } from "@/lib/auth/errors";
 import { authErrorResponse } from "@/lib/auth/http";
-import { createAuthorizationUrl, discoverProvider } from "@/lib/auth/oidc";
 import { requireRecentAuthentication } from "@/lib/auth/recent-auth";
 import { getAuthConfig } from "@/lib/env";
+import { readLenientJson } from "@/server/http/body";
 import { json } from "@/server/http/json";
+import { startOidc } from "@/server/http/oidc-start";
 import { write } from "@/server/http/wrap";
 
 /**
@@ -38,27 +38,14 @@ export const POST = write(
       throw new AuthError("auth_not_configured", "OpenID Connect sign-in is not configured on this instance", 503);
     }
 
-    let body: Record<string, unknown> = {};
-    try {
-      const parsed = await event.request.json();
-      if (parsed && typeof parsed === "object") body = parsed as Record<string, unknown>;
-    } catch {
-      // No body, or an unparseable one: the guard below refuses it either way.
-    }
+    const body = await readLenientJson(event.request);
 
     await requireRecentAuthentication(event, session, body, "link_oidc");
 
-    const metadata = await discoverProvider(config.oidc);
-    const transaction = {
-      state: randomUrlSafe(),
-      nonce: randomUrlSafe(),
-      codeVerifier: randomUrlSafe(),
+    const location = await startOidc(event, config, {
       returnTo: safeReturnPath(typeof body.returnTo === "string" ? body.returnTo : null),
       linkUserId: session.user.id,
-    };
-    setTransactionCookie(event.cookies, await sealLoginTransaction(transaction, config), config);
-
-    const location = createAuthorizationUrl(config.oidc, metadata, transaction).href;
+    });
     if (event.request.headers.get("accept")?.includes("application/json")) {
       return json({ location }, { headers: { "cache-control": "no-store" } });
     }

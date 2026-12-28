@@ -115,6 +115,7 @@ main_rollback() {
   SLOT="${SLOT:-latest-1}" SHAPE=rollback SHAPE_SCRIPT=plain
   cell_init
   trap cell_rollback_finish EXIT
+  cell_refuse_overrides
   cell_skip_checks
   # latest-1 rolls back in one hop. Another slot runs only for a blocked
   # starting release, rolling back onto its stop (#2113).

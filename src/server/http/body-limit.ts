@@ -46,7 +46,7 @@ export function archiveBodyLimit(): number {
   return maxArchiveFileBytes({ householdQuotaBytes: documentHouseholdQuotaBytes() }) + SMALL_BODY_LIMIT;
 }
 
-/** Route ids, not pathnames: the router's own truth, as hooks.server.js's gates use. */
+/** Route ids, not pathnames: the router's own truth, as router.ts's body gates use. */
 export const UPLOAD_ROUTES = new Set<string>([
   "/api/households/[householdId]/documents",
   "/api/households/[householdId]/item-document-preview",

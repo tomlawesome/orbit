@@ -1,11 +1,12 @@
 import { z } from "zod";
+import { documentJobStatus } from "@/db/schema";
 import { updateDocumentJob } from "@/server/admin-operations";
 import { json } from "@/server/http/json";
 import { write } from "@/server/http/wrap";
 
 const actionSchema = z.object({
   action: z.enum(["retry", "discard"]),
-  expectedStatus: z.enum(["pending", "processing", "retry", "completed", "failed", "cancelled"]),
+  expectedStatus: z.enum(documentJobStatus.enumValues),
 });
 
 /**

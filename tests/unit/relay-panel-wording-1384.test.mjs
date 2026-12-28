@@ -4,6 +4,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { RELAY_FIXTURE } from "../../web/src/lib/data/fixtures/relay.js";
 import { createPageLoader, runtime } from "../support/svelte-page.mjs";
 import { holds, nextTurn, until } from "../../scripts/test-wait.mjs";
+import { SESSION_FIXTURE } from "../../web/src/lib/data/fixtures/workspace.js";
+import { answerWith } from "../../web/src/lib/data/answer-with.js";
 
 /*
  * #1384 rows 8 and 9 (ruling, note 72326), the desk's relay panel mounted for
@@ -22,7 +24,7 @@ beforeEach(() => vi.resetModules());
 afterEach(() => { loader.unmount(); vi.unstubAllGlobals(); });
 
 const WORKSPACE = { workspace: { households: [], activeHouseholdId: null, fixtureToday: "2026-10-03" } };
-const session = () => new Response(JSON.stringify({ user: { id: "u1" }, csrfToken: "t" }), { status: 200 });
+const session = () => new Response(JSON.stringify(answerWith(SESSION_FIXTURE, { csrfToken: "t" })), { status: 200 });
 
 /** @param {Record<string, unknown>} relay @param {{ admin?: boolean }} [opts] */
 async function mountPanel(relay, opts = {}) {

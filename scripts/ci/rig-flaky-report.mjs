@@ -38,7 +38,9 @@ const flaky = [];
 const testDirs = new Map((report.config?.projects ?? []).map((p) => [p.name, p.testDir]));
 // The --project flags of web/package.json's rig:* scripts.
 const jobOf = (project) =>
-  project === "rig-firefox"
+  project === "fidelity"
+    ? "screens_chromium" // the pixel screens are their own job (#2163)
+    : project === "rig-firefox"
     ? "rig_firefox"
     : project === "rig-webkit-phone"
       ? "rig_webkit_phone"

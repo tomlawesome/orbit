@@ -2,6 +2,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 
 import { until } from "../../scripts/test-wait.mjs";
 import { countedBody } from "../support/engine-http.mjs";
+import { withEngine } from "../support/shell-fetch.mjs";
 
 /*
  * #1326 slice 1: the shell asks the engine's front door first for a path under
@@ -26,11 +27,11 @@ vi.mock("orbit/server/http/mount", () => ({
   stop: vi.fn(),
   log: { warn: vi.fn(), info: vi.fn(), error: vi.fn() },
 }));
-vi.mock("orbit/lib/auth/session", () => ({ readSession: mocks.readSession }));
+vi.mock("orbit/lib/auth/session", async () => (await import("../support/shell-fetch.mjs")).sessionModule(mocks.readSession));
 vi.mock("orbit/lib/env", () => ({ getAuthConfig: () => ({ secureCookies: false }) }));
 vi.mock("orbit/server/workspace-repository", () => ({ hasOnwardHousehold: async () => true }));
 vi.mock("orbit/server/maintenance", () => ({ readEffectiveMaintenance: async () => ({ effectivelyActive: false, expectedEndAt: null }) }));
-vi.mock("orbit/server/key-state", () => ({ getKeyState: () => ({ verdict: "usable", heldKeyId: "a".repeat(24) }) }));
+vi.mock("orbit/server/key-state", () => ({ getKeyState: () => ({ verdict: "usable", heldKeyId: "a".repeat(24) }), assertKeyUsable: () => {} }));
 vi.mock("orbit/server/upload-limit", () => ({ readEffectiveUploadLimit: mocks.readEffectiveUploadLimit }));
 vi.mock("orbit/lib/logger", () => ({ log: { warn: vi.fn(), info: vi.fn(), error: vi.fn() } }));
 
@@ -54,7 +55,7 @@ afterEach(() => {
 
 /** @param {string} path @param {{ id?: string | null, body?: BodyInit, address?: () => string }} [options] */
 function eventFor(path, { id = path, body, address = () => "192.0.2.7" } = {}) {
-  return {
+  return withEngine({
     route: { id },
     url: new URL(`http://orbit.invalid${path}`),
     request: new Request(`http://orbit.invalid${path}`, body === undefined ? {} : { method: "POST", body, duplex: "half" }),
@@ -63,7 +64,7 @@ function eventFor(path, { id = path, body, address = () => "192.0.2.7" } = {}) {
     getClientAddress: vi.fn(address),
     fetch: vi.fn(async () => new Response("screen")),
     cookies: { get: vi.fn(), set: vi.fn(), delete: vi.fn() },
-  };
+  });
 }
 const kit = () => vi.fn(async () => new Response("kit"));
 

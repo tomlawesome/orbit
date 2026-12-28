@@ -1,5 +1,6 @@
 import { getPublicReadiness } from "@/server/readiness";
 import { json } from "@/server/http/json";
+import type { HealthAnswer } from "@/server/http/types";
 
 /**
  * The unauthenticated liveness probe (#735 port).
@@ -15,7 +16,7 @@ import { json } from "@/server/http/json";
 export async function GET() {
   const readiness = await getPublicReadiness();
   return json(
-    { status: readiness.status, service: "orbit", timestamp: new Date().toISOString() },
+    { status: readiness.status, service: "orbit", timestamp: new Date().toISOString() } satisfies HealthAnswer,
     /* 503 only for genuine dependency failure: a maintained instance is
        healthy, must not be restarted, and keeps receiving traffic
        (ADR-0013). */

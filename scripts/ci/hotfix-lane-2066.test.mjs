@@ -129,7 +129,7 @@ describe("a dev -> preview merge request is unchanged (#2066)", () => {
     const base = pipeline(OTHER_EVENTS.mrIntoDev).jobs;
     const promotion = pipeline(OTHER_EVENTS.mrIntoPreview).jobs;
     const extra = Object.keys(promotion).filter((name) => !(name in base)).sort();
-    expect(extra).toEqual(["release_readiness", "upgrade_cell_launcher"]);
+    expect(extra).toEqual(["release-record", "release_readiness", "upgrade_cell_launcher"]);
     for (const name of Object.keys(base)) expect(promotion[name], name).toBe(base[name]);
     expect(promotion.hotfix_tag_free).toBeUndefined();
     expect(promotion.hotfix_promotion_gate).toBeUndefined();
@@ -445,7 +445,7 @@ describe("hotfix_promotion_gate on the preview push (#2066, rulings 1 and 2)", (
 // The preview -> dev back-merge.
 // ---------------------------------------------------------------------------
 
-const BACKMERGE_BROWSER_JOBS = ["smoke", "smoke_webkit", "smoke_webkit_mobile", "acceptance", "repair_journeys", "screens_chromium"];
+const BACKMERGE_BROWSER_JOBS = ["smoke", "smoke_webkit", "acceptance", "repair_journeys", "screens_chromium"];
 
 describe("the preview -> dev back-merge runs the browser suites (#2066, owner 70a)", () => {
   it("starts the browser suites and acceptance when it is not empty", () => {
@@ -459,7 +459,7 @@ describe("the preview -> dev back-merge runs the browser suites (#2066, owner 70
 
   it("a normal feature -> dev merge request still starts none of the four browser-only suites", () => {
     const { jobs } = pipeline(OTHER_EVENTS.mrIntoDev);
-    for (const name of ["smoke", "smoke_webkit", "smoke_webkit_mobile", "screens_chromium"]) {
+    for (const name of ["smoke", "smoke_webkit", "screens_chromium"]) {
       expect(jobs?.[name], name).toBeUndefined();
     }
   });
@@ -467,7 +467,7 @@ describe("the preview -> dev back-merge runs the browser suites (#2066, owner 70
   it("the main -> preview back-merge and a hotfix -> dev merge request do not start them either", () => {
     for (const env of [OTHER_EVENTS.backMergeMainIntoPreview, mr("hotfix/x", "dev")]) {
       const { jobs } = pipeline(env);
-      for (const name of ["smoke", "smoke_webkit", "smoke_webkit_mobile", "screens_chromium"]) {
+      for (const name of ["smoke", "smoke_webkit", "screens_chromium"]) {
         expect(jobs?.[name], `${name} on ${JSON.stringify(env)}`).toBeUndefined();
       }
     }

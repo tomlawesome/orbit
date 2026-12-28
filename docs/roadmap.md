@@ -61,7 +61,7 @@ closed.
 | RM-004 | Signed-out visitors and non-members cannot find a household's records, members, documents or archives | charter V1-ID-02 | v1.0 | delivered | #14, #25 |
 | RM-005 | An administrator can disable and re-enable an account; disabling ends its sessions; never an ownerless household or an administrator-less instance | charter V1-ID-03; ORB-FUT-005 | v1.0 | delivered | #26, 8e8086f2 |
 | RM-006 | Handle people the identity provider removes or renames | ORB-FUT-005 | unscheduled | partial | identity is keyed on issuer and subject (src/lib/auth/provision.ts); no removal or rename handling; no issue |
-| RM-007 | Decide whether Gauntlet becomes Orbit's authentication backend | decision #1194 | v0.4 | not started | #1194 |
+| RM-007 | Decide whether Gauntlet becomes Orbit's authentication backend | decision #1194 | v0.4 | delivered | #1194: Orbit keeps its own sign-in code and builds to Gauntlet's rules (owner, 2026-12-24); authenticator apps and passkeys follow in #1675 |
 
 ### Households
 

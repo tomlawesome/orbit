@@ -1,4 +1,5 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { withEngine } from "../support/shell-fetch.mjs";
 
 /*
  * #526, ADR-0013 decisions 2, 3, 4: what a screen request is answered while an
@@ -27,13 +28,13 @@ const mocks = vi.hoisted(() => ({
   readEffectiveMaintenance: vi.fn(),
 }));
 
-vi.mock("orbit/lib/auth/session", () => ({ readSession: mocks.readSession }));
+vi.mock("orbit/lib/auth/session", async () => (await import("../support/shell-fetch.mjs")).sessionModule(mocks.readSession));
 vi.mock("orbit/lib/env", () => ({ getAuthConfig: mocks.getAuthConfig }));
 vi.mock("orbit/server/workspace-repository", () => ({ hasOnwardHousehold: mocks.hasOnwardHousehold }));
 vi.mock("orbit/server/maintenance", () => ({ readEffectiveMaintenance: mocks.readEffectiveMaintenance }));
 /* The key gate reads the process's key verdict first; these cases are about
    something else, so the key is usable. */
-vi.mock("orbit/server/key-state", () => ({ getKeyState: () => ({ verdict: "usable", heldKeyId: "a".repeat(24) }) }));
+vi.mock("orbit/server/key-state", () => ({ getKeyState: () => ({ verdict: "usable", heldKeyId: "a".repeat(24) }), assertKeyUsable: () => {} }));
 vi.mock("orbit/lib/logger", () => ({ log: { warn: vi.fn(), info: vi.fn(), error: vi.fn() } }));
 
 const PAGE_HTML = "<!doctype html><title>Orbit</title><main>the page itself</main>";
@@ -45,7 +46,7 @@ const member = { user: { id: "user-member", isInstanceAdmin: false }, activeHous
 
 /** A GET for a screen, with the session cookie only when `signedIn`. */
 function eventFor(id, signedIn = false) {
-  return {
+  return withEngine({
     route: { id },
     url: new URL(`http://orbit.invalid${id}`),
     request: new Request(`http://orbit.invalid${id}`),
@@ -58,7 +59,7 @@ function eventFor(id, signedIn = false) {
       headers: { "content-type": "text/html", etag: 'W/"maintenance-1"' },
     })),
     cookies: { get: vi.fn((name) => (signedIn && name === "orbit-session" ? "token" : undefined)), set: vi.fn(), delete: vi.fn() },
-  };
+  });
 }
 
 async function handleRoute(id, signedIn = false) {

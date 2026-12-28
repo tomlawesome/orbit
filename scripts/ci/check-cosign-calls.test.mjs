@@ -846,16 +846,17 @@ describe("includes from other projects are never fetched or scanned (#1843, owne
 
   describe("on this repository", () => {
     // #2128 step 3: ci/chunks-jobs.yml, the child pipeline, includes the chunks template only, at .gitlab-ci.yml's pin.
-    it("passes, and each ai/agent-infra include (four in .gitlab-ci.yml, one in ci/chunks-jobs.yml) prints a not-scanned line with its pinned ref and file", () => {
+    it("passes, and each ai/agent-infra include (five in .gitlab-ci.yml, one in ci/chunks-jobs.yml) prints a not-scanned line with its pinned ref and file", () => {
       const result = spawnSync("node", [checker, "--root", worktree], { encoding: "utf8" });
       assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
       const lines = (result.stdout + result.stderr).split("\n").filter((l) => notScanned.test(l));
-      assert.equal(lines.length, 5, `expected 5 not-scanned lines, got:\n${result.stdout}${result.stderr}`);
+      assert.equal(lines.length, 6, `expected 6 not-scanned lines, got:\n${result.stdout}${result.stderr}`);
       const expected = [
         ["c93bc8e78bf5807b8f2c2f5d7c13784f4a54746d", "scripts/private-details/ci-template.yml"],
         ["01b40b582aafd54aac334fa009f1affc6e9c9a39", "scripts/backmerge-skip/ci-template.yml"],
         ["1dca70057bd93f68ded22c6b159f315c987c1663", "scripts/dev-landing/ci-template.yml"],
         ["7392eef3ae8e613e642aa42b60f7de07bfbb7a74", "scripts/chunks/ci-template.yml"],
+        ["351f757fd207c086d6ef6545a78aa1e1fc44f207", "scripts/release-record/ci-template.yml"],
       ];
       const chunkFileHas = (file) => file === "scripts/chunks/ci-template.yml";
       for (const [ref, file] of expected) {

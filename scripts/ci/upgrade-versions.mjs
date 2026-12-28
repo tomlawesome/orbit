@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -40,7 +39,8 @@ export function updateFromList(releases) {
   return releases.slice(0, UPGRADE_FROM_COUNT).filter((tag) => !isBlockedStartingRelease(tag));
 }
 
-// Paths whose change can alter what an update does (#1661). Matched like
+// Paths whose change can alter what an update does (#1661): a trigger that starts
+// the cells on a merge request into dev, never a reason to skip one (#2152). Matched like
 // classify-changed-paths.mjs: anchored regexes over repo-relative paths.
 export const UPGRADE_MATRIX_PATTERNS = Object.freeze([
   /^scripts\/install\.sh$/u,
@@ -50,11 +50,13 @@ export const UPGRADE_MATRIX_PATTERNS = Object.freeze([
   /^\.env-orbit\.example$/u,
   /^docker-compose[^/]*\.yml$/u,
   /^src\/db\/migrations\//u,
+  /^drizzle\//u,
+  /^src\/server\//u,
   /^src\/lib\/install-orchestrator\.ts$/u,
   /^src\/lib\/install-orchestrator\//u,
 ]);
 
-// The launcher pin: a change arms the launcher upgrade cell.
+// The launcher pin: update-relevant too (upgrade-cells-gate.mjs).
 export const LAUNCHER_PIN = "launcher/pin.json";
 
 /** Plain vMAJOR.MINOR.PATCH tags that are not retracted, newest first. */
@@ -80,14 +82,6 @@ export function upgradeSlots({ tags, retractedTags, count }) {
 
 export function upgradeMatrixNeeded(changedPaths) {
   return changedPaths.some((path) => UPGRADE_MATRIX_PATTERNS.some((pattern) => pattern.test(path)));
-}
-
-function changedSince(tag) {
-  const output = execFileSync("git", ["diff", "--name-only", `${tag}..HEAD`], {
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "ignore"],
-  });
-  return output.split(/\r?\n/u).filter(Boolean);
 }
 
 /**
@@ -196,27 +190,12 @@ function runCli() {
   try {
     tags = repositoryTags(process.cwd());
   } catch {
-    // No readable tags: the slots stay empty and the matrix runs.
+    // No readable tags: the slots stay empty.
   }
   const slots = upgradeSlots({ tags, retractedTags, count: UPGRADE_FROM_COUNT });
   const since = stableReleases({ tags, retractedTags })[0] ?? "";
 
-  // Fail safe (#1597): an unreadable diff runs everything.
-  let matrix = true;
-  let launcher = true;
-  if (since) {
-    try {
-      const changed = changedSince(since);
-      matrix = upgradeMatrixNeeded(changed);
-      launcher = matrix || changed.includes(LAUNCHER_PIN);
-    } catch {
-      // keep the fail-safe values
-    }
-  }
-
   const lines = [
-    `ORBIT_UPGRADE_MATRIX=${matrix}`,
-    `ORBIT_UPGRADE_LAUNCHER=${launcher}`,
     `ORBIT_UPGRADE_SINCE=${since}`,
     ...Object.entries(slots).map(
       ([slot, tag]) => `ORBIT_UPGRADE_SLOT_${slot.toUpperCase().replaceAll("-", "_")}=${tag}`,

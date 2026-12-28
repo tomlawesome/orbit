@@ -6,6 +6,7 @@ import {
   DOOR, FAILED, LOCKED, STARTING, UNCONFIGURED, UNREACHED,
   availabilityOf, doorMessageFor, doorModeOf, nextDoorState, phaseOf, readinessOf,
 } from "$lib/flight/door-state.js";
+import { AVAILABILITY_FIXTURES } from "../../web/src/lib/data/fixtures/sign-in.js";
 
 /*
  * #1978 (split from #1384, row 10): a door that got no answer at all says
@@ -126,7 +127,7 @@ describe("SignIn.svelte's checkOnce (#1978)", () => {
 
   it("is FAILED when availability answers running and configured but the health fetch rejects", async () => {
     const checkOnce = liftCheckOnce(async (url) => {
-      if (url === "/api/auth/availability") return json({ phase: "running", configured: true });
+      if (url === "/api/auth/availability") return json(AVAILABILITY_FIXTURES.provider);
       throw new TypeError("Failed to fetch");
     });
     expect((await checkOnce()).state).toBe(FAILED);

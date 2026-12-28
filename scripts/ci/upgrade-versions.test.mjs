@@ -18,9 +18,8 @@ import {
 
 /*
  * scripts/ci/upgrade-versions.mjs (#1661) picks the old releases the upgrade
- * matrix updates from and decides whether the matrix runs at all. The pure
- * functions are tested with literal tag lists; the CLI is run in a throwaway
- * git repository so the `KEY=value` contract and the #1597 fail-safe are
+ * matrix updates from. The pure functions are tested with literal tag lists;
+ * the CLI is run in a throwaway git repository so the `KEY=value` contract is
  * pinned end to end.
  *
  * Assumed shapes (the issue does not spell them out): stableReleases returns
@@ -297,6 +296,9 @@ describe("upgradeMatrixNeeded", () => {
     "src/db/migrations/meta/_journal.json",
     "src/lib/install-orchestrator.ts",
     "src/lib/install-orchestrator/plan.ts",
+    "src/server/archive-slot.ts",
+    "src/server/http/router.ts",
+    "drizzle/0001_init.sql",
   ];
 
   it.each(hits)("is true when %s changed", (path) => {
@@ -313,6 +315,10 @@ describe("upgradeMatrixNeeded", () => {
     "launcher/pin.json",
     "src/db/schema.ts",
     ".gitlab-ci.yml",
+    "src/server.ts",
+    "web/src/server/x.ts",
+    "docs/src/server/x.md",
+    "web/drizzle/x.sql",
   ])("is false when only %s changed", (path) => {
     expect(upgradeMatrixNeeded([path])).toBe(false);
   });
@@ -388,7 +394,7 @@ describe("upgrade-versions.mjs CLI", { timeout: 60_000 }, () => {
 
   const releaseTags = ["v0.3.3", "v0.3.4", "v0.3.5"];
 
-  it("prints the exact KEY=value lines, in order, for a readable diff that touches nothing relevant", () => {
+  it("prints the exact KEY=value lines, in order (#2152: the slots, and no skip flag)", () => {
     const repo = makeRepo({
       tags: [...releaseTags, "v1.2.0", "v0.4.0-rc.1"].sort(),
       after: ["docs/notes.md"],
@@ -397,8 +403,6 @@ describe("upgrade-versions.mjs CLI", { timeout: 60_000 }, () => {
     const result = run(repo);
     expect(result.status).toBe(0);
     const expected = [
-      "ORBIT_UPGRADE_MATRIX=false",
-      "ORBIT_UPGRADE_LAUNCHER=false",
       "ORBIT_UPGRADE_SINCE=v0.3.5",
       ...slotNames.map((slot, index) => `${envName(slot)}=${["v0.3.5", "v0.3.4", "v0.3.3"][index] ?? ""}`),
     ];
@@ -424,57 +428,33 @@ describe("upgrade-versions.mjs CLI", { timeout: 60_000 }, () => {
     }
   });
 
-  it("runs the matrix when a trigger path changed since the newest stable tag", () => {
-    const repo = makeRepo({ tags: releaseTags, after: ["docs/notes.md", "src/db/migrations/0042_add.sql"] });
-    const result = run(repo);
-    expect(result.env.ORBIT_UPGRADE_MATRIX).toBe("true");
-    expect(result.env.ORBIT_UPGRADE_SINCE).toBe("v0.3.5");
-  });
-
-  it("ignores trigger paths changed before the newest stable tag", () => {
-    const repo = makeRepo({ tags: [] });
-    commitFile(repo, "scripts/install.sh", "old\n");
-    git(repo, "tag", "v0.3.5");
-    commitFile(repo, "docs/notes.md", "later\n");
-    expect(run(repo).env.ORBIT_UPGRADE_MATRIX).toBe("false");
-  });
-
-  it("turns only the launcher cell on when launcher/pin.json alone changed", () => {
-    const repo = makeRepo({ tags: releaseTags, after: ["launcher/pin.json"] });
-    const result = run(repo);
-    expect(result.env.ORBIT_UPGRADE_MATRIX).toBe("false");
-    expect(result.env.ORBIT_UPGRADE_LAUNCHER).toBe("true");
-  });
-
-  it("turns both on for an installer change (LAUNCHER = MATRIX or pin changed)", () => {
-    const repo = makeRepo({ tags: releaseTags, after: ["scripts/install.sh"] });
-    const result = run(repo);
-    expect(result.env.ORBIT_UPGRADE_MATRIX).toBe("true");
-    expect(result.env.ORBIT_UPGRADE_LAUNCHER).toBe("true");
-  });
-
-  it("turns both on when the installer and pin.json both changed", () => {
-    const repo = makeRepo({ tags: releaseTags, after: ["scripts/install.sh", "launcher/pin.json"] });
-    const result = run(repo);
-    expect(result.env.ORBIT_UPGRADE_MATRIX).toBe("true");
-    expect(result.env.ORBIT_UPGRADE_LAUNCHER).toBe("true");
-  });
-
-  it("fails safe to true when the repository has no tags", () => {
-    const repo = makeRepo({ tags: [], after: ["docs/notes.md"] });
-    const result = run(repo);
+  // #2152: neither flag is printed any more, whatever changed. The matrix flag let a
+  // batch that changed only drizzle/ start its cells and then skip every one of them.
+  it.each([
+    ["nothing relevant", ["docs/notes.md"]],
+    ["only drizzle/", ["drizzle/0042_add.sql"]],
+    ["only src/server/", ["src/server/http/router.ts"]],
+    ["the installer and the launcher pin", ["scripts/install.sh", "launcher/pin.json"]],
+  ])("prints no skip flag when %s changed since the newest stable tag", (_name, after) => {
+    const result = run(makeRepo({ tags: releaseTags, after }));
     expect(result.status).toBe(0);
-    expect(result.env.ORBIT_UPGRADE_MATRIX).toBe("true");
-    expect(result.env.ORBIT_UPGRADE_LAUNCHER).toBe("true");
+    expect(result.env[envName("latest-1")]).toBe("v0.3.5");
+    expect(result.stdout).not.toMatch(/ORBIT_UPGRADE_(MATRIX|LAUNCHER)/u);
+  });
+
+  it("prints empty slots, no flag, and exits 0 when the repository has no tags", () => {
+    const result = run(makeRepo({ tags: [], after: ["docs/notes.md"] }));
+    expect(result.status).toBe(0);
+    expect(result.stdout).not.toMatch(/ORBIT_UPGRADE_(MATRIX|LAUNCHER)/u);
     expect(result.env.ORBIT_UPGRADE_SINCE ?? "").toBe("");
     for (const slot of slotNames) {
       expect(result.env[envName(slot)]).toBe("");
     }
   });
 
-  it("fails safe to true when only retracted and suffixed tags exist", () => {
-    const repo = makeRepo({ tags: ["v0.4.0-rc.1", "v1.0.0"], after: ["docs/notes.md"] });
-    expect(run(repo).env.ORBIT_UPGRADE_MATRIX).toBe("true");
+  it("prints empty slots when only retracted and suffixed tags exist", () => {
+    const result = run(makeRepo({ tags: ["v0.4.0-rc.1", "v1.0.0"], after: ["docs/notes.md"] }));
+    for (const slot of slotNames) expect(result.env[envName(slot)]).toBe("");
   });
 
   describe("--is-blocked (#2113, the upgrade cell)", () => {
@@ -573,11 +553,11 @@ describe("upgrade-versions.mjs CLI", { timeout: 60_000 }, () => {
     });
   });
 
-  it("fails safe to true when the diff cannot be read (not a git repository)", () => {
+  it("prints empty slots and no flag outside a git repository", () => {
     const dir = mkdtempSync(join(tmpdir(), "orbit-upgrade-versions-nogit-"));
     cleanups.push(dir);
     const result = run(dir);
-    expect(result.env.ORBIT_UPGRADE_MATRIX).toBe("true");
-    expect(result.env.ORBIT_UPGRADE_LAUNCHER).toBe("true");
+    expect(result.stdout).not.toMatch(/ORBIT_UPGRADE_(MATRIX|LAUNCHER)/u);
+    for (const slot of slotNames) expect(result.env[envName(slot)]).toBe("");
   });
 });

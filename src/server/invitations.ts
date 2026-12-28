@@ -44,7 +44,7 @@ import {
  * is an account-enumeration oracle wearing a household screen.
  */
 
-export { INVITATION_LIFETIME_DAYS } from "@/server/invitations/token";
+export { INVITATION_ADDRESS_MAX, INVITATION_ADDRESS_MIN, INVITATION_LIFETIME_DAYS } from "@/server/invitations/token";
 export type { InvitationSendError } from "@/server/invitations/send";
 
 /** Past this many open invitations a household is asked to tidy up first. */
@@ -556,8 +556,8 @@ export async function redeemInvitation(token: string, user: RedeemingUser): Prom
        left to choose (#871: the sky moves to this household instead, once
        the newcomer's own count has had its moment) — but the arrival itself
        still plays, because `/invite/[token]/+page.server.js` redirects to
-       `/`, not `/home`, and sets the one-shot cookie that tells this landing
-       apart from an ordinary return visit. */
+       `/`, not `/home`, and the redeem route sets the one-shot cookie that
+       tells this landing apart from an ordinary return visit. */
     await transaction.update(sessions)
       .set({ activeHouseholdId: row.householdId })
       .where(eq(sessions.id, user.sessionId));

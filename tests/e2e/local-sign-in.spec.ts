@@ -88,6 +88,18 @@ async function signOut(page: Page): Promise<void> {
   expect(status).toBe(200);
 }
 
+/**
+ * The door asks /api/auth/availability and then /api/health, one after the
+ * other, before it draws its card (SignIn.svelte checkOnce), and the health
+ * read alone can take over 5 s on a loaded runner. Register this BEFORE the
+ * navigation that causes the reads, and await it before looking for the card.
+ * No limit is raised: the expectation still has its own default budget.
+ */
+function doorReads(page: Page): Promise<unknown> {
+  const answered = (path: string) => page.waitForResponse((response) => new URL(response.url()).pathname === path);
+  return Promise.all([answered("/api/auth/availability"), answered("/api/health")]);
+}
+
 test("the operator claims a provider-less Orbit and becomes its administrator", async ({ page, request }) => {
   test.setTimeout(120_000);
 
@@ -111,7 +123,9 @@ test("the operator claims a provider-less Orbit and becomes its administrator", 
   const code = claimCodeFromLog(stackLog());
   expect(code, "no claim notice in the stack's log: has orbit-app started?").toBeDefined();
 
+  const doorRead = doorReads(page);
   await page.goto("/login");
+  await doorRead;
   await expect(page.locator("#claimcode")).toBeVisible();
   /* No gate: there is no provider to offer, and nobody to sign in as. */
   await expect(page.locator("#gate")).toHaveCount(0);
@@ -163,7 +177,9 @@ test("signing out really ends the session", async ({ page }) => {
 test("and the password signs them back in", async ({ page }) => {
   test.setTimeout(120_000);
 
+  const doorRead = doorReads(page);
   await page.goto("/login");
+  await doorRead;
 
   /* A CLAIMED LOCAL-ONLY INSTANCE, for real this time. v19-first-run-door
      .spec.ts asserts this face against a stubbed availability answer, because
