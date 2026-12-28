@@ -22,7 +22,7 @@ export interface SessionAnswer {
   csrfToken: string;
   limits: { archiveFileBytes: number; passphraseMin: number; passphraseMax: number };
   retention: { documentDays: number | null; recoveryDays: number; receiptDays: number };
-  /** With `visibleHouseholds`, only on the first landing after an invitation. */
+  /** With `visibleHouseholds`, after an invitation: on every read until `POST /api/auth/session/landed`. */
   justJoined?: true;
   visibleHouseholds?: { id: string; name: string; requested: boolean }[];
 }
