@@ -109,6 +109,9 @@ For a promotion into `preview` (`--target preview`):
   `src/release-notes/index.ts` imports it and lists it in `releaseNotes`.
 - `contains-target`: the source branch contains the target branch, so the
   semi-linear merge is not refused as needing a rebase.
+- `main-in-preview`: `preview` contains `main`, so the last release's
+  `main` → `preview` back-merge (step 4) was made and `main` can later take
+  this promotion (#2186).
 - `base-image`: `scripts/check-base-image-current.sh` could run. A moved tag or
   stale packages only warn (exit 3; the readiness check passes and prints the
   warning), because the scan of the built image blocks HIGH and CRITICAL

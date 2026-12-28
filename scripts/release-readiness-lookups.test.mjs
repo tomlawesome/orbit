@@ -545,6 +545,56 @@ describe("containsTarget", () => {
   });
 });
 
+describe("previewContainsMain (#2186)", () => {
+  // main and preview as the remote-tracking refs a checkout of the remote has.
+  function repoWithMain() {
+    const dir = newRepo();
+    write(dir, "a.txt", "a\n");
+    const base = commit(dir, "base");
+    git(dir, ["update-ref", "refs/remotes/origin/main", base]);
+    git(dir, ["update-ref", "refs/remotes/origin/preview", base]);
+    return { dir, base };
+  }
+  it("is true when preview is ahead of main", async () => {
+    const { dir } = repoWithMain();
+    write(dir, "b.txt", "b\n");
+    git(dir, ["update-ref", "refs/remotes/origin/preview", commit(dir, "preview moved on")]);
+    expect(await lookupsFor(dir).previewContainsMain()).toBe(true);
+  });
+  it("is true when the two tips are the same commit", async () => {
+    const { dir } = repoWithMain();
+    expect(await lookupsFor(dir).previewContainsMain()).toBe(true);
+  });
+  it("is false when main has a commit preview lacks", async () => {
+    const { dir, base } = repoWithMain();
+    write(dir, "c.txt", "c\n");
+    git(dir, ["update-ref", "refs/remotes/origin/main", commit(dir, "main moved on")]);
+    git(dir, ["checkout", "-q", "-b", "other", base]);
+    write(dir, "d.txt", "d\n");
+    git(dir, ["update-ref", "refs/remotes/origin/preview", commit(dir, "preview moved on")]);
+    expect(await lookupsFor(dir).previewContainsMain()).toBe(false);
+  });
+  it("does not read the local main or preview branches", async () => {
+    const { dir, base } = repoWithMain();
+    git(dir, ["checkout", "-q", "-b", "main", base]);
+    write(dir, "c.txt", "c\n");
+    commit(dir, "local main only");
+    expect(await lookupsFor(dir).previewContainsMain()).toBe(true);
+  });
+  it("rejects naming main when the main ref was never fetched", async () => {
+    const dir = newRepo();
+    write(dir, "a.txt", "a\n");
+    git(dir, ["update-ref", "refs/remotes/origin/preview", commit(dir, "base")]);
+    await expect(lookupsFor(dir).previewContainsMain()).rejects.toThrow(/main/u);
+  });
+  it("rejects naming preview when the preview ref was never fetched", async () => {
+    const dir = newRepo();
+    write(dir, "a.txt", "a\n");
+    git(dir, ["update-ref", "refs/remotes/origin/main", commit(dir, "base")]);
+    await expect(lookupsFor(dir).previewContainsMain()).rejects.toThrow(/preview/u);
+  });
+});
+
 describe("slowGates (GitLab API stubbed)", () => {
   // #2128: `fast` is the node chunks, so the fast gates are FAST_GATES (fast_coverage alone since step 3).
   const GREEN = ["screens_chromium", "smoke 1/2", "smoke 2/2", ...FAST_GATES].map((job) => ({ name: job, status: "success" }));

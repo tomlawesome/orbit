@@ -8,7 +8,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vites
 // #2128: `fast` is the node chunks, which since step 3 run in a child pipeline, so the fast gates
 // are FAST_GATES (fast_coverage alone), not "fast" and its five shards.
 import { UPGRADE_CELLS } from "./ci/upgrade-cell-key.mjs";
-import { FAST_GATES, realLookups, runReadiness } from "./release-readiness.mjs";
+import { FAST_GATES, MAIN_CHECKS, PREVIEW_CHECKS, realLookups, runReadiness } from "./release-readiness.mjs";
 
 /*
  * scripts/release-readiness.mjs runs every pre-promotion check in one go (#1860).
@@ -24,6 +24,7 @@ const PREVIEW_IDS = [
   "changelog",
   "in-app-notes",
   "contains-target",
+  "main-in-preview",
   "base-image",
   "sidecar-pins",
   "upgrade-matrix",
@@ -97,6 +98,7 @@ function goodLookups(overrides = {}) {
     version: async () => "v0.3.9",
     tagExists: async () => false,
     containsTarget: async () => true,
+    previewContainsMain: async () => true, // #2186
     baseImageCurrent: async () => true,
     sidecarPinsCurrent: async () => true,
     upgradeMatrix: async () => ({
@@ -289,6 +291,56 @@ describe("check: contains-target", () => {
     const message = byId(report, "main-tree-equals-preview").message;
     expect(message).toContain("main into preview");
     expect(message).not.toContain("preview into dev");
+  });
+});
+
+describe("check: main-in-preview (#2186)", () => {
+  it("is listed directly after contains-target for preview, and not for main", () => {
+    expect(PREVIEW_CHECKS.indexOf("main-in-preview")).toBe(PREVIEW_CHECKS.indexOf("contains-target") + 1);
+    expect(PREVIEW_CHECKS.indexOf("contains-target")).toBeGreaterThanOrEqual(0);
+    expect(MAIN_CHECKS).not.toContain("main-in-preview");
+  });
+  it("passes when preview contains main", async () => {
+    const report = await run("preview", { previewContainsMain: async () => true });
+    expect(byId(report, "main-in-preview")?.ok).toBe(true);
+  });
+  it("fails when preview does not contain main, and names the missing back-merge", async () => {
+    const report = await expectFails("main-in-preview", "preview", { previewContainsMain: async () => false });
+    const message = byId(report, "main-in-preview").message;
+    expect(message).toContain("main into preview");
+    expect(message).toContain("main -> preview back-merge");
+    expect(message).not.toContain("preview into dev");
+  });
+  it("fails as could not check when the lookup throws, and the other checks still run", async () => {
+    const report = await run("preview", {
+      previewContainsMain: async () => {
+        throw new Error("refs/remotes/origin/main is missing");
+      },
+    });
+    const r = byId(report, "main-in-preview");
+    expect(r.ok).toBe(false);
+    expect(r.message).toContain("could not check");
+    expect(r.message).toContain("refs/remotes/origin/main is missing");
+    expect(report.ok).toBe(false);
+    expect(report.results.map((x) => x.id).sort()).toEqual([...PREVIEW_IDS].sort());
+    expect(report.results.filter((x) => !x.ok).map((x) => x.id)).toEqual(["main-in-preview"]);
+  });
+  it("is not run for the main target, and leaves that list unchanged", async () => {
+    let asked = 0;
+    const report = await run("main", {
+      previewContainsMain: async () => {
+        asked += 1;
+        return false;
+      },
+    });
+    expect(asked).toBe(0);
+    expect(byId(report, "main-in-preview")).toBeUndefined();
+    expect(report.results.map((r) => r.id).sort()).toEqual([...MAIN_IDS].sort());
+    expect(report.ok).toBe(true);
+  });
+  it("does not change what contains-target says", async () => {
+    const report = await run("preview", { previewContainsMain: async () => false });
+    expect(byId(report, "contains-target").ok).toBe(true);
   });
 });
 

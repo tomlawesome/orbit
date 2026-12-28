@@ -258,6 +258,7 @@ function readinessWith(dir, target) {
     version: async () => "v0.3.9",
     tagExists: async () => false,
     containsTarget: async () => true,
+    previewContainsMain: async () => true, // #2186
     baseImageCurrent: async () => true,
     sidecarPinsCurrent: real.sidecarPinsCurrent,
     upgradeMatrix: async () => ({
