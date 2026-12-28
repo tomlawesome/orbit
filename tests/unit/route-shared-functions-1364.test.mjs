@@ -46,7 +46,8 @@ describe("a new password", () => {
     /** @type {() => void} */
     let release = () => {};
     const held = new Promise((resolve) => { release = () => resolve(undefined); });
-    const holders = Array.from({ length: VERIFICATION_MAX_CONCURRENT + VERIFICATION_MAX_QUEUED }, () => verificationGate.run(() => held));
+    /* Proven, as a new password is: it would take the place of a caller who has shown no proof. */
+    const holders = Array.from({ length: VERIFICATION_MAX_CONCURRENT + VERIFICATION_MAX_QUEUED }, () => verificationGate.run(() => held, "proven"));
     try {
       await expect(hashNewPassword("correct horse battery staple")).rejects.toMatchObject({
         name: "AuthError", code: "too_many_attempts", status: 429, message: "Too many attempts at once; try again shortly",

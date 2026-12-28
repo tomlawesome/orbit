@@ -1224,6 +1224,7 @@ timeout on this one case rather than a global raise.
 ## scripts/install.rollback.test.mjs "install.sh: application readiness probe > answers ready, from orbit with exit 0"
 
 - 2026-12-06 · !1565 534eda54a · pipeline 6590 / fast 1/2 (job 79214) · failed at 3528 ms (siblings ~160 ms); file and install.sh identical on dev and batch-b; passes locally. First sighting.
+- 2026-12-25 · !1666 5fba5d864 · pipeline 8607 / test:node:install-undo (job 103188) · failed at 3307 ms; passes locally on the same commit. Second sighting.
 
 ## scripts/install.backups.test.mjs "a slow but healthy compose down (4 s) is not a timeout"
 
@@ -1370,7 +1371,6 @@ timeout on this one case rather than a global raise.
 
 - 2026-12-24 · !1655 feat/v0314 f479133e3 · pipeline 8359 / test:node:scripts (job 100298, retried as job 100538) · for `daily.cld`, the second stand-in download logged its start and never its end, so clamd's stand-in never started. The log shows about 7 s around this test where its neighbours took under 1 s, which fits the helper's own 6 s limit ending the script on a loaded runner; not proven, since the test does not print how the script ended. The change touches neither the file nor the entrypoint. First sighting.
 
-## tests/unit/archive-slot-upload-spool-1792.test.mjs "L8: the hooks' stall watch covers the spool > a signed-in preview whose body stops for 31 s in the file part answers 408, and the slot was never held"
+## tests/unit/contract-types-1357.test.mjs "the type check catches a broken fixture (#1357) > refuses a missing field, an extra field, a wrong type, lifecycle "stored" and null for an optional field; accepts the good value"
 
-- 2026-12-24 · a09554f28 · local unit run on a busy host · `Test timed out in 30000ms`; the file passed when run again alone. First sighting.
-- 2026-12-24 · 375577cbe · local unit run on a busy host (load about 40) · the same timeout; the file passed when run again alone.
+- 2026-12-25 · !1663 ffa1c53cf · pipeline 8578 / test:node:unit (job 102873, retried as job 102929) · `Test timed out in 90000ms` on a loaded runner; the whole file took 95 s, against 48 s on the retry and 31 to 32 s in the two runs before (jobs 102773 and 102837). It runs the TypeScript checker, so its time follows the processor. First sighting.
