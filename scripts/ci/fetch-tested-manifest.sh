@@ -6,7 +6,7 @@
 # (#2102); each is fetched from the job that publishes it. Used
 # by publish-channel.sh (second-parent path) and promote-stable.sh, so the
 # pipelines?sha= walk lives in one place. A branch-ref artifact URL would not
-# do: a hotfix branch is deleted when it merges, and the newest pipeline on
+# do: a hotfix branch may be deleted when it merges, and the newest pipeline on
 # `preview` has no manifest after an empty back-merge (#2127). The commit's own
 # pipelines are found instead.
 #

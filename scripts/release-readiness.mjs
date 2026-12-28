@@ -40,6 +40,7 @@ import { parseVersion, retractedTagList } from "./calculate-version.mjs";
 import { UPGRADE_CELLS } from "./ci/upgrade-cell-key.mjs";
 import { blockedFromMap, isBlockedStartingRelease, sameBlockedFrom, stableReleases } from "./ci/upgrade-versions.mjs";
 import { EXIT_ONLY_PACKAGE_UPDATES, PACKAGE_UPDATE_MARKER } from "./sidecar-pins.mjs";
+import { HOTFIX_BRANCH_PATTERN } from "./stable-promotion-policy.mjs";
 import { FETCH_TIMEOUT_MS, MAX_JSON_BYTES, errorText, fetchJson } from "./bounded-fetch.mjs";
 import { CI_COMPOSE_FILES, browserUnreachable, composeServiceChange } from "./classify-changed-paths.mjs";
 
@@ -395,10 +396,16 @@ function checkSharedRecord(verdict) {
 }
 
 function checkGhcr(state, version) {
+  // Without an image there is no tested commit, so the tag and the release were not judged: saying they are wrong would mislead.
+  if (state?.shaTag !== true) {
+    return {
+      ok: false,
+      message: "GHCR has no :sha-<preview tip> image, and none reachable from the tip through merges that changed no file. If the preview push built its own image, that has not reached GHCR (#1821): fix that push's GitHub publish-from-gitlab run. If the tip is a merged hotfix or an empty back-merge, its push publishes nothing (#2179): fix the publish-from-gitlab run of the commit that built the image, for a hotfix its branch's tip (if the branch is deleted, restore it at that commit first with git push -o ci.skip)",
+    };
+  }
   const problems = [];
-  if (state?.shaTag !== true) problems.push("GHCR has no :sha-<preview tip> image: the preview push's publish_channel/handoff did not reach GHCR (#1821); fix the GitHub publish-from-gitlab run first");
-  if (state?.previewTag !== true) problems.push("GHCR :preview does not point at :sha-<preview tip>: preview has moved on or the publish did not finish");
-  if (state?.handoff !== true) problems.push("the handoff-<preview tip> release is missing from the handoff repository: retry handoff_to_github on the preview push pipeline (#1824)");
+  if (state?.previewTag !== true) problems.push("GHCR :preview does not point at :sha-<tested commit>: preview has moved on or the publish did not finish");
+  if (state?.handoff !== true) problems.push("the handoff-<tested commit> release is missing from the handoff repository: retry handoff_to_github on the push pipeline that built the image (#1824)");
   return problems.length === 0
     ? { ok: true, message: `GHCR holds the preview image for ${version} and the handoff release exists` }
     : { ok: false, message: problems.join("; ") };
@@ -1218,8 +1225,31 @@ async function upgradeProofEvidence({ repoDir, remote, sourceSha, remoteTags, me
 function resolveDigest(reference) {
   const result = runWithLimit("docker", ["buildx", "imagetools", "inspect", reference], { timeout: 2 * 60 * 1000 });
   if (result.error) throw new Error("docker buildx is not available to read GHCR");
+  // Only "no such tag" is an answer: any other failure read as one would send testedImage() on to a parent (as promote-stable.sh).
+  if (result.status !== 0 && result.stderr && !/not found|manifest unknown|no such manifest/iu.test(result.stderr)) {
+    throw new Error(`docker could not read ${reference}: ${scriptTail(result)}`);
+  }
   const match = new RegExp(`^Digest:\\s+(${ORBIT_DIGEST_TOKEN_PATTERN.source})\\s*$`, "mu").exec(result.stdout ?? "");
   return match ? match[1] : null;
+}
+
+/** The branch that built `commit`'s image, from its labels, without a pull. Throws unless every platform names `commit` and one allowed branch. */
+function imageSourceBranch(reference, commit) {
+  const refuse = (why) => new Error(`cannot accept the image of ${commit}: ${why}`);
+  let labels;
+  try {
+    const result = runWithLimit("docker", ["buildx", "imagetools", "inspect", "--format", "{{json .Image}}", reference], { timeout: 2 * 60 * 1000 });
+    if (result.status !== 0) throw new Error(scriptTail(result) || "docker failed");
+    const image = JSON.parse(result.stdout);
+    labels = (image.config ? [image] : Object.values(image)).map((one) => one?.config?.Labels);
+  } catch (error) {
+    throw refuse(`its labels could not be read: ${errorText(error)}`);
+  }
+  const branch = labels[0]?.["io.github.tomlawesome.orbit.source-branch"];
+  if (branch !== "preview" && !HOTFIX_BRANCH_PATTERN.test(branch ?? "")) throw refuse(`its source branch (${branch || "none"}) is not preview or hotfix/*`);
+  if (!labels.every((one) => one?.["io.github.tomlawesome.orbit.source-branch"] === branch)) throw refuse("its platforms name different source branches");
+  if (!labels.every((one) => one?.["org.opencontainers.image.revision"] === commit)) throw refuse("its revision label names another commit");
+  return branch;
 }
 
 const daysSince = (iso) => (Date.now() - Date.parse(iso)) / 86_400_000;
@@ -1260,6 +1290,37 @@ export function realLookups({ repoDir, target, remote: requestedRemote, sharedCh
     const [self, ...parents] = git(repoDir, ["rev-list", "--parents", "-n", "1", commit]).split(" ");
     if (self !== commit) throw new Error(`git gave no parents for ${commit}`);
     return { tree: treeOf(commit), parents: parents.map((id) => ({ sha: id, tree: treeOf(id) })) };
+  };
+
+  // The tested commit and its digest, or null, by promote-stable.sh's rule: a merged hotfix's image has the hotfix tip's name (#2179).
+  // Two hops from the preview tip: promote-stable.sh's three start one commit higher, at main's merge.
+  const image = `ghcr.io/${GITHUB_REPOSITORY}`;
+  const testedImage = () => {
+    let commit = sourceSha;
+    for (let hop = 0; ; hop += 1) {
+      const digest = resolveDigest(`${image}:sha-${commit}`);
+      if (digest) return { commit, digest };
+      if (target !== "main" || hop === 2) return null;
+      const { tree, parents } = mergeOf(commit);
+      // Each hop must keep the tree, so every commit passed has the source's.
+      if (parents.length !== 2 || parents[1].tree !== tree) return null;
+      commit = parents[1].sha;
+    }
+  };
+
+  // stable-promotion-policy.mjs refuses a commit its source branch no longer holds, so say so before the merge into main.
+  const requireOnBranch = (commit, branch) => {
+    const tip = git(repoDir, ["ls-remote", remote, `refs/heads/${branch}`]).split("\t")[0];
+    if (tip === commit) return;
+    if (tip !== "" && !gitSucceeds(repoDir, ["cat-file", "-e", `${tip}^{commit}`])) {
+      throw new Error(`cannot tell whether ${branch} still holds ${commit}: its tip ${tip} is not in this clone; run git fetch ${remote} ${branch} first`);
+    }
+    if (tip === "") {
+      throw new Error(`${remote} has no branch ${branch} to hold the image's commit ${commit}, and promote_stable refuses without it: restore the branch at that commit with git push -o ci.skip ${remote} ${commit}:refs/heads/${branch}`);
+    }
+    if (!gitSucceeds(repoDir, ["merge-base", "--is-ancestor", commit, tip])) {
+      throw new Error(`${remote} has a branch ${branch} that does not hold the image's commit ${commit}, and promote_stable refuses without it: push a new hotfix commit and merge it into preview again`);
+    }
   };
 
   return {
@@ -1323,30 +1384,33 @@ export function realLookups({ repoDir, target, remote: requestedRemote, sharedCh
       return merged === git(repoDir, ["rev-parse", `${sourceSha}^{tree}`]);
     },
     ghcrImage: async () => {
-      const image = `ghcr.io/${GITHUB_REPOSITORY}`;
-      const sha = resolveDigest(`${image}:sha-${sourceSha}`);
+      const tested = testedImage();
+      if (!tested) return { shaTag: false, previewTag: false, handoff: false };
       const preview = resolveDigest(`${image}:preview`);
       const repo = handoffRepository(repoDir);
       let handoff = false;
       try {
         const release = await fetchJson(
-          `https://api.github.com/repos/${repo}/releases/tags/handoff-${sourceSha}`,
+          `https://api.github.com/repos/${repo}/releases/tags/handoff-${tested.commit}`,
           { Accept: "application/vnd.github+json" },
-          `the handoff-${sourceSha} release in ${repo}`,
+          `the handoff-${tested.commit} release in ${repo}`,
         );
         handoff = release?.draft === false;
       } catch (error) {
         // A missing release is a 404, which is the answer "no"; anything else is not an answer.
         if (!/answered 404$/u.test(errorText(error))) throw error;
       }
-      return { shaTag: Boolean(sha), previewTag: Boolean(sha) && preview === sha, handoff };
+      return { shaTag: true, previewTag: preview === tested.digest, handoff };
     },
     evidenceAgeDays: async () => {
-      const digest = resolveDigest(`ghcr.io/${GITHUB_REPOSITORY}:sha-${sourceSha}`);
-      if (!digest) throw new Error(`GHCR has no :sha-${sourceSha} image to read evidence for`);
+      const tested = testedImage();
+      if (!tested) throw new Error(`GHCR has no :sha-${sourceSha} image to read evidence for`);
+      const { commit, digest } = tested;
+      const branch = commit === sourceSha ? "preview" : imageSourceBranch(`${image}@${digest}`, commit);
+      if (commit !== sourceSha) requireOnBranch(commit, branch);
       const result = runWithLimit("bash", [join(repoDir, "scripts", "ci", "verify-validation-evidence.sh")], {
         cwd: repoDir,
-        env: scriptEnv({ ORBIT_IMAGE: `ghcr.io/${GITHUB_REPOSITORY}`, ORBIT_DIGEST: digest, ORBIT_COMMIT: sourceSha, ORBIT_REF: "preview" }),
+        env: scriptEnv({ ORBIT_IMAGE: image, ORBIT_DIGEST: digest, ORBIT_COMMIT: commit, ORBIT_REF: branch }),
       });
       const recorded = /recorded(?: at)? (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)/u.exec(`${result.stdout}\n${result.stderr}`);
       if ((result.status === 0 || result.status === 13) && recorded) return daysSince(recorded[1]);

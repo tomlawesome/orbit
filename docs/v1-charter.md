@@ -164,10 +164,9 @@ Stable v1 requires:
    pipeline's browser jobs, which run against that same image; nobody
    checks them by hand (owner, 2026-11-01, #1599). Update through the
    launcher on Ubuntu is proven by `upgrade_cell_launcher` on the `dev` ->
-   `preview` merge request (#1666); on Fedora by a green launcher
-   `live-fedora` run from the previous release to that preview, run by hand
-   (#1601). Both are linked on the acceptance issue
-   ([releasing](releasing.md), step 2). The test bed run covers backup,
+   `preview` merge request (#1666), linked on the acceptance issue
+   ([releasing](releasing.md), step 2). On Fedora it is not tested before a
+   release (owner, 2026-12-27, #2184). The test bed run covers backup,
    restore and restart.
 5. The exact accepted digest promoted through the protected production
    environment.
