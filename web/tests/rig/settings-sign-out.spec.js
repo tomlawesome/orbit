@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 import { APP, onPhone, RIG_EXPECT_MS, signedIn } from "./a11y-support.js";
+import { SIGNED_OUT_FIXTURE } from "../../src/lib/data/fixtures/sign-in.js";
 
 /** How long the dusk and the return from the provider to /logout may take (#1439); value unchanged by #2039, its own reason not recorded. */
 const SIGN_OUT_SETTLES_MS = 30_000;
@@ -117,7 +118,7 @@ for (const leaving of LEAVING) {
     let ended = false;
     /* A revoked session reads as none: the goodbye at /logout hands a live one on to home. */
     await page.route("**/api/auth/session", (route) => ended
-      ? route.fulfill({ status: 401, json: { error: "unauthenticated" } })
+      ? route.fulfill({ status: 401, json: SIGNED_OUT_FIXTURE })
       : route.fallback());
     await page.route(REVOKES, (route) => {
       signOuts.push(route.request().method());

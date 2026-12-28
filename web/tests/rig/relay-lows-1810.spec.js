@@ -1,9 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 import { APP, onPhone, settle } from "./a11y-support.js";
-
-/** How long the remove button may take to show on the card; value unchanged by #2039, its own reason not recorded. */
-const REMOVE_BUTTON_SHOWS_MS = 7000;
+import { installClock, playFor, playWhile } from "./clock-support.js";
 
 /** @typedef {import("@playwright/test").Page} Page */
 
@@ -30,6 +28,20 @@ const relayOf = (/** @type {string} */ address) => ({
 });
 
 /**
+ * Opens `at` on the page's own clock, paused (clock-support.js): the 4 s arm
+ * (arm.js) runs on page time, so a slow host between a first and a second tap
+ * cannot relax it. A test about the relaxing plays the clock past it.
+ * @param {Page} page @param {string} at
+ */
+async function openOnPageClock(page, at) {
+  await installClock(page);
+  await playWhile(page, async () => {
+    await page.goto(`${APP}${at}`, { waitUntil: "load" });
+    await settle(page);
+  });
+}
+
+/**
  * @param {Page} page
  * @param {string} at
  * @param {{ loseRotateResponse?: boolean }} [options] the PUT is applied on the server, then the connection drops
@@ -48,8 +60,7 @@ async function openSettings(page, at, { loseRotateResponse = false } = {}) {
     }
     return route.fulfill({ json: { relay: relayOf(server.address) } });
   });
-  await page.goto(`${APP}${at}`, { waitUntil: "load" });
-  await settle(page);
+  await openOnPageClock(page, at);
 }
 
 /** @param {Page} page @param {import("@playwright/test").TestInfo} testInfo */
@@ -185,8 +196,7 @@ async function openWithExtraRow(page, { heldMail = 0 } = {}) {
     }
     return route.fulfill({ json: { relay: { ...relayOf(OLD), senders: [seeded, extra] } } });
   });
-  await page.goto(`${APP}/settings#mail`, { waitUntil: "load" });
-  await settle(page);
+  await openOnPageClock(page, "/settings#mail");
   return served;
 }
 
@@ -243,7 +253,9 @@ test.describe("W-S: remove is arm, then tap again", () => {
     const card = mailCard(page, testInfo);
     await removeButton(card, testInfo).click();
     await expect(armedRemove(card, testInfo)).toBeVisible();
-    await expect(removeButton(card, testInfo)).toBeVisible({ timeout: REMOVE_BUTTON_SHOWS_MS });
+    /* The arm's own 4 s, on the page's clock. */
+    await playFor(page, 4_100);
+    await expect(removeButton(card, testInfo)).toBeVisible();
     await expect(armedLine(card)).toHaveCount(0);
     expect(served.deletes).toEqual([]);
   });

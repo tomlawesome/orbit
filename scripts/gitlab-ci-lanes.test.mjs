@@ -226,6 +226,8 @@ describe("pipeline lanes", () => {
       "licence_policy",
       // #1616: the nightly tap-floor measurement.
       "pocket_measure",
+      // #2168 point 8: the filing job asks the chunks' admission question, so an idle night passes.
+      "pocket_measure_filing",
       "repair_journeys",
       // #1615 (ADR-0039 section 4): the rig jobs replace fidelity and
       // fidelity_webkit; Firefox runs the rig, so smoke_firefox is gone.
@@ -239,7 +241,6 @@ describe("pipeline lanes", () => {
       "smoke",
       "smoke_local_only",
       "smoke_webkit",
-      "smoke_webkit_mobile",
       "supply_chain_image",
       "supply_chain_source",
       // #1665: the upgrade matrix (the merge request into preview and hotfix pushes, 59a).
@@ -255,7 +256,11 @@ describe("pipeline lanes", () => {
   it("passes each job its own name, so a lane list means what it says", () => {
     for (const { name, block, lane } of guardedJobs()) {
       const calls = [...block.matchAll(/orbit_lane_admits (\S+)/gu)].map((match) => match[1]);
-      expect(calls, name).toEqual([lane]);
+      // #2168 point 8: the filing job gates on the job it files for, not on its own name:
+      // the chunks' question is the one that says whether any logs were due. This is the
+      // only job allowed to ask for another's name; every other must ask for its own.
+      const expected = name === "pocket_measure_filing" ? ["pocket_measure"] : [lane];
+      expect(calls, name).toEqual(expected);
     }
   });
 
@@ -459,7 +464,7 @@ describe("pipeline lanes", () => {
   // #1181: the browser suite has its own axis, and every job that runs it
   // reads that axis rather than the front-end one the rig jobs read.
   it("gates every browser-suite job on ORBIT_E2E", () => {
-    for (const name of ["smoke", "smoke_webkit", "smoke_webkit_mobile"]) {
+    for (const name of ["smoke", "smoke_webkit"]) {
       const block = allBlocks.get(name);
       const suite = block.indexOf("bash scripts/test-frontend.sh");
       const gate = block.lastIndexOf('if [ "${ORBIT_E2E:-true}" != "true" ]; then', suite);
@@ -510,7 +515,7 @@ describe("pipeline lanes", () => {
    * whether the shell gets as far as `*reuse_evidence`.
    */
   it("leaves no reuse evidence when a smoke job skips its browser suite (#1187)", () => {
-    for (const name of ["smoke", "smoke_webkit", "smoke_webkit_mobile"]) {
+    for (const name of ["smoke", "smoke_webkit"]) {
       const block = allBlocks.get(name);
       const scriptStart = block.indexOf("\n  script:\n");
       const scriptEnd = block.indexOf("\n  after_script:\n");
@@ -538,7 +543,7 @@ describe("pipeline lanes", () => {
   });
 
   it("shows a failed quarantined test as a warning, after the gate and its evidence (#1447, owner 13a)", () => {
-    for (const name of ["rig_chromium", "rig_firefox", "rig_webkit", "rig_webkit_phone", "film_webkit", "screens_chromium", "smoke", "smoke_webkit", "smoke_webkit_mobile"]) {
+    for (const name of ["rig_chromium", "rig_firefox", "rig_webkit", "rig_webkit_phone", "film_webkit", "screens_chromium", "smoke", "smoke_webkit"]) {
       const block = allBlocks.get(name);
       expect(block, `${name}: only exit 3 is allowed to fail`).toMatch(/\n  allow_failure:\n    exit_codes:\n      - 3\n/u);
       // Commented-out lines do not run (T-Q37): look for the quarantine run in the
@@ -559,7 +564,7 @@ describe("pipeline lanes", () => {
    * names by anchor (`- *not_scheduled`) are read from their hidden key too.
    */
   it("lets no rule of a smoke job override its allow_failure exit code list (#1536 G3-R2)", () => {
-    for (const name of ["smoke", "smoke_webkit", "smoke_webkit_mobile"]) {
+    for (const name of ["smoke", "smoke_webkit"]) {
       const block = allBlocks.get(name);
       expect(block, name).toBeDefined();
       const rules = rulesText(name);
@@ -778,7 +783,6 @@ describe("sidecar_images: the system-lane gate moved into rules: changes: (#944)
 const BROWSER_JOBS = [
   "smoke",
   "smoke_webkit",
-  "smoke_webkit_mobile",
   "smoke_local_only",
   // #1615 (ADR-0039 section 4): the rig, on the light runners.
   "rig_chromium",
@@ -1075,11 +1079,14 @@ describe("browser jobs by event (#1412)", () => {
        merge request alone, overriding #1546 for these two jobs only. Their own
        rules are checked under "upgrade matrix wiring (#1665)". And
        release_readiness, which #1860 runs on promotion merge requests only;
-       scripts/ci/release-readiness-ci.test.mjs checks its rules. */
+       scripts/ci/release-readiness-ci.test.mjs checks its rules. And
+       release-record, which has the same rules (#2160;
+       scripts/ci/release-record-ci-2160.test.mjs): its stage is the
+       template's, so this filter may not see it, but it is left out by name. */
     const everyJob = jobs
       .filter(([, block]) => /^ {2}stage: /mu.test(block))
       .map(([name]) => name)
-      .filter((name) => name !== "upgrade_cell" && name !== "upgrade_cell_launcher" && name !== "release_readiness");
+      .filter((name) => name !== "upgrade_cell" && name !== "upgrade_cell_launcher" && name !== "release_readiness" && name !== "release-record");
     for (const name of everyJob) {
       expect(jobVerdict(name, events.promotionMergeRequest), name).toBe(jobVerdict(name, events.devMergeRequest));
     }
@@ -2109,7 +2116,7 @@ describe("rig jobs by runner (#1615, ADR-0039)", () => {
       // Workers are set, not taken from the host's CPU count: os.cpus() in a
       // job container sees the whole host, not the per-job cap (ADR-0039 section 5).
       // film_webkit runs the film project, which keeps its own one worker (#1692);
-      // screens_chromium runs the pixel screens, one worker by design (#1148, #1546);
+      // screens_chromium runs the pixel screens, one worker a chunk by design (#1148, #1546, #2163);
       // rig_webkit_phone's project runs one test at a time (#2089).
       if (name === "film_webkit" || name === "screens_chromium" || name === "rig_webkit_phone") expect(block, `${name}: no rig workers`).not.toMatch(/ORBIT_RIG_WORKERS/u);
       else expect(block, `${name}: the configured workers`).toMatch(/^ {4}ORBIT_RIG_WORKERS: "\d+"$/mu);
@@ -2158,7 +2165,7 @@ describe("rig jobs by runner (#1615, ADR-0039)", () => {
     const runs = (name) =>
       [...commandsOf(name).matchAll(/pnpm --filter orbit-web (\S+)/gu)].map((match) => match[1]).filter((script) => script !== "exec");
     // Chromium desktop and phone journeys; the pixel screens are their own job
-    // since #1546 (one worker cannot shard), and the measurement is another
+    // since #1546 (in three chunks since #2163), and the measurement is another
     // nightly job (next test).
     expect(runs("rig_chromium")).toEqual(["rig:chromium", "rig:chromium:quarantine"]);
     expect(runs("screens_chromium")).toEqual(["fidelity", "fidelity:quarantine"]);
@@ -2219,74 +2226,95 @@ describe("rig jobs by runner (#1615, ADR-0039)", () => {
     }
   });
 
-  /* Run, not read: the measurement step with a stub `pnpm` and a stub filer. */
-  function measureExit(pnpmExit) {
-    const directory = realpathSync(mkdtempSync(join(tmpdir(), "orbit-pocket-measure-")));
-    try {
-      stubBin(directory, { pnpm: `#!/bin/sh\necho "  1) [pocket-measure] › x.spec.js:1:1 › a › /inbox · empty meets the pocket floors"\nexit ${pnpmExit}\n` });
-      const items = scriptItems("pocket_measure").filter((item) => /pocket-measure/u.test(item));
-      expect(items, "one measurement step").toHaveLength(1);
-      expect(items[0], "the measurement step holds no install").not.toMatch(/install/u);
-      const result = spawnSync("sh", ["-c", `${items[0]}\nexit 0`], {
-        cwd: directory,
-        encoding: "utf8",
-        timeout: 30_000,
-        env: { PATH: `${join(directory, "bin")}:${process.env.PATH}` },
-      });
-      expect(result.error, result.stderr).toBeUndefined();
-      return { status: result.status, missed: existsSync(join(directory, "pocket-measure.missed")), stdout: result.stdout };
-    } finally {
-      rmSync(directory, { recursive: true, force: true });
-    }
-  }
-
-  it("ends a tap-floor miss as a warning, leaves the log and a marker for the filer, and files nothing itself (#1616, D-SEC2)", () => {
-    const green = measureExit(0);
-    expect(green.status).toBe(0);
-    expect(green.missed, "a green night leaves no marker").toBe(false);
-    // The log is shown in the job, and handed to the filer.
-    expect(green.stdout).toMatch(/\/inbox · empty/u);
-    const missed = measureExit(1);
-    expect(missed.status).toBe(3);
-    expect(missed.missed).toBe(true);
-  });
-
-  /* Run, not read: the measurement steps with a stub `pnpm` that logs its arguments. */
-  function measureBoth({ main, quarantine }) {
-    const directory = realpathSync(mkdtempSync(join(tmpdir(), "orbit-pocket-quarantine-")));
+  /*
+   * #2168: pocket_measure is two `parallel:` chunks. Run, not read: the chunk's
+   * steps with a stub `pnpm` (and `npm`), the variables GitLab sets for a chunk
+   * and a job address. `installFails` makes `pnpm install` fail.
+   */
+  function runChunk({ main = 0, quarantine = 0, index = 1, total = 2, installFails = false } = {}) {
+    const directory = realpathSync(mkdtempSync(join(tmpdir(), "orbit-pocket-chunk-")));
     try {
       stubBin(directory, {
+        npm: "#!/bin/sh\nexit 0\n",
         pnpm: `#!/bin/sh
 echo "$*" >> calls.log
 case "$*" in
+  *install*) exit ${installFails ? 1 : 0} ;;
   *pocket-measure:quarantine*) echo "quarantine output"; exit ${quarantine} ;;
-  *pocket-measure*) echo "main output"; exit ${main} ;;
+  *pocket-measure*) echo "  1) [pocket-measure] › x.spec.js:1:1 › a › /inbox · empty meets the pocket floors"; echo "main output"; exit ${main} ;;
 esac
 exit 0
 `,
       });
-      const items = scriptItems("pocket_measure").filter((item) => /pocket-measure/u.test(item));
+      writeFileSync(join(directory, "package.json"), JSON.stringify({ packageManager: "pnpm@0.0.0" }));
+      const items = scriptItems("pocket_measure").filter((item) => /\bpnpm\b|\bnpm\b/u.test(item));
+      expect(items.join("\n"), "the chunk's steps are found").toMatch(/pocket-measure/u);
       const result = spawnSync("bash", ["-e", "-c", `${items.join("\n")}\nexit 0`], {
         cwd: directory,
         encoding: "utf8",
         timeout: 30_000,
-        env: { PATH: `${join(directory, "bin")}:${process.env.PATH}` },
+        env: {
+          PATH: `${join(directory, "bin")}:${process.env.PATH}`,
+          CI_NODE_INDEX: String(index),
+          CI_NODE_TOTAL: String(total),
+          CI_JOB_URL: `https://gitlab.example.test/ai/orbit/-/jobs/${900 + index}`,
+        },
       });
       expect(result.error, result.stderr).toBeUndefined();
       const read = (name) => (existsSync(join(directory, name)) ? readFileSync(join(directory, name), "utf8") : null);
+      const slug = `${index}-of-${total}`;
       return {
         status: result.status,
-        missed: existsSync(join(directory, "pocket-measure.missed")),
+        stdout: result.stdout,
+        jobUrl: `https://gitlab.example.test/ai/orbit/-/jobs/${900 + index}`,
+        files: readdirSync(directory).filter((name) => /^pocket-measure/u.test(name)).sort(),
+        marker: read(`pocket-measure-${slug}.missed`),
         calls: (read("calls.log") ?? "").trim().split("\n").filter(Boolean),
-        mainLog: read("pocket-measure.log"),
-        quarantineLog: read("pocket-measure-quarantine.log"),
+        mainLog: read(`pocket-measure-${slug}.log`),
+        quarantineLog: read(`pocket-measure-quarantine-${slug}.log`),
       };
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }
   }
 
-  it("also runs the quarantined tests after the main measurement, in their own log, without changing the verdict (#1670 W-F3)", () => {
+  it("ends a tap-floor miss as a warning, leaves its own log and a marker holding its job's address, and files nothing itself (#1616 D-SEC2, #2168 points 6, 7)", () => {
+    const green = runChunk({ main: 0 });
+    expect(green.status).toBe(0);
+    expect(green.marker, "a chunk with no miss writes no marker").toBeNull();
+    expect(green.files.filter((name) => name.endsWith(".missed")), "no marker file at all").toEqual([]);
+    // The log is shown in the job, and handed to the filer.
+    expect(green.stdout).toMatch(/\/inbox · empty/u);
+    expect(green.mainLog, "the chunk's own log exists").not.toBeNull();
+    expect(green.mainLog, "the chunk's own log").toContain("main output");
+    const missed = runChunk({ main: 1 });
+    expect(missed.status, "a miss is exit 3").toBe(3);
+    expect(missed.marker, "the marker is named for the chunk").not.toBeNull();
+    expect(missed.marker, "the marker holds its job's address").toContain(missed.jobUrl);
+    expect(missed.mainLog, "the chunk's own log exists").not.toBeNull();
+    expect(missed.mainLog).toContain("main output");
+  });
+
+  it("names every file by the chunk's index and total, so the second chunk's files do not replace the first's (#2168 points 6, 7)", () => {
+    for (const [index, total] of [[1, 2], [2, 2]]) {
+      const run = runChunk({ main: 1, index, total });
+      expect(run.status, `chunk ${index}/${total}`).toBe(3);
+      expect(run.files, `chunk ${index}/${total}`).toEqual(
+        [`pocket-measure-${index}-of-${total}.log`, `pocket-measure-${index}-of-${total}.missed`, `pocket-measure-quarantine-${index}-of-${total}.log`].sort(),
+      );
+      expect(run.marker, `chunk ${index}/${total}`).toContain(run.jobUrl);
+    }
+  });
+
+  it("still fails the chunk for any other failure: a failed install is neither a pass nor a tap-floor miss, and leaves no marker (#2168 point 7)", () => {
+    const run = runChunk({ main: 1, installFails: true });
+    expect(run.status, "not a pass").not.toBe(0);
+    expect(run.status, "not the warning").not.toBe(3);
+    expect(run.files.filter((name) => name.endsWith(".missed")), "no marker").toEqual([]);
+    expect(run.calls.filter((call) => /pocket-measure/u.test(call)), "no measurement ran").toEqual([]);
+  });
+
+  it("also runs the quarantined tests after the main measurement, in their own log, without changing the verdict (#1670 W-F3, #2168 point 6)", () => {
     for (const [main, quarantine, status, missed] of [
       [0, 0, 0, false],
       [0, 1, 0, false],
@@ -2294,13 +2322,15 @@ exit 0
       [1, 1, 3, true],
     ]) {
       const label = `main ${main}, quarantine ${quarantine}`;
-      const run = measureBoth({ main, quarantine });
-      expect(run.calls, label).toEqual([
+      const run = runChunk({ main, quarantine });
+      expect(run.calls.filter((call) => /pocket-measure/u.test(call)), label).toEqual([
         "--filter orbit-web pocket-measure",
         "--filter orbit-web pocket-measure:quarantine",
       ]);
       expect(run.status, label).toBe(status);
-      expect(run.missed, label).toBe(missed);
+      expect(run.marker !== null, label).toBe(missed);
+      expect(run.mainLog, `${label}: the chunk's own main log exists`).not.toBeNull();
+      expect(run.quarantineLog, `${label}: the chunk's own quarantine log exists`).not.toBeNull();
       expect(run.quarantineLog, label).toContain("quarantine output");
       expect(run.quarantineLog, label).not.toContain("main output");
       expect(run.mainLog, label).toContain("main output");
@@ -2308,14 +2338,148 @@ exit 0
     }
   });
 
-  it("keeps the quarantine log as an artifact and no longer says the main run includes the quarantined tests (#1670 W-F3)", () => {
+  // The paths the job declares as artifacts, with the variables a runner expands.
+  const artifactPaths = (name, env) => {
+    const block = allBlocks.get(name);
+    const start = block.search(/^ {2}artifacts:\s*$/mu);
+    expect(start, `${name} declares artifacts`).toBeGreaterThan(-1);
+    const lines = block.slice(start).split("\n").slice(1);
+    const paths = [];
+    let inPaths = false;
+    for (const line of lines) {
+      if (/^ {4}paths:\s*$/u.test(line)) inPaths = true;
+      else if (/^ {4}\S/u.test(line)) inPaths = false;
+      else if (/^ {2}\S/u.test(line)) break;
+      else if (inPaths) {
+        const entry = /^ {6}- (\S+)\s*$/u.exec(line);
+        if (entry) paths.push(entry[1].replaceAll(/\$\{?CI_NODE_INDEX\}?/gu, env.index).replaceAll(/\$\{?CI_NODE_TOTAL\}?/gu, env.total));
+      }
+    }
+    return paths;
+  };
+  const globToRegex = (glob) => new RegExp(`^${glob.replaceAll(/[.+^${}()|[\]\\]/gu, "\\$&").replaceAll("*", "[^/]*")}$`, "u");
+
+  it("hands the filer every file a chunk writes, the same chunk's files under no fixed name another chunk would replace (#2168 point 6)", () => {
+    const run = runChunk({ main: 1, index: 2, total: 2 });
+    expect(run.files.length, "the chunk wrote files").toBeGreaterThan(0);
+    const paths = artifactPaths("pocket_measure", { index: "2", total: "2" });
+    expect(paths, "declares artifact paths").not.toEqual([]);
+    for (const file of run.files) {
+      expect(
+        paths.some((path) => globToRegex(path).test(file)),
+        `${file} is not covered by the artifact paths ${JSON.stringify(paths)}`,
+      ).toBe(true);
+    }
+    for (const fixed of ["pocket-measure.log", "pocket-measure-quarantine.log", "pocket-measure.missed"]) {
+      expect(paths, `${fixed} would be replaced by the other chunk's`).not.toContain(fixed);
+    }
+  });
+
+  it("splits pocket_measure into two `parallel:` chunks with a 20 minute limit, keeping its resource group and interruptible: false (#2168 points 1, 4, 5)", () => {
     const block = allBlocks.get("pocket_measure");
-    expect(block).toMatch(/^ {6}- pocket-measure-quarantine\.log$/mu);
+    expect(block.match(/^ {2}parallel: (\S+)\s*(?:#.*)?$/mu)?.[1], "parallel:").toBe("2");
+    expect(block).toMatch(/^ {2}timeout: 20m\s*$/mu);
+    expect(block).not.toMatch(/^ {2}timeout: 30m/mu);
+    expect(block).toMatch(/^ {2}resource_group: rig-slot-chromium$/mu);
+    expect(block).toMatch(/^ {2}interruptible: false$/mu);
+    expect(block).toMatch(/^ {4}- \*nightly_browsers$/mu);
+    // No flag of the job's own shards it, retries it or sets its workers: the config's shard and
+    // four workers stand, and the job adds no retry (point 3).
+    expect(commandsOf("pocket_measure")).not.toMatch(/--(shard|retries|workers)\b|ORBIT_RIG_WORKERS|PLAYWRIGHT_RETRIES/u);
+  });
+
+  it("keeps pocket_measure and its filing job off every other event, with no reuse evidence of the job's own (#2168 point 15)", () => {
+    for (const name of ["pocket_measure", "pocket_measure_filing"]) {
+      expect(jobVerdict(name, events.nightly), name).not.toBe("never");
+      for (const [event, environment] of Object.entries({
+        ...events,
+        hotfixPush: { CI_PIPELINE_SOURCE: "push", CI_COMMIT_BRANCH: "hotfix/x" },
+        mainMergeRequest: { CI_PIPELINE_SOURCE: "merge_request_event", CI_MERGE_REQUEST_TARGET_BRANCH_NAME: "main" },
+        byHand: { CI_PIPELINE_SOURCE: "web", CI_COMMIT_BRANCH: "dev" },
+      })) {
+        if (event === "nightly") continue;
+        expect(jobVerdict(name, environment), `${name}: ${event}`).toBe("never");
+      }
+    }
+    expect(JSON.parse(readFileSync(new URL("./ci/job-inputs.json", import.meta.url), "utf8")).jobs.pocket_measure, "no entry in job-inputs.json: no evidence stands in for it").toBeUndefined();
+    expect(commandsOf("pocket_measure")).not.toMatch(/reuse_gate|reuse-gate|reuse_evidence|reuse-evidence/u);
+  });
+
+  // #2168 (review): a chunk that really failed ends in a failed stage, and a plain rule would then
+  // leave the filing job unrun and lose the other chunk's misses.
+  it("runs the filing job on the nightly even when a chunk failed (`when: always`), and on no other event (#2168 review)", () => {
+    const whenOf = (name, env) => {
+      for (const rule of rulesOf(name)) {
+        if (rule.if !== undefined && !evaluate(rule.if, env)) continue;
+        return rule.when ?? "on_success";
+      }
+      return undefined;
+    };
+    expect(whenOf("pocket_measure_filing", events.nightly)).toBe("always");
+    expect(whenOf("pocket_measure", events.nightly), "the chunks themselves stop on a failure").toBe("on_success");
+    for (const [event, environment] of Object.entries({
+      ...events,
+      hotfixPush: { CI_PIPELINE_SOURCE: "push", CI_COMMIT_BRANCH: "hotfix/x" },
+      mainMergeRequest: { CI_PIPELINE_SOURCE: "merge_request_event", CI_MERGE_REQUEST_TARGET_BRANCH_NAME: "main" },
+      byHand: { CI_PIPELINE_SOURCE: "web", CI_COMMIT_BRANCH: "dev" },
+    })) {
+      if (event === "nightly") continue;
+      expect(jobVerdict("pocket_measure_filing", environment), event).toBe("never");
+      expect(whenOf("pocket_measure_filing", environment), event).not.toBe("always");
+    }
+    const block = allBlocks.get("pocket_measure_filing");
+    expect(block).toMatch(/- job: pocket_measure\n {6}artifacts: true/u);
+    expect(block).toMatch(/- job: classify\n {6}artifacts: true/u);
+  });
+
+  it("holds the filing token in the filing job alone, and the filing job installs nothing (#2168 point 12)", () => {
+    // The job's lines without comments (the next job's comment sits at the end of this block).
+    const measuring = commandsOf("pocket_measure");
+    expect(measuring).toMatch(/pnpm install/u); // the thing that must not meet the token is really there
+    expect(measuring).not.toMatch(/SIDECAR_ISSUE_TOKEN|ci-issue-token/u);
+    expect(measuring).not.toMatch(/^ {2}environment:/mu);
+    const filing = allBlocks.get("pocket_measure_filing");
+    expect(filing).toMatch(/^ {2}environment:\n {4}name: ci-issue-token\n {4}action: prepare$/mu);
+    const commands = commandsOf("pocket_measure_filing");
+    expect(commands, "the filing job has a script").toMatch(/nightly-browsers\.mjs/u);
+    expect(commands).not.toMatch(/\b(pnpm|npm|npx|yarn|corepack|pip|apt-get|apk)\b/u);
+    expect(commands).not.toMatch(/\binstall\b/u);
+    expect(filing).toMatch(/^ {4}name: \$NODE_IMAGE$/mu);
+    // It still gets every chunk's files.
+    expect(filing).toMatch(/needs:\n {4}- job: pocket_measure\n {6}artifacts: true/u);
+  });
+
+  it("keeps the quarantine logs as artifacts and no longer says the main run includes the quarantined tests (#1670 W-F3)", () => {
+    const paths = artifactPaths("pocket_measure", { index: "1", total: "2" });
+    expect(paths.some((path) => globToRegex(path).test("pocket-measure-quarantine-1-of-2.log")), JSON.stringify(paths)).toBe(true);
+    const block = allBlocks.get("pocket_measure");
     const comments = block
       .split("\n")
       .filter((line) => /^\s*#/u.test(line))
       .join("\n");
     expect(comments).not.toMatch(/the quarantined ones too|every test/iu);
+  });
+
+  it("describes two chunks, not one measuring job, in the comments and documents (#2168 point 16)", () => {
+    const start = gitlabCi.search(/^pocket_measure:/mu);
+    const comment = gitlabCi.slice(gitlabCi.lastIndexOf("\n\n", start), start);
+    expect(comment.trim().length, "the comment above the job is found").toBeGreaterThan(200);
+    expect(comment).toMatch(/two chunks|2 chunks|`parallel: 2`/u);
+    expect(comment, "the 11 minute on four workers figure of the single job").not.toMatch(/about 11 minutes on four workers/u);
+    const filingStart = gitlabCi.search(/^pocket_measure_filing:/mu);
+    const filingComment = gitlabCi.slice(gitlabCi.lastIndexOf("\n\n", filingStart), filingStart);
+    expect(filingComment, "the filing comment speaks of the chunks' logs").toMatch(/chunks?/u);
+    expect(filingComment).not.toMatch(/files from the log\b|`pocket_measure`'s log\b/u);
+    const strategy = readFileSync(new URL("../docs/quality-strategy.md", import.meta.url), "utf8");
+    expect(strategy, "the 30 minute limit of the single job").not.toMatch(/runs the measurement alone, with a 30-minute limit/u);
+    expect(strategy).toMatch(/pocket_measure[^\n]*\n?[^\n]*(two chunks|2 chunks)|(two chunks|2 chunks)[^\n]*pocket_measure/u);
+    const testing = readFileSync(new URL("../docs/testing.md", import.meta.url), "utf8");
+    const section = testing.slice(testing.indexOf("**Everything, nightly only.**"), testing.indexOf("**Everything, nightly only.**") + 1600);
+    expect(section.length, "the testing.md section is found").toBeGreaterThan(500);
+    expect(section).toMatch(/two chunks|2 chunks/u);
+    expect(section).not.toMatch(/about 500 boxes, about 11\s+minutes\./u);
+    const header = readFileSync(new URL("./ci/nightly-browsers.mjs", import.meta.url), "utf8").slice(0, 3000);
+    expect(header, "the filer's header").not.toMatch(/from `pocket_measure`'s\s+log,/u);
   });
 
   it("keeps rig_chromium off merge requests into dev until three measured runs under 10 minutes are recorded (#1412, #1517)", () => {
@@ -2337,7 +2501,7 @@ exit 0
   it("gates publication on the promotion job list of ADR-0039 section 4", () => {
     const needs = needsOf(allBlocks.get("record_image"));
     // #1763: the four rig and film jobs left the list; screens_chromium stays.
-    for (const name of ["screens_chromium", "smoke", "smoke_webkit", "smoke_webkit_mobile"]) {
+    for (const name of ["screens_chromium", "smoke", "smoke_webkit"]) {
       expect(needs, name).toMatch(new RegExp(`- job: ${name}\\n\\s+optional: true\\n`, "u"));
     }
     expect(needs).toMatch(/- job: smoke_local_only\n/u);
@@ -2364,12 +2528,13 @@ exit 0
 
   // #1546 changed this from eight (#1692): screens_chromium is the ninth browser job.
   // #2089 changed it from nine: rig_webkit_phone is the tenth.
-  it("counts ten browser jobs in the nightly's and the hotfix gate's comments (#1546, #2089)", () => {
+  // #2165 changed it from ten: the second WebKit smoke job is folded into the first.
+  it("counts nine browser jobs in the nightly's and the hotfix gate's comments (#1546, #2089)", () => {
     for (const hidden of [".nightly_browsers", ".not_on_hotfix"]) {
       const start = gitlabCi.indexOf(`${hidden}: &`);
       const text = gitlabCi.slice(gitlabCi.lastIndexOf("\n\n", start), start);
-      expect(text, hidden).toMatch(/ten browser jobs/u);
-      expect(text, hidden).not.toMatch(/(seven|eight|nine) browser jobs/u);
+      expect(text, hidden).toMatch(/nine browser jobs/u);
+      expect(text, hidden).not.toMatch(/(seven|eight|ten) browser jobs/u);
     }
   });
 
@@ -2399,10 +2564,14 @@ exit 0
    * machinery expands to `name 1/N` ... `name N/N`, so the two must agree or
    * evidence would name jobs the pipeline never runs.
    */
-  const BROWSER_SHARDED = { rig_chromium: 3, rig_firefox: 2, rig_webkit: 4, rig_webkit_phone: 5, film_webkit: 2 };
+  // #2163: the pixel screens are three chunks, each one test at a time, as `parallel: 3`.
+  const BROWSER_SHARDED = { rig_chromium: 3, rig_firefox: 2, rig_webkit: 4, rig_webkit_phone: 5, film_webkit: 2, screens_chromium: 3 };
   // #1933 (103a): `fast` was Vitest shards, its blobs going to fast_coverage, not browser_report.
   // #2128: the node chunks replace those shards and chunks use no `parallel:` (see the next test).
-  const SHARDED = { ...BROWSER_SHARDED };
+  // #2166: `smoke` is two chunks (`parallel: 2`), each with its own stack; its artefact is the Playwright report, not a blob.
+  // #2165: `smoke_webkit` is two chunks, one per device, each on its own stack.
+  // #1741: `launcher_install_compat` is two chunks too (the two longest installs, then everything else).
+  const SHARDED = { ...BROWSER_SHARDED, smoke: 2, smoke_webkit: 2, launcher_install_compat: 2 };
   const inputsJson = () => JSON.parse(readFileSync(new URL("./ci/job-inputs.json", import.meta.url), "utf8"));
   const parallelOf = (name) => allBlocks.get(name).match(/^ {2}parallel: (\S+)\s*(?:#.*)?$/mu)?.[1];
 
@@ -2426,12 +2595,42 @@ exit 0
     expect(inputsJson().jobs.integration, "the replaced job has no entry").toBeUndefined();
   });
 
-  it("shards no other job by `shards`, and gives screens_chromium no `parallel:` (one worker cannot shard, #1148)", () => {
+  it("shards no other job by `shards` (#2163: screens_chromium is one of the sharded jobs)", () => {
     for (const [name, declared] of Object.entries(inputsJson().jobs)) {
       if (name in SHARDED) continue;
       expect(declared.shards, `${name}: shards`).toBeUndefined();
     }
-    expect(parallelOf("screens_chromium")).toBeUndefined();
+  });
+
+  it("splits screens_chromium into three `parallel:` chunks, each one test at a time, with its resource group and 15m limit (#2163 points 1, 2, 5)", () => {
+    const block = allBlocks.get("screens_chromium");
+    expect(parallelOf("screens_chromium")).toBe("3");
+    expect(inputsJson().jobs.screens_chromium.shards).toBe(3);
+    expect(block).toMatch(/^ {2}resource_group: rig-slot-chromium$/mu);
+    expect(block).toMatch(/^ {2}timeout: 15m\s*$/mu);
+    // No rig workers: the fidelity project's own `workers: 1` stands (web-playwright-config.test.mjs).
+    expect(block).not.toMatch(/ORBIT_RIG_WORKERS/u);
+    // Each chunk runs the project through the same scripts, which Playwright shards from CI_NODE_*.
+    expect(commandsOf("screens_chromium")).toMatch(/pnpm --filter orbit-web fidelity$/mu);
+    const { scripts } = JSON.parse(readFileSync(new URL("../web/package.json", import.meta.url), "utf8"));
+    expect(scripts.fidelity, "the script takes no --shard of its own").not.toMatch(/--shard/u);
+  });
+
+  it("no longer says in a comment that the pixel screens cannot be split (#2163 point 13)", () => {
+    const comments = (text) =>
+      text
+        .split("\n")
+        .filter((line) => /^\s*#/u.test(line))
+        .join("\n");
+    const before = (name) => {
+      const start = gitlabCi.search(new RegExp(`^${name}:`, "mu"));
+      return gitlabCi.slice(gitlabCi.lastIndexOf("\n\n", start), start + allBlocks.get(name).length);
+    };
+    for (const name of ["screens_chromium", "rig_chromium"]) {
+      expect(comments(before(name)), name).not.toMatch(/cannot shard|cannot be split|cannot be sharded|with no `parallel:`/u);
+    }
+    const strategy = readFileSync(new URL("../docs/quality-strategy.md", import.meta.url), "utf8");
+    expect(strategy).not.toMatch(/pixel screens cannot shard/u);
   });
 
   it("puts the rig's gate, rules, needs and evidence on screens_chromium as on the other rig jobs (#1546)", () => {
@@ -2766,131 +2965,99 @@ describe("upgrade matrix wiring (#1665)", () => {
     for (const name of UPGRADE_JOBS) expect(named, name).not.toContain(name);
   });
 
-  describe("skip guard (#1665, 60a)", () => {
-    const admitsIndex = (items, name) => items.findIndex((item) => new RegExp(`^orbit_lane_admits ${name}( |$)`, "u").test(item.trim()));
-    const guardIndex = (items) => items.findIndex((item) => /UPGRADE_CELLS\b/u.test(item) && /upgrade-cell SKIP/u.test(item));
-    const SKIP_REASON = (since) => `reason="nothing update-relevant changed since ${since} (#1665)"`;
+  /*
+   * #2152 part 1: every cell job reads its verdict first and records last. The
+   * contract is in scripts/ci/upgrade-cell-key.test.mjs. Run, not read, with
+   * the real verdict script, a gate file as classify writes it and a stub
+   * `dockerd`, so the job's own arguments are what is tested.
+   */
+  describe("the reuse verdict first, the record last (#2152)", () => {
+    const KEY = "ab".repeat(32);
+    const COMMIT = "fedcba987654".padEnd(40, "a");
+    const CELLS = {
+      upgrade_cell: { slot: "latest-2", shape: "oidc", version: "v0.3.11" },
+      upgrade_cell_two_hop: { slot: "latest-3", shape: "secrets-file", version: "v0.3.10" },
+      upgrade_cell_rollback: { slot: "latest-1", shape: "rollback", version: "v0.3.12" },
+      upgrade_cell_launcher: { slot: "latest-1", shape: "launcher", version: "v0.3.12" },
+    };
+    const skipLine = (id) => `${id}=skip ${KEY} 900 800 ${COMMIT} https://gitlab.example.test/ai/orbit/-/jobs/900 29.6.2`;
+    const cellId = (name) => `${name}-${CELLS[name].slot}-${CELLS[name].shape}`;
 
-    // The items between the lane gate and the point that must come after the guard (inclusive of the guard,
-    // exclusive of that point), then a marker that only prints if nothing exited. Run in one shell, as GitLab does.
-    const runGuard = (name, stop, environment) => {
+    // What runs between the lane gate and the daemon, then a marker that only prints if nothing exited.
+    const runVerdict = (name, gateText, { docker = "29.6.2", env = {} } = {}) => {
       const items = scriptItems(name);
-      const from = admitsIndex(items, name);
-      const to = stop(items);
+      const from = items.findIndex((item) => new RegExp(`^orbit_lane_admits ${name}( |$)`, "u").test(item.trim()));
+      const to = items.indexOf("*docker_in_job");
       expect(from, `${name} does not call orbit_lane_admits`).toBeGreaterThan(-1);
-      expect(to, `${name}: the point the guard must precede is missing`).toBeGreaterThan(from);
-      const directory = realpathSync(mkdtempSync(join(tmpdir(), "orbit-skip-guard-")));
+      expect(to, `${name} does not start the daemon`).toBeGreaterThan(from);
+      const directory = realpathSync(mkdtempSync(join(tmpdir(), "orbit-cell-verdict-")));
       try {
-        stubBin(directory);
-        const marker = "GUARD-FELL-THROUGH";
-        const result = runItems([...items.slice(from + 1, to), `echo ${marker}`], jobEnvironment(directory, environment), directory);
-        return { result, ranCell: result.stdout.includes(marker), out: result.stdout };
+        stubBin(directory, { dockerd: `#!/bin/sh\necho "Docker version ${docker}, build 0123abc"\n` });
+        const script = new URL("./ci/upgrade-cell-verdict.sh", import.meta.url);
+        expect(existsSync(script), "scripts/ci/upgrade-cell-verdict.sh is missing").toBe(true);
+        writeFileSync(join(directory, "scripts", "ci", "upgrade-cell-verdict.sh"), readFileSync(script));
+        if (gateText !== undefined) {
+          mkdirSync(join(directory, ".orbit-upgrade"));
+          writeFileSync(join(directory, ".orbit-upgrade", "gate.env"), `${gateText}\n`);
+        }
+        const { slot, shape } = CELLS[name];
+        const environment = {
+          CI: "true",
+          // The launcher job has no matrix, so GitLab gives it neither.
+          ...(name === "upgrade_cell_launcher" ? {} : { SLOT: slot, SHAPE: shape }),
+          ORBIT_UPGRADE_SLOT_LATEST_1: "v0.3.12",
+          ORBIT_UPGRADE_SLOT_LATEST_2: "v0.3.11",
+          ORBIT_UPGRADE_SLOT_LATEST_3: "v0.3.10",
+          ...env,
+        };
+        const result = runItems([...items.slice(from + 1, to), "echo GUARD-FELL-THROUGH"], jobEnvironment(directory, environment), directory);
+        return { result, ranCell: result.stdout.includes("GUARD-FELL-THROUGH") };
       } finally {
         rmSync(directory, { recursive: true, force: true });
       }
     };
-    // upgrade_cell: the guard must precede the daemon. upgrade_cell_launcher has no daemon: it must precede the cell body.
-    const CELLS = {
-      upgrade_cell: { stop: (items) => items.indexOf("*docker_in_job"), shape: "oidc", slot: "latest-2", version: "v0.3.5" },
-      upgrade_cell_two_hop: { stop: (items) => items.indexOf("*docker_in_job"), shape: "oidc", slot: "latest-3", version: "v0.3.8" },
-      upgrade_cell_launcher: {
-        stop: (items) => items.indexOf("*docker_in_job"),
-        shape: "launcher",
-        slot: undefined,
-        version: "-",
-      },
-      upgrade_cell_rollback: { stop: (items) => items.indexOf("*docker_in_job"), shape: "rollback", slot: "latest-1", version: "v0.3.4" },
-    };
 
-    it.each(CELL_JOBS)("%s: the guard follows orbit_lane_admits and precedes the Docker daemon", (name) => {
-      const items = scriptItems(name);
-      const admits = admitsIndex(items, name);
-      const guard = guardIndex(items);
-      expect(admits, `${name} does not call orbit_lane_admits`).toBeGreaterThan(-1);
-      expect(guard, `${name} has no UPGRADE_CELLS skip guard`).toBeGreaterThan(-1);
-      expect(guard).toBeGreaterThan(admits);
-      const docker = items.findIndex((item) => item === "*docker_in_job" || /\bdockerd\b/u.test(item));
-      if (docker !== -1) expect(guard).toBeLessThan(docker);
-      expect(guard, "the guard comes before the cell itself").toBeLessThan(CELLS[name].stop(items));
+    it.each(CELL_JOBS)("%s: a skip verdict prints the SKIP line and ends the job green before the daemon, so nothing is recorded", (name) => {
+      const { result, ranCell } = runVerdict(name, skipLine(cellId(name)));
+      expect(result.status, result.stderr).toBe(0);
+      expect(ranCell, "the job went on to the cell and its record").toBe(false);
+      const { version, shape } = CELLS[name];
+      expect(result.stdout).toContain(
+        `upgrade-cell SKIP version=${version} shape=${shape} reason="same inputs passed in job 900, pipeline 800, commit fedcba987654, key abababababab"`,
+      );
     });
 
-    it.each(UPGRADE_JOBS)("%s: UPGRADE_CELLS=skip prints the SKIP line and ends the job green", (name) => {
-      const cell = CELLS[name];
-      const environment = {
-        UPGRADE_CELLS: "skip",
-        UPGRADE_CELLS_SINCE: "9f8e7d6c",
-        SHAPE: name === "upgrade_cell_launcher" ? "" : cell.shape,
-        ...(cell.slot ? { SLOT: cell.slot, [`ORBIT_UPGRADE_SLOT_${cell.slot.toUpperCase().replace("-", "_")}`]: cell.version } : {}),
+    it.each(CELL_JOBS)("%s: goes on to the cell when its verdict is run, missing, another cell's, or on another Docker version", (name) => {
+      const id = cellId(name);
+      const cases = {
+        run: runVerdict(name, `${id}=run ${KEY}`),
+        "no gate file": runVerdict(name),
+        "an empty gate file": runVerdict(name, ""),
+        "another cell's skip": runVerdict(name, skipLine("upgrade_cell-latest-2-mail")),
+        "another Docker version": runVerdict(name, skipLine(id), { docker: "29.7.0" }),
       };
-      const { result, ranCell, out } = runGuard(name, cell.stop, environment);
-      expect(result.status, result.stderr).toBe(0);
-      expect(ranCell, "the job went on past the guard").toBe(false);
-      expect(out).toContain(`upgrade-cell SKIP version=${cell.version} shape=${cell.shape} ${SKIP_REASON("9f8e7d6c")}`);
-    });
-
-    it("upgrade_cell_rollback: UPGRADE_CELLS=skip prints the SKIP line with shape=rollback and ends the job green (#2020)", () => {
-      const cell = CELLS.upgrade_cell_rollback;
-      const { result, ranCell, out } = runGuard("upgrade_cell_rollback", cell.stop, {
-        UPGRADE_CELLS: "skip",
-        UPGRADE_CELLS_SINCE: "9f8e7d6c",
-        SLOT: cell.slot,
-        SHAPE: cell.shape,
-        ORBIT_UPGRADE_SLOT_LATEST_1: cell.version,
-      });
-      expect(result.status, result.stderr).toBe(0);
-      expect(ranCell, "the job went on past the guard").toBe(false);
-      expect(out).toContain(`upgrade-cell SKIP version=${cell.version} shape=rollback ${SKIP_REASON("9f8e7d6c")}`);
-    });
-
-    // #2113 (Done-when 3): the latest-3 rollback cell skips with its own slot's release.
-    it("upgrade_cell_rollback: UPGRADE_CELLS=skip on SLOT=latest-3 names latest-3's release, not latest-1's (#2113)", () => {
-      const cell = CELLS.upgrade_cell_rollback;
-      const { result, ranCell, out } = runGuard("upgrade_cell_rollback", cell.stop, {
-        UPGRADE_CELLS: "skip",
-        UPGRADE_CELLS_SINCE: "9f8e7d6c",
-        SLOT: "latest-3",
-        SHAPE: "rollback",
-        ORBIT_UPGRADE_SLOT_LATEST_1: "v0.3.10",
-        ORBIT_UPGRADE_SLOT_LATEST_3: "v0.3.8",
-      });
-      expect(result.status, result.stderr).toBe(0);
-      expect(ranCell, "the job went on past the guard").toBe(false);
-      expect(out).toContain(`upgrade-cell SKIP version=v0.3.8 shape=rollback ${SKIP_REASON("9f8e7d6c")}`);
-    });
-
-    it("upgrade_cell: a slot with no tag prints version=-", () => {
-      const { result, ranCell, out } = runGuard("upgrade_cell", CELLS.upgrade_cell.stop, {
-        UPGRADE_CELLS: "skip",
-        UPGRADE_CELLS_SINCE: "abc123",
-        SLOT: "latest-3",
-        SHAPE: "mail",
-      });
-      expect(result.status, result.stderr).toBe(0);
-      expect(ranCell).toBe(false);
-      expect(out).toContain(`upgrade-cell SKIP version=- shape=mail ${SKIP_REASON("abc123")}`);
-    });
-
-    it("upgrade_cell: with no SHAPE the line says shape=plain", () => {
-      const { result, out } = runGuard("upgrade_cell", CELLS.upgrade_cell.stop, {
-        UPGRADE_CELLS: "skip",
-        UPGRADE_CELLS_SINCE: "abc123",
-        SLOT: "latest-1",
-        ORBIT_UPGRADE_SLOT_LATEST_1: "v0.3.4",
-      });
-      expect(result.status, result.stderr).toBe(0);
-      expect(out).toContain(`upgrade-cell SKIP version=v0.3.4 shape=plain ${SKIP_REASON("abc123")}`);
-    });
-
-    const NOT_SKIP = { "unset": undefined, "empty": "", run: "run", SKIP: "SKIP", Skip: "Skip", "skip with a space": "skip ", skipped: "skipped", "true": "true", "0": "0" };
-    it.each(CELL_JOBS)("%s: any value but exactly 'skip' runs the cell", (name) => {
-      for (const [label, value] of Object.entries(NOT_SKIP)) {
-        const environment = { UPGRADE_CELLS_SINCE: "abc123", SLOT: "latest-1", SHAPE: "plain", ORBIT_UPGRADE_SLOT_LATEST_1: "v0.3.6" };
-        if (value !== undefined) environment.UPGRADE_CELLS = value;
-        const { result, ranCell, out } = runGuard(name, CELLS[name].stop, environment);
-        expect(result.status, `${name} with UPGRADE_CELLS ${label}: ${result.stderr}`).toBe(0);
-        expect(ranCell, `${name} with UPGRADE_CELLS ${label} must run the cell`).toBe(true);
-        expect(out, `${name} with UPGRADE_CELLS ${label}`).not.toMatch(/upgrade-cell SKIP[^\n]*#1665/u);
+      for (const [label, { result, ranCell }] of Object.entries(cases)) {
+        expect(result.status, `${label}: ${result.stderr}`).toBe(0);
+        expect(ranCell, label).toBe(true);
+        expect(result.stdout, label).not.toContain("upgrade-cell SKIP");
       }
+    });
+
+    it.each(CELL_JOBS)("%s: no variable skips the cell any more", (name) => {
+      const env = { UPGRADE_CELLS: "skip", UPGRADE_CELLS_SINCE: "abc123", ORBIT_UPGRADE_MATRIX: "false", ORBIT_UPGRADE_LAUNCHER: "false" };
+      const { result, ranCell } = runVerdict(name, undefined, { env });
+      expect(result.status, result.stderr).toBe(0);
+      expect(ranCell).toBe(true);
+    });
+
+    // script: stops at the first failing step, so a last step is reached only after the cell exited 0;
+    // after_script runs after a failure too, so the record must not be there.
+    it.each(CELL_JOBS)("%s: records as its last script step, once, and never in after_script", (name) => {
+      const items = scriptItems(name);
+      const args = name === "upgrade_cell_launcher" ? "upgrade_cell_launcher latest-1 launcher" : `${name} "$SLOT" "$SHAPE"`;
+      expect(items.at(-1).trim()).toBe(`bash scripts/ci/upgrade-cell-record.sh ${args}`);
+      expect(items.at(-2), "the cell runs just before the record").toMatch(/scripts\/ci\/upgrade-cell(-rollback|-launcher)?\.sh/u);
+      expect(withoutComments(blockOf(name)).match(/upgrade-cell-record\.sh/gu)).toHaveLength(1);
     });
   });
 
@@ -2917,9 +3084,9 @@ describe("upgrade matrix wiring (#1665)", () => {
       'case "$1" in',
       "  scripts/ci/upgrade-cells-gate.mjs)",
       '    case "$GATE_MODE" in',
-      '      skip) mkdir -p "$(dirname "$2")"; printf "UPGRADE_CELLS=skip\\nUPGRADE_CELLS_SINCE=feedface\\n" > "$2" ;;',
-      '      run) mkdir -p "$(dirname "$2")"; printf "UPGRADE_CELLS=run\\n" > "$2" ;;',
-      '      skip-then-fail) mkdir -p "$(dirname "$2")"; printf "UPGRADE_CELLS=skip\\nUPGRADE_CELLS_SINCE=feedface\\n" > "$2"; exit 1 ;;',
+      '      skip) mkdir -p "$(dirname "$2")"; printf "upgrade_cell-latest-1-mail=skip x\\n" > "$2" ;;',
+      '      run) mkdir -p "$(dirname "$2")"; printf "upgrade_cell-latest-1-mail=run x\\n" > "$2" ;;',
+      '      skip-then-fail) mkdir -p "$(dirname "$2")"; printf "upgrade_cell-latest-1-mail=skip x\\n" > "$2"; exit 1 ;;',
       "      fail) exit 1 ;;",
       "      nothing) exit 0 ;;",
       "    esac ;;",
@@ -2937,7 +3104,13 @@ describe("upgrade matrix wiring (#1665)", () => {
         writeFileSync(join(directory, "classify.env"), "ORBIT_LANE=full\n", "utf8");
         const result = runItems(step, jobEnvironment(directory, { GATE_MODE: mode }), directory);
         const calls = readFileSync(join(directory, "git.log"), "utf8").split("\n").filter(Boolean);
-        return { result, calls, env: readFileSync(join(directory, "classify.env"), "utf8") };
+        const gateFile = join(directory, ".orbit-upgrade", "gate.env");
+        return {
+          result,
+          calls,
+          env: readFileSync(join(directory, "classify.env"), "utf8"),
+          gate: existsSync(gateFile) ? readFileSync(gateFile, "utf8") : "",
+        };
       } finally {
         rmSync(directory, { recursive: true, force: true });
       }
@@ -2956,36 +3129,19 @@ describe("upgrade matrix wiring (#1665)", () => {
       expect(calls).toContain(`node ${GATE_ARGS}`);
     });
 
-    it("appends what the gate wrote to classify.env, keeping the lines already there", () => {
-      const { result, env } = runGate("skip");
+    // #2152: the verdicts travel in the artefact. classify.env is a dotenv report, capped at twenty variables.
+    it.each(["skip", "run"])("keeps a %s verdict in gate.env as the gate wrote it, and adds nothing to classify.env", (mode) => {
+      const { result, env, gate } = runGate(mode);
       expect(result.status, result.stderr).toBe(0);
-      expect(env).toBe("ORBIT_LANE=full\nUPGRADE_CELLS=skip\nUPGRADE_CELLS_SINCE=feedface\n");
+      expect(gate).toBe(`upgrade_cell-latest-1-mail=${mode} x\n`);
+      expect(env).toBe("ORBIT_LANE=full\n");
     });
 
-    it("appends a run verdict as the gate wrote it", () => {
-      const { result, env } = runGate("run");
+    it.each(["fail", "skip-then-fail", "nothing"])("leaves no skip behind and does not fail the job when the gate does this: %s", (mode) => {
+      const { result, env, gate } = runGate(mode);
       expect(result.status, result.stderr).toBe(0);
-      expect(env).toBe("ORBIT_LANE=full\nUPGRADE_CELLS=run\n");
-    });
-
-    it("falls back to UPGRADE_CELLS=run when the gate exits non-zero, and does not fail the job", () => {
-      const { result, env } = runGate("fail");
-      expect(result.status, result.stderr).toBe(0);
-      expect(env).toBe("ORBIT_LANE=full\nUPGRADE_CELLS=run\n");
-    });
-
-    it("falls back to run when the gate exits non-zero after writing a skip: a failed gate is never a skip", () => {
-      const { result, env } = runGate("skip-then-fail");
-      expect(result.status, result.stderr).toBe(0);
-      expect(env).not.toMatch(/UPGRADE_CELLS=skip/u);
-      expect(env).not.toMatch(/UPGRADE_CELLS_SINCE/u);
-      expect(env).toMatch(/^UPGRADE_CELLS=run$/mu);
-    });
-
-    it("falls back to UPGRADE_CELLS=run when the gate exits 0 but writes no file", () => {
-      const { result, env } = runGate("nothing");
-      expect(result.status, result.stderr).toBe(0);
-      expect(env).toBe("ORBIT_LANE=full\nUPGRADE_CELLS=run\n");
+      expect(gate, "a failed gate is never a skip").not.toMatch(/=skip/u);
+      expect(env).toBe("ORBIT_LANE=full\n");
     });
 
     it("keeps .orbit-upgrade/gate.env as a classify artefact, next to the reuse file and the dotenv report", () => {
@@ -3051,13 +3207,13 @@ describe("upgrade matrix wiring (#1665)", () => {
       const directory = realpathSync(mkdtempSync(join(tmpdir(), "orbit-classify-upgrade-")));
       try {
         stubBin(directory, {
-          node: '#!/bin/sh\nprintf "%s\\n" "node $*" >> "$STUB_GIT_LOG"\nprintf "ORBIT_UPGRADE_MATRIX=true\\nORBIT_UPGRADE_LATEST_1=v0.3.5\\nORBIT_UPGRADE_LATEST_2=\\n"\n',
+          node: '#!/bin/sh\nprintf "%s\\n" "node $*" >> "$STUB_GIT_LOG"\nprintf "ORBIT_UPGRADE_SINCE=v0.3.5\\nORBIT_UPGRADE_LATEST_1=v0.3.5\\nORBIT_UPGRADE_LATEST_2=\\n"\n',
         });
         writeFileSync(join(directory, "classify.env"), "ORBIT_LANE=full\n", "utf8");
         const result = runItems(step, jobEnvironment(directory, {}), directory);
         expect(result.status, result.stderr).toBe(0);
         expect(readFileSync(join(directory, "classify.env"), "utf8")).toBe(
-          "ORBIT_LANE=full\nORBIT_UPGRADE_MATRIX=true\nORBIT_UPGRADE_LATEST_1=v0.3.5\nORBIT_UPGRADE_LATEST_2=\n",
+          "ORBIT_LANE=full\nORBIT_UPGRADE_SINCE=v0.3.5\nORBIT_UPGRADE_LATEST_1=v0.3.5\nORBIT_UPGRADE_LATEST_2=\n",
         );
         const calls = readFileSync(join(directory, "git.log"), "utf8").split("\n").filter(Boolean);
         const fetch = calls.findIndex((call) => /^fetch\b.*--tags\b/u.test(call));
@@ -3231,6 +3387,8 @@ describe("upgrade cells on merge requests into dev (#1752)", () => {
     "^src\\/db\\/migrations\\/": "src/db/migrations/0001_init.sql",
     "^src\\/lib\\/install-orchestrator\\.ts$": "src/lib/install-orchestrator.ts",
     "^src\\/lib\\/install-orchestrator\\/": "src/lib/install-orchestrator/steps.ts",
+    "^src\\/server\\/": "src/server/http/router.ts",
+    "^drizzle\\/": "drizzle/0001_init.sql",
   };
   // What the gate watches, through its exported updateRelevant (its installer-script set is private).
   const GATE_SAMPLES = [
@@ -3297,6 +3455,10 @@ describe("upgrade cells on merge requests into dev (#1752)", () => {
 
   it("no drift: every script path is matched by a YAML glob, and every YAML glob by a script path", async () => {
     expect(driftOf(anchorGlobs(), await loadScripts())).toEqual([]);
+  });
+
+  it("the YAML list covers a server file, which changes what answers an update (#2152)", () => {
+    expect(globMatches(anchorGlobs(), "src/server/http/router.ts")).toBe(true);
   });
 
   it("drift check, script side: dropping the YAML glob for scripts/install.sh or the launcher pin is reported", async () => {
@@ -3405,7 +3567,7 @@ describe("D-SEC1: hotfix images keep the runtime and deployment checks", () => {
 
 describe("D-SEC2: the tap-floor filing token never meets a dependency install", () => {
   const usesToken = (text) =>
-    /SIDECAR_ISSUE_TOKEN/u.test(text.replace(/-u SIDECAR_ISSUE_TOKEN/gu, "")) || /nightly-browsers\.mjs\s+(tap-floor|report)\b/u.test(text);
+    /SIDECAR_ISSUE_TOKEN/u.test(text.replace(/-u SIDECAR_ISSUE_TOKEN/gu, "")) || /nightly-browsers\.mjs\s+(?!moved\b)\S/u.test(text);
 
   it("no job that installs dependencies reads SIDECAR_ISSUE_TOKEN or files via nightly-browsers", () => {
     const offenders = jobs
@@ -3416,36 +3578,52 @@ describe("D-SEC2: the tap-floor filing token never meets a dependency install", 
   });
 
   it("pocket_measure does not run the tap-floor filing", () => {
-    expect(secScriptLines(allBlocks.get("pocket_measure"))).not.toMatch(/nightly-browsers\.mjs\s+tap-floor/u);
+    expect(secScriptLines(allBlocks.get("pocket_measure"))).not.toMatch(/nightly-browsers\.mjs/u);
   });
 
-  it("a separate small job files tap-floor from pocket_measure's log, installing nothing", () => {
+  // #2168: the filer is the one job, other than the chunks, that takes the chunks' artifacts and
+  // runs nightly-browsers.mjs. What it does is pinned by running it, not by the name of its command.
+  it("a separate small job files the tap-floor misses from the chunks' files, installing nothing", () => {
     const filers = jobs
       .filter(([name]) => name !== "pocket_measure")
       .map(([name, block]) => ({ name, block: withTemplate(name, block).block }))
-      .filter(({ block }) => /nightly-browsers\.mjs\s+tap-floor/u.test(secScriptLines(block)));
-    expect(filers.length, "exactly one job runs the tap-floor filing").toBe(1);
-    const [{ block }] = filers;
-    const text = secScriptLines(block);
-    expect(text).not.toMatch(SEC_INSTALL);
-    expect(text).toMatch(/pocket-measure\.log/u);
-    expect(block).toMatch(/job: pocket_measure\s*\n\s*artifacts: true/u);
+      .filter(({ block }) => /- job: pocket_measure\s*\n\s*artifacts: true/u.test(block) && /nightly-browsers\.mjs/u.test(secScriptLines(block)));
+    expect(filers.length, "exactly one job files the tap-floor misses").toBe(1);
+    const [{ name, block }] = filers;
+    expect(name).toBe("pocket_measure_filing");
+    expect(secScriptLines(block)).not.toMatch(SEC_INSTALL);
+    expect(block).toMatch(/^ {2}environment:\n {4}name: ci-issue-token/mu);
   });
 
-  /* Run, not read: the filing step with a stub `node` standing in for the filer. */
-  function filingRun({ marker, filerExit = 0 }) {
+  /* Run, not read: the filing job's script over a complete set of two chunks' files, with the real
+     filer behind a `node` that logs its calls. The GitLab address is a closed local port, so a filing
+     attempt fails to connect and never reaches a real server: a miss that is filed makes the job fail
+     here, a green night does not touch it. */
+  function filingRun({ marker, lane = "full" }) {
     const directory = realpathSync(mkdtempSync(join(tmpdir(), "orbit-pocket-filing-")));
     try {
-      stubBin(directory, { node: `#!/bin/sh\necho "$@" >> node.log\nexit ${filerExit}\n` });
-      writeFileSync(join(directory, "pocket-measure.log"), "  1) [pocket-measure] › x.spec.js:1:1 › a › /inbox · empty\n");
-      if (marker) writeFileSync(join(directory, "pocket-measure.missed"), "");
-      const items = scriptItems("pocket_measure_filing");
+      stubBin(directory, { node: `#!/bin/sh\necho "$@" >> node.log\nexec "${process.execPath}" "$@"\n` });
+      for (const i of [1, 2]) writeFileSync(join(directory, `pocket-measure-${i}-of-2.log`), "  1) [pocket-measure] › x.spec.js:1:1 › a › /inbox · empty\n");
+      if (marker) writeFileSync(join(directory, "pocket-measure-1-of-2.missed"), "https://gitlab.example.test/job/1\n");
+      const script = scriptItems("pocket_measure_filing")
+        .map((item) => (item.trim() === "*reach_helpers" ? hiddenBlockScript(".reach_helpers") : item))
+        .join("\n")
+        .replaceAll("scripts/ci/", new URL("./ci/", import.meta.url).pathname);
       // GitLab runs a job's script with errexit.
-      const result = spawnSync("sh", ["-ec", items.join("\n")], {
+      const result = spawnSync("sh", ["-ec", script], {
         cwd: directory,
         encoding: "utf8",
         timeout: 30_000,
-        env: { PATH: `${join(directory, "bin")}:${process.env.PATH}` },
+        env: {
+          PATH: `${join(directory, "bin")}:${process.env.PATH}`,
+          ORBIT_LANE: lane,
+          ORBIT_NIGHTLY_API_URL: "http://127.0.0.1:1/api/v4",
+          CI_PROJECT_ID: "49",
+          CI_PIPELINE_URL: "https://gitlab.example.test/ai/orbit/-/pipelines/100",
+          CI_COMMIT_SHA: "a".repeat(40),
+          CI_JOB_URL: "https://gitlab.example.test/job/777",
+          SIDECAR_ISSUE_TOKEN: "TEST-NOT-A-REAL-TOKEN",
+        },
       });
       expect(result.error, result.stderr).toBeUndefined();
       const log = join(directory, "node.log");
@@ -3455,15 +3633,22 @@ describe("D-SEC2: the tap-floor filing token never meets a dependency install", 
     }
   }
 
-  it("files nothing on a green night, files a miss from the log, and fails when the filer fails (#1616, D-SEC2)", () => {
+  it("files nothing on a green night, files a miss, and fails when the filer fails (#1616, D-SEC2, #2168)", () => {
     const green = filingRun({ marker: false });
     expect(green.status).toBe(0);
-    expect(green.filed, "a green night files nothing").toBeNull();
+    expect(green.status, "a green night files nothing, so it needs no GitLab").toBe(0);
+    // A miss is filed, so the job reaches for GitLab; it cannot here, and the job fails with the filer.
     const missed = filingRun({ marker: true });
-    expect(missed.status).toBe(0);
-    expect(missed.filed).toBe("scripts/ci/nightly-browsers.mjs tap-floor pocket-measure.log");
-    // A log that names no screen makes the filer fail; the job fails with it.
-    expect(filingRun({ marker: true, filerExit: 1 }).status).not.toBe(0);
+    expect(missed.filed, "a miss calls the filer").toMatch(/nightly-browsers\.mjs\b/u);
+    expect(missed.status, "a filing that fails fails the job").not.toBe(0);
+  });
+
+  it("calls nothing on an idle night even when files are present (#2168 point 8)", () => {
+    for (const lane of ["nightly_idle", "nightly_yield"]) {
+      const run = filingRun({ marker: true, lane });
+      expect(run.status, lane).toBe(0);
+      expect(run.filed, lane).toBeNull();
+    }
   });
 });
 
@@ -3846,7 +4031,7 @@ describe("nightly browser slots and starved-run messages (#1921)", () => {
     screens_chromium: "rig-slot-chromium",
     pocket_measure: "rig-slot-chromium",
   };
-  const STACK_JOBS = ["smoke", "smoke_webkit", "smoke_webkit_mobile", "smoke_local_only"];
+  const STACK_JOBS = ["smoke", "smoke_webkit", "smoke_local_only"];
   const groupOf = (name) => allBlocks.get(name)?.match(/^ {2}resource_group: *(\S+)/mu)?.[1];
 
   it.each(Object.entries(SLOT_OF))("%s has resource_group %s", (name, slot) => {
@@ -3876,8 +4061,10 @@ describe("nightly browser slots and starved-run messages (#1921)", () => {
     }
   });
 
-  it.each(STACK_JOBS)("%s keeps resource_group heavy-%s", (name) => {
-    expect(groupOf(name)).toBe(`heavy-${name}`);
+  // #2166: each `smoke` chunk has its own group, so chunk 1 queues behind an earlier pipeline's chunk 1 only.
+  it.each(STACK_JOBS)("%s keeps its own resource_group", (name) => {
+    // #2166, #2165: the two chunked jobs have one group per chunk.
+    expect(groupOf(name)).toBe(name === "smoke" ? "heavy-smoke-$CI_NODE_INDEX" : name === "smoke_webkit" ? "heavy-smoke_webkit-$CI_NODE_INDEX" : `heavy-${name}`);
   });
 
   it.each(STACK_JOBS)("%s caps the suite under its own timeout and names #1921", (name) => {
@@ -3930,7 +4117,7 @@ describe("nightly browser slots and starved-run messages (#1921)", () => {
 // #1943 (owner decision 83a, note 68859): a smoke job's `timeout:` is its inner
 // suite cap plus the 8-minute quarantine run that follows the gate.
 describe("smoke job timeouts (#1943, owner decision 83a)", () => {
-  const smokeJobNames = ["smoke", "smoke_webkit", "smoke_webkit_mobile"];
+  const smokeJobNames = ["smoke", "smoke_webkit"];
   const timeoutText = (name) => allBlocks.get(name).match(/^ {2}timeout: (\S+)\s*$/mu)?.[1];
   // The suite's own cap: the `timeout -k 30s <N>m bash scripts/test-frontend.sh ||`
   // line. The quarantine run has `--quarantine` before its `||`, so it does not match.
@@ -3952,10 +4139,11 @@ describe("smoke job timeouts (#1943, owner decision 83a)", () => {
     }
   });
 
-  it("pins the smoke timeouts to 43m, 48m and 33m (#1943, owner decision 83a)", () => {
-    expect(timeoutText("smoke")).toBe("43m");
-    expect(timeoutText("smoke_webkit")).toBe("48m");
-    expect(timeoutText("smoke_webkit_mobile")).toBe("33m");
+  // #2165: smoke_webkit is two chunks, one per device; its suite cap is 12m, so its job limit 20m (the general rule, suite + 8, is kept).
+  // #2166: smoke is two chunks and its suite cap goes from 35m to 25m, so its job limit from 43m to 33m.
+  it("pins the smoke timeout to 33m and the smoke_webkit timeout to 20m (#1943, owner decision 83a; #2165, #2166)", () => {
+    expect(timeoutText("smoke")).toBe("33m");
+    expect(timeoutText("smoke_webkit")).toBe("20m");
   });
 
   it("does not describe the smoke timeout as 30m plus the quarantine run (#1943)", () => {
@@ -3987,7 +4175,7 @@ describe("the release landing runs the two browser jobs (#2122)", () => {
     ...extra,
   });
   const EVIDENCE_JOBS = ["build_image", "smoke", "screens_chromium"];
-  const NEVER_ON_LANDING = ["smoke_webkit", "smoke_webkit_mobile", "smoke_local_only", ...NIGHTLY_ONLY_JOBS];
+  const NEVER_ON_LANDING = ["smoke_webkit", "smoke_local_only", ...NIGHTLY_ONLY_JOBS];
   const setsEvidence = (rule) => /ORBIT_BROWSER_EVIDENCE:\s*"?true"?/u.test(rule.variables ?? "");
   // The first rule that matches decides, variables and all, as in GitLab.
   function decision(name, env) {
@@ -4097,7 +4285,7 @@ describe("the release landing runs the two browser jobs (#2122)", () => {
       for (const labels of ["ci: acceptance", "bug,ci: acceptance"]) {
         for (const description of [undefined, CUT_BODY]) {
           const env = landing(description, { CI_MERGE_REQUEST_LABELS: labels });
-          for (const name of ["smoke", "smoke_webkit", "smoke_webkit_mobile", "screens_chromium"]) {
+          for (const name of ["smoke", "smoke_webkit", "screens_chromium"]) {
             expect(decision(name, env).verdict, `${name} with ${labels}`).toBe("run");
           }
         }
@@ -4123,8 +4311,8 @@ describe("the release landing runs the two browser jobs (#2122)", () => {
       expect(own.indexOf(added[0])).toBeLessThan(skip);
     });
 
-    it("leaves the two WebKit smoke jobs on the shared list, without the rule", () => {
-      for (const name of ["smoke_webkit", "smoke_webkit_mobile"]) {
+    it("leaves the one WebKit smoke job (#2165) on the shared list, without the rule", () => {
+      for (const name of ["smoke_webkit"]) {
         expect(rulesOf(name).some(setsEvidence), name).toBe(false);
         expect(rulesOf(name), name).toEqual(suiteRules());
       }
@@ -4178,7 +4366,7 @@ describe("the release landing runs the two browser jobs (#2122)", () => {
 
     it("still refuses every other job in those lanes, even with the variable", () => {
       for (const lane of NARROW) {
-        for (const job of ["acceptance", "smoke_webkit", "smoke_webkit_mobile", "smoke_local_only", "integration", "repair_journeys", "rig_chromium", "build_launcher", "record_image"]) {
+        for (const job of ["acceptance", "smoke_webkit", "smoke_local_only", "integration", "repair_journeys", "rig_chromium", "build_launcher", "record_image"]) {
           const { admitted, output } = admits(job, { ...ON, ORBIT_LANE: lane });
           expect(admitted, `${job} in ${lane}`).toBe(false);
           expect(output, `${job} in ${lane}`).toMatch(/^skipped: /u);

@@ -93,8 +93,15 @@ export default defineConfig({
    * files by accident when a new spec lands in this directory.
    */
   projects: [
-    { name: "fidelity", workers: 1,
-      testIgnore: ["**/launch-timing.spec.js", "**/door-reveal-timing.spec.js", "**/pocket-measure.spec.js", "**/tour-pocket-webkit.spec.js", "**/ring-faults.spec.js", "**/clock-settle.spec.js"] },
+    /* One worker, so a test file is never divided between the three CI chunks
+       (#2163); a failed test retries once in CI, as the rig's do (#1744). The
+       two opt-in files are left out unless their own switch is set: Playwright
+       counts skipped tests when it divides the files, and 771 of the 955 listed
+       tests are always skipped, which would unbalance the chunks. */
+    { name: "fidelity", workers: 1, retries: process.env.CI ? 1 : 0,
+      testIgnore: ["**/launch-timing.spec.js", "**/door-reveal-timing.spec.js", "**/pocket-measure.spec.js", "**/tour-pocket-webkit.spec.js", "**/ring-faults.spec.js", "**/clock-settle.spec.js",
+        ...(process.env.POCKET_SHOTS ? [] : ["**/pocket-review-shots.spec.js"]),
+        ...(process.env.TOUR_CLASH ? [] : ["**/tour-pocket-clash.spec.js"])] },
     { name: "launch-timing", workers: 1, testMatch: "**/launch-timing.spec.js" },
     /* the door's first light, timed (2026-10-06 ruling: button by 2s,
        sunrise by 3.5s): a measurement like launch-timing, so outside the

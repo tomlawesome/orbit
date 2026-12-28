@@ -261,10 +261,17 @@ are for people working on Orbit, not for running it.
 | `POST` | `/api/auth/local/login/resend` | Sends the approval link again, inside the send limits. Same cookie, same rule. |
 | `POST` | `/api/auth/local/login/new-password` | Saves a new password for an account a refused sign-in marked, then signs the browser in. Authorised by the change-password hold cookie alone (#1881). |
 | `POST` | `/api/auth/approve` | Records **Approve** or **This wasn't me** for a pending sign-in. Signed out, and signs nobody in. |
+| `POST` | `/api/auth/approve/view` | What a pending sign-in's approval link asks about, or null. Signed out; the token travels in the body, and nothing is written. |
+| `POST` | `/api/invitations/begin` | Signed out: what an invitation link is worth and who sent it, never which household. Remembers an open one in a one-hour cookie. |
+| `POST` | `/api/invitations/redeem` | Takes up an invitation for the signed-in user. Every outcome is a 200 with its state. |
+| `GET` | `/api/instance/state` | Public: whether the encryption key is usable, whether maintenance is on, and whether documents are read. |
+| `GET` | `/api/maintenance` | Public: what the maintenance screen shows, for an unusable key or an open window. |
+| `GET` | `/api/release-notes` | Every release this image carries, filtered by the caller's role. Records nothing, unlike `/api/whats-new`. |
 | `GET` | `/api/auth/sign-in-notice` | When a refused sign-in marked the caller's password, or null. A pure read; only a saved password clears the mark. |
 | `GET` | `/api/auth/login?returnTo=/path` | Starts OIDC sign-in and redirects to the provider (`auth_not_configured` when OIDC is off). |
 | `GET` | `/api/auth/callback` | Validates the provider response and completes sign-in, bootstrap, linking, or step-up, depending on what started the transaction. |
-| `GET` | `/api/auth/session` | Returns the current user, expiry, household context, and CSRF token. |
+| `GET` | `/api/auth/session` | Returns the current user, expiry, household context, and CSRF token. Sets no cookie. |
+| `POST` | `/api/auth/session/landed` | Clears the marker that makes the session answer say the reader has just joined, once the arrival has started the welcome. |
 | `POST` | `/api/auth/logout` | Ends the local session, then redirects to the provider's end-session page with `id_token_hint` when the session came from the provider. |
 | `POST` | `/api/auth/sessions/revoke` | Ends every session the caller holds, including the calling device, and clears its cookie (see [Signing out, plainly](authentication.md#signing-out-plainly)). |
 | `GET` | `/api/auth/methods` | The caller's own sign-in methods: password set/changed, and linked providers. |

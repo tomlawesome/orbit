@@ -213,3 +213,43 @@ describe("the maintenance guard and 503 semantics (#523)", () => {
     await fixture.cleanup();
   });
 });
+
+/* #1326 slice 6a: what the page gates will ask the server, signed out. The
+   unusable key and the failed read are in
+   tests/unit/engine-http-arrival-routes-1326.test.mjs. The routes are loaded
+   inside each test, so a missing one fails its own tests only. */
+describe("the two public reads for the page gates (#1326)", () => {
+  const ask = async (family: string) => {
+    const { GET } = await loadRoute(family);
+    const response = await callRoute(GET, { url: `http://127.0.0.1:3000/api/${family}` });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(response.headers.getSetCookie()).toEqual([]);
+    return await response.json() as Record<string, unknown>;
+  };
+
+  it("say that no window is in effect", async () => {
+    expect(await ask("instance/state")).toMatchObject({ key: "usable", maintenance: { active: false, expectedEndAt: null } });
+    expect(await ask("maintenance")).toEqual({ kind: "none" });
+  });
+
+  it("answer a signed-out caller during a window, with its public part and nothing else", async () => {
+    const fixture = await createIntegrationFixture("guard-public-reads");
+    const expectedEndAt = new Date(Date.now() + 3_600_000);
+    await activate(fixture, expectedEndAt);
+
+    const state = await ask("instance/state");
+    expect(Object.keys(state).sort()).toEqual(["documentReading", "key", "maintenance"]);
+    expect(state).toMatchObject({ key: "usable", maintenance: { active: true, expectedEndAt: expectedEndAt.toISOString() } });
+    expect(typeof state.documentReading).toBe("boolean");
+
+    const [update] = (await readMaintenanceState()).openWindow!.updates;
+    expect(await ask("maintenance")).toEqual({
+      kind: "window",
+      expectedEndAt: expectedEndAt.toISOString(),
+      entries: [{ id: update.id, kind: update.kind, body: "Planned upgrade underway.", publishedAt: update.publishedAt.toISOString() }],
+    });
+
+    await fixture.cleanup();
+  });
+});

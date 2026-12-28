@@ -60,10 +60,12 @@
       "!docs/adr/0020-validation-evidence-binds-digest-and-policy.md",
       "!docs/adr/0022-bootstrap-claim-and-lost-administrator-recovery.md",
       "!docs/adr/0028-ci-reuse-keyed-on-tested-artefact.md",
+      "!docs/adr/0039-three-test-runners-cheapest-that-proves-it.md",
       "!docs/authentication.md",
       "!docs/document-threat-model.md",
       "!docs/encryption-at-rest.md",
       "!docs/engine-events.md",
+      "!docs/flakes.md",
       "!docs/installer-guarantees.md",
       "!docs/installing-preview.md",
       "!docs/installing.md",
@@ -102,7 +104,8 @@
     },
     "screens_chromium": {
       "deny": [],
-      "definitionCoversPipeline": true
+      "definitionCoversPipeline": true,
+      "shards": 3
     },
     "rig_firefox": {
       "deny": [],
@@ -129,21 +132,16 @@
       "deny": [
         "@image"
       ],
-      "definitionCoversPipeline": true
+      "definitionCoversPipeline": true,
+      "shards": 2
     },
     "smoke_webkit": {
       "artefact": "image",
       "deny": [
         "@image"
       ],
-      "definitionCoversPipeline": true
-    },
-    "smoke_webkit_mobile": {
-      "artefact": "image",
-      "deny": [
-        "@image"
-      ],
-      "definitionCoversPipeline": true
+      "definitionCoversPipeline": true,
+      "shards": 2
     },
     "smoke_local_only": {
       "artefact": "image",
@@ -172,7 +170,8 @@
       "deny": [
         "@image"
       ],
-      "definitionCoversPipeline": true
+      "definitionCoversPipeline": true,
+      "shards": 2
     },
     "supply_chain_image": {
       "artefact": "image",

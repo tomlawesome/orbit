@@ -351,6 +351,9 @@ chunks:kit:
       scripts/docs-install-id-links-2022.test.mjs
       scripts/docs-update-transaction-1989.test.mjs
       scripts/documents-root-contract.test.mjs
+      scripts/e2e-chunk-config.test.mjs
+      scripts/e2e-chunk-listing.test.mjs
+      scripts/e2e-chunk-partition.test.mjs
       scripts/e2e-database-guard.test.mjs
       scripts/e2e-playwright-config.test.mjs
       scripts/engine-events.test.mjs
@@ -363,6 +366,7 @@ chunks:kit:
       scripts/extract-bundle/truth.test.ts
       scripts/get-orbit.test.mjs
       scripts/gitlab-ci-backup-drill-1927.test.mjs
+      scripts/gitlab-ci-backup-drill-split-2167.test.mjs
       scripts/gitlab-ci-benchmarks-2039.test.mjs
       scripts/gitlab-ci-fast-shards-1933.test.mjs
       scripts/gitlab-ci-fast-workers-1993.test.mjs
@@ -375,6 +379,7 @@ chunks:kit:
       scripts/home-sun-round-4-build.test.mjs
       scripts/image-cache-sources.test.mjs
       scripts/keep-alive-timeout.test.mjs
+      scripts/launcher-compat-chunks-job.test.mjs
       scripts/launcher-compat-job.test.mjs
       scripts/licence-policy.test.mjs
       scripts/mail-compose-contract.test.mjs
@@ -398,6 +403,7 @@ chunks:kit:
       scripts/release-readiness-limits-1866.test.mjs
       scripts/release-readiness-lookups.test.mjs
       scripts/release-readiness-package-warn.test.mjs
+      scripts/release-readiness-upgrade-proof-2152.test.mjs
       scripts/release-readiness.test.mjs
       scripts/renovate-config.test.mjs
       scripts/restore-finish-removing-2024.test.mjs
@@ -417,9 +423,13 @@ chunks:kit:
       scripts/sidecar-pins-sync-guard.test.mjs
       scripts/sidecar-pins.test.mjs
       scripts/sign-evidence-image.test.mjs
+      scripts/smoke-chunks-job.test.mjs
+      scripts/smoke-webkit-chunks-job.test.mjs
       scripts/stable-promotion-policy.test.mjs
       scripts/supply-chain-policy-stale-package.test.mjs
       scripts/test-backend-shard-1933.test.mjs
+      scripts/test-backup-restore-scenario-run-2167.test.mjs
+      scripts/test-backup-restore-scenarios-2167.test.mjs
       scripts/test-backup-restore.test.mjs
       scripts/test-e2e-local.test.mjs
       scripts/test-frontend.test.mjs
@@ -446,6 +456,8 @@ chunks:kit:
       scripts/web-deploy.test.mjs
       scripts/web-fidelity-scripts.test.mjs
       scripts/web-playwright-config.test.mjs
+      scripts/web-pocket-chunks.test.mjs
+      scripts/web-screens-chunks.test.mjs
       scripts/web-server-in-process.test.mjs
       scripts/web-server-min-rate-waiting.test.mjs
       scripts/web-server-min-rate.test.mjs
@@ -589,6 +601,7 @@ chunks:kit:
       scripts/ci/release-image-keep-2063.test.mjs
       scripts/ci/release-manifest-digest-2126.test.mjs
       scripts/ci/release-readiness-ci.test.mjs
+      scripts/ci/release-record-ci-2160.test.mjs
       scripts/ci/release-tokens-scope-2041.test.mjs
       scripts/ci/reuse-gate.test.mjs
       scripts/ci/reuse-lookup.test.mjs
@@ -597,7 +610,9 @@ chunks:kit:
       scripts/ci/scan-shellcheck.test.mjs
       scripts/ci/sign-release-manifest.test.mjs
       scripts/ci/trusted-key-helper.test.mjs
+      scripts/ci/upgrade-cell-key.test.mjs
       scripts/ci/upgrade-cell-launcher.test.mjs
+      scripts/ci/upgrade-cell-proof.test.mjs
       scripts/ci/upgrade-cell-rollback.test.mjs
       scripts/ci/upgrade-cell.test.mjs
       scripts/ci/upgrade-cells-gate.test.mjs
@@ -1463,12 +1478,14 @@ chunks:kit:
       tests/integration/migrations.test.ts
       tests/integration/page-csp.test.ts
       tests/integration/postgres-harness.test.ts
+      tests/integration/preferences-cancels-queued-1364.test.ts
       tests/integration/preferences-recovery-bundle-dismissal-1508.test.ts
       tests/integration/schema-baseline.test.ts
       tests/integration/section-colour-migration.test.ts
       tests/integration/section-colour.test.ts
       tests/integration/sender-unsigned-migration.test.ts
       tests/integration/server-api-lows-g4.test.ts
+      tests/integration/shell-cookies-1326.test.ts
       tests/integration/sky-driver-migration.test.ts
       tests/integration/support/migration-fixture.test.ts
       tests/integration/update-preflight-settle-1932.test.ts
@@ -1711,6 +1728,7 @@ chunks:kit:
       tests/unit/administration-systems-2131.test.mjs
       tests/unit/administration-words-v038.test.mjs
       tests/unit/adr-0022-claim-position.test.mjs
+      tests/unit/answer-with-2145.test.mjs
       tests/unit/api-fixture-routes-1326.test.mjs
       tests/unit/api-key-gate-coverage.test.mjs
       tests/unit/api-key-gate.test.mjs
@@ -1742,6 +1760,7 @@ chunks:kit:
       tests/unit/archive-v2-stall.test.mjs
       tests/unit/arm-single-source.test.mjs
       tests/unit/arm.test.mjs
+      tests/unit/arrival-invited-landed-1326.test.mjs
       tests/unit/auth-approve-route.test.mjs
       tests/unit/auth-callback-invited-hold-1901.test.mjs
       tests/unit/auth-callback-session-order.test.mjs
@@ -1803,6 +1822,7 @@ chunks:kit:
       tests/unit/encryption-at-rest-doc.test.mjs
       tests/unit/engine-browser-parity.test.mjs
       tests/unit/engine-http-archive-watchdog-1326.test.mjs
+      tests/unit/engine-http-arrival-routes-1326.test.mjs
       tests/unit/engine-http-cookies.test.mjs
       tests/unit/engine-http-mount.test.mjs
       tests/unit/engine-http-route-table-1326.test.mjs
@@ -1962,6 +1982,8 @@ chunks:kit:
       tests/unit/ring-tones-ink-mid.test.mjs
       tests/unit/rotate-relay-reconciled-1810.test.js
       tests/unit/rotate-wording-1879.test.mjs
+      tests/unit/route-dupes-1364.test.mjs
+      tests/unit/route-shared-functions-1364.test.mjs
       tests/unit/scan-refusal-timeout-1810.test.ts
       tests/unit/section-colour-editor.test.mjs
       tests/unit/section-colours.test.mjs
@@ -1983,6 +2005,10 @@ chunks:kit:
       tests/unit/settings-sign-out.test.mjs
       tests/unit/settings-text-size-tab-stop.test.mjs
       tests/unit/settings-waiting-counts-held-mail-1810.test.js
+      tests/unit/shell-boundary-1326.test.mjs
+      tests/unit/shell-gates-1326.test.mjs
+      tests/unit/shell-loads-1326.test.mjs
+      tests/unit/sign-in-answers-2145.test.mjs
       tests/unit/sign-in-saved-card-1901.test.mjs
       tests/unit/sign-in-without-key-removed.test.mjs
       tests/unit/sign-out-descent-home-ready-2006.test.mjs

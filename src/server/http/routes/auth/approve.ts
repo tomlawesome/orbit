@@ -2,6 +2,7 @@ import { authErrorResponse } from "@/lib/auth/http";
 import { assertSameOrigin } from "@/lib/auth/session";
 import { getAuthConfig } from "@/lib/env";
 import { decideSignInApproval } from "@/server/sign-in-approvals";
+import { readLenientJson } from "@/server/http/body";
 import { api } from "@/server/http/wrap";
 
 /**
@@ -27,13 +28,7 @@ export const POST = api(
     const config = getAuthConfig();
     assertSameOrigin(event.request.headers, config);
 
-    let body: Record<string, unknown> = {};
-    try {
-      const parsed = await event.request.json();
-      if (parsed && typeof parsed === "object") body = parsed as Record<string, unknown>;
-    } catch {
-      // A malformed body is answered by the checks below.
-    }
+    const body = await readLenientJson(event.request);
     const token = typeof body.token === "string" ? body.token : "";
     const decision = body.decision === "denied" ? "denied" : "approved";
 

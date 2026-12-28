@@ -17,7 +17,6 @@ import { FAST_GATES, SLOW_GATES, runReadiness } from "./release-readiness.mjs";
 const root = mkdtempSync(join(tmpdir(), "rr-fast-coverage-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
-const GUIDE = ["acceptance", "roadmap", "notes-review", "owner-approval", "promote-stable", "countersign"];
 function repoDir() {
   const dir = join(root, "repo");
   mkdirSync(join(dir, "src", "release-notes"), { recursive: true });
@@ -38,15 +37,13 @@ const lookups = (jobs) => ({
   upgradeMatrix: async () => ({ matrix: "true", launcher: "true", updateFrom: ["v0.3.7", "v0.3.6", "v0.3.5"], newestStable: ["v0.3.7", "v0.3.6", "v0.3.5"] }),
   variableSet: async () => true,
   slowGates: async () => jobs,
-  releaseRecord: async () => ({ exists: true, signed: true, guideCommit: "abc123", steps: [...GUIDE] }),
-  guideCommit: async () => "abc123",
-  guideSteps: async () => [...GUIDE],
+  releaseRecord: async () => ({ ok: true, message: "v0.3.9 is complete" }),
   mainTreeEqualsPreview: async () => true,
   ghcrImage: async () => ({ shaTag: true, previewTag: true, handoff: true }),
   evidenceAgeDays: async () => 2,
 });
 const ok = (job) => ({ job, status: "success" });
-const GREEN = [ok("screens_chromium"), ok("smoke"), ...FAST_GATES.map(ok)];
+const GREEN = [ok("screens_chromium"), ok("smoke 1/2"), ok("smoke 2/2"), ...FAST_GATES.map(ok)];
 // #1953: the lookup returns one object; a same-tree pipeline that ran these
 // jobs settles each kind whose gates it ran (fast_coverage missing leaves the
 // fast gates unsettled).
@@ -110,7 +107,7 @@ describe("release-readiness waits for fast_coverage alone, not for chunk jobs (#
   });
 
   it("passes on a pipeline that has fast_coverage and no chunk job at all", async () => {
-    const jobs = [ok("screens_chromium"), ok("smoke"), ok("fast_coverage")];
+    const jobs = [ok("screens_chromium"), ok("smoke 1/2"), ok("smoke 2/2"), ok("fast_coverage")];
     expect(jobs.some((j) => j.job.startsWith("test:"))).toBe(false);
     expect((await gate(jobs)).ok).toBe(true);
   });

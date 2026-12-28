@@ -121,12 +121,15 @@ describe("the lines for every cookie the engine sets", () => {
     expect(cookies.setCookieHeaders()).toEqual([`__Host-orbit-session=${VALUE}; Max-Age=604800; Path=/; HttpOnly; Secure; Priority=High; SameSite=Lax`]);
   });
 
-  it("the landing marker is read once and cleared in the same answer", () => {
+  it("the landing marker is read as often as asked, and gone once cleared", () => {
     const config = configuration(true);
     const name = invitationCookies.invitedLandingCookieName(config);
     const cookies = jar(`${name}=1`);
-    expect(invitationCookies.readAndClearInvitedLandingCookie(cookies, config)).toBe(true);
-    expect(invitationCookies.readAndClearInvitedLandingCookie(cookies, config)).toBe(false);
+    expect(invitationCookies.readInvitedLandingCookie(cookies, config)).toBe(true);
+    expect(invitationCookies.readInvitedLandingCookie(cookies, config)).toBe(true);
+    expect(cookies.setCookieHeaders()).toEqual([]);
+    invitationCookies.clearInvitedLandingCookie(cookies, config);
+    expect(invitationCookies.readInvitedLandingCookie(cookies, config)).toBe(false);
     expect(cookies.setCookieHeaders()).toEqual([`${name}=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Lax`]);
   });
 });

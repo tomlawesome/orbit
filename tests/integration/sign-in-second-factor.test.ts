@@ -32,6 +32,7 @@ import { hashPassword } from "@/lib/auth/password";
 import { getAuthConfig, resetAuthConfigForTests } from "@/lib/env";
 import { createLocalUser } from "@/server/local-credentials";
 import { readSignInApproval } from "@/server/sign-in-approvals";
+import { formatApprovalMoment } from "@/server/sign-in-approvals/mail";
 import { ORIGIN } from "./support/auth";
 import { useCheapPasswordHashing } from "./support/cheap-password-hashing";
 import { cleanupIntegrationEnvironment } from "./support/fixtures";
@@ -440,5 +441,55 @@ describe("the factor fails closed when its setting cannot be read (ADR-0027 §2)
     expect(next.pending).toBeDefined();
     expect(mail.sent).toHaveLength(1);
     expect(await approvalRows(account.id)).toHaveLength(1);
+  });
+});
+
+/* #1326 slice 6a: what the approval page will ask instead of the engine. The
+   route is loaded inside the test, so a missing one fails this test only. */
+describe("viewing a sign-in request: POST /api/auth/approve/view (#1326)", () => {
+  it("tells the request and leaves the pending sign-in's row as it was, however often; pressing still works", async () => {
+    const { POST: view } = await loadRoute("auth/approve/view");
+    const account = await seedAccount("view-route");
+    const typed = await typePassword(account.email);
+    const token = mailedToken();
+    const before = await approvalRows(account.id);
+    expect(before).toHaveLength(1);
+    const today = await readSignInApproval(token);
+
+    for (let press = 0; press < 2; press += 1) {
+      const viewed = await post(view, "/api/auth/approve/view", { token });
+      expect(viewed.status).toBe(200);
+      expect(viewed.headers.get("cache-control")).toBe("no-store");
+      expect(viewed.headers.getSetCookie()).toEqual([]);
+      expect(await viewed.json()).toEqual({
+        request: {
+          instance: today!.instance,
+          device: today!.device,
+          where: today!.where,
+          requestedAt: formatApprovalMoment(before[0].createdAt),
+          expiresAt: formatApprovalMoment(before[0].expiresAt),
+          state: "open",
+        },
+      });
+    }
+
+    expect(await approvalRows(account.id)).toEqual(before);
+    expect(await (await collectWith(claimOf(typed))).json()).toEqual({ state: "waiting" });
+    expect((await press(token, "approved")).status).toBe(200);
+    const after = await post(view, "/api/auth/approve/view", { token });
+    expect(await after.json()).toMatchObject({ request: { state: "approved" } });
+  });
+
+  it("answers null for a token nobody was sent, and writes no row", async () => {
+    const { POST: view } = await loadRoute("auth/approve/view");
+    const account = await seedAccount("view-route-unknown");
+    await typePassword(account.email);
+    const before = await approvalRows(account.id);
+
+    const viewed = await post(view, "/api/auth/approve/view", { token: "not-a-token-anyone-was-sent" });
+
+    expect(viewed.status).toBe(200);
+    expect(await viewed.json()).toEqual({ request: null });
+    expect(await approvalRows(account.id)).toEqual(before);
   });
 });

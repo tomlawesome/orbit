@@ -1,5 +1,6 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { holds, until } from "../../scripts/test-wait.mjs";
+import { withEngine } from "../support/shell-fetch.mjs";
 
 /*
  * #1316 (DATA3): hooks.server.js's `handle` and the one-archive-at-a-time
@@ -27,11 +28,11 @@ const mocks = vi.hoisted(() => ({
 /** The stand-ins for the archive routes, by the number a request carries in `x-test-stand-in`. */
 const standIns = vi.hoisted(() => new Map());
 
-vi.mock("orbit/lib/auth/session", () => ({ readSession: mocks.readSession }));
+vi.mock("orbit/lib/auth/session", async () => (await import("../support/shell-fetch.mjs")).sessionModule(mocks.readSession));
 vi.mock("orbit/lib/env", () => ({ getAuthConfig: mocks.getAuthConfig }));
 vi.mock("orbit/server/workspace-repository", () => ({ hasOnwardHousehold: mocks.hasOnwardHousehold }));
 vi.mock("orbit/server/maintenance", () => ({ readEffectiveMaintenance: mocks.readEffectiveMaintenance }));
-vi.mock("orbit/server/key-state", () => ({ getKeyState: mocks.getKeyState }));
+vi.mock("orbit/server/key-state", () => ({ getKeyState: mocks.getKeyState, assertKeyUsable: () => {} }));
 vi.mock("orbit/server/upload-limit", () => ({ readEffectiveUploadLimit: async () => 50 * MIB }));
 /* The engine answers the archive routes (#1326), so a stand-in for one goes behind
    its entry in the engine's own route table; every other entry stays real. */
@@ -73,7 +74,7 @@ let started = [];
 function eventFor(id, { body = JSON.stringify({ passphrase: "p" }), headers = {}, method = "POST" } = {}) {
   const path = id.replace("[householdId]", "household-1");
   const cookies = { "orbit-session": "token" };
-  return {
+  return withEngine({
     route: { id },
     url: new URL(`http://orbit.invalid${path}`),
     request: new Request(`http://orbit.invalid${path}`, {
@@ -90,7 +91,7 @@ function eventFor(id, { body = JSON.stringify({ passphrase: "p" }), headers = {}
       set: vi.fn(),
       delete: vi.fn(),
     },
-  };
+  });
 }
 
 /** A resolve that reads the body and answers only when its gate is opened. */

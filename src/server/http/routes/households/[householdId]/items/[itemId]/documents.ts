@@ -8,6 +8,7 @@ import {
   markDirectReviewedUploadRecoverable,
   recordDirectReviewedUploadPending,
 } from "@/server/reviewed-intake";
+import { declaredBytes, documentFilename } from "@/server/http/document-headers";
 import { json } from "@/server/http/json";
 import { read, write } from "@/server/http/wrap";
 
@@ -74,19 +75,8 @@ export const POST = write(async (event, session) => {
         );
       }
     }
-    const encodedFilename = event.request.headers.get("x-orbit-filename");
-    if (!encodedFilename) throw new AppError("document_filename_required", "The document filename is required", 422);
-    let filename: string;
-    try {
-      filename = decodeURIComponent(encodedFilename);
-    } catch {
-      throw new AppError("document_filename_invalid", "The document filename is invalid", 422);
-    }
-    const contentLengthHeader = event.request.headers.get("content-length");
-    const declaredBytes = contentLengthHeader ? Number(contentLengthHeader) : undefined;
-    if (declaredBytes !== undefined && (!Number.isSafeInteger(declaredBytes) || declaredBytes < 0)) {
-      throw new AppError("document_size_invalid", "The document size is invalid", 422);
-    }
+    const filename = documentFilename(event.request.headers);
+    const size = declaredBytes(event.request.headers, "content-length");
     uploadAttempted = true;
     const document = await uploadItemDocument({
       userId: session.user.id,
@@ -94,7 +84,7 @@ export const POST = write(async (event, session) => {
       itemId,
       filename,
       body: event.request.body,
-      declaredBytes,
+      declaredBytes: size,
       documentId,
     });
     if (reviewedOperationId) {

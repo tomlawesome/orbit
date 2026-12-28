@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SESSION_FIXTURE } from "../../web/src/lib/data/fixtures/workspace.js";
+import { answerWith } from "../../web/src/lib/data/answer-with.js";
 
 /*
  * The administration screen's reads have a time limit. A live read that is
@@ -58,7 +60,7 @@ function stubFetch(stalled, { stallOnce = false } = {}) {
       });
     }
     const reply = (/** @type {unknown} */ body) => Promise.resolve(new Response(JSON.stringify(body), { status: 200 }));
-    if (href.includes("/api/auth/session")) return reply({ user: { id: "u1" }, csrfToken: "t" });
+    if (href.includes("/api/auth/session")) return reply({ ...answerWith(SESSION_FIXTURE, { csrfToken: "t" }), user: { id: "u1" } });
     if (href.includes("/api/workspace")) return reply({ workspace: { households: HOUSEHOLDS, activeHouseholdId: "hh-1" } });
     if (href.includes("/api/admin/upload-limit")) return reply({ uploadLimit: { effectiveMegabytes: 50, version: 2 } });
     if (href.includes("/api/admin/documents/rotation")) return reply({ rotation: { inProgress: false } });

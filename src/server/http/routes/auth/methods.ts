@@ -1,5 +1,6 @@
 import { listMethods } from "@/server/local-credentials";
 import { json } from "@/server/http/json";
+import type { SignInMethodsAnswer } from "@/server/http/types";
 import { read } from "@/server/http/wrap";
 
 /**
@@ -14,5 +15,5 @@ import { read } from "@/server/http/wrap";
  */
 export const GET = read(async (event, session) => {
   const methods = await listMethods(session.user.id);
-  return json(methods, { headers: { "cache-control": "no-store" } });
+  return json(methods satisfies SignInMethodsAnswer, { headers: { "cache-control": "no-store" } });
 });

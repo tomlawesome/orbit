@@ -6,6 +6,8 @@ import { pathToFileURL } from "node:url";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { svelteCompile } from "../support/svelte-compiled.mjs";
+import { SESSION_FIXTURE } from "../../web/src/lib/data/fixtures/workspace.js";
+import { answerWith } from "../../web/src/lib/data/answer-with.js";
 
 /*
  * #1593: when Orbit's structure check could not run, the server answers 503
@@ -57,7 +59,7 @@ function stubFetch() {
   inspection = "ok";
   vi.stubGlobal("fetch", vi.fn(async (url, init) => {
     const href = String(url);
-    if (href.includes("/api/auth/session")) return json({ user: { id: "u1" }, csrfToken: "t1" });
+    if (href.includes("/api/auth/session")) return json(answerWith(SESSION_FIXTURE, { csrfToken: "t1" }));
     if (href.endsWith("/api/workspace") && !init?.method) return json({ workspace });
     if (href.includes("/api/workspace/commands") && init?.method === "POST") {
       const body = JSON.parse(String(init.body));

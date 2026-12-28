@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
+import { RateLimitedError } from "@/lib/errors";
+import { operationalErrorDetail } from "@/lib/logger";
 import { AuthError } from "./errors";
 import { authErrorResponse } from "./http";
 import { resetAuthObservabilityForTests } from "./observability";
@@ -11,7 +13,7 @@ const mocks = vi.hoisted(() => ({
   },
 }));
 
-vi.mock("@/lib/logger", () => ({ log: mocks.log }));
+vi.mock("@/lib/logger", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/logger")>()), log: mocks.log }));
 
 describe("authentication HTTP diagnostics", () => {
   beforeEach(() => {
@@ -142,5 +144,46 @@ describe("authentication HTTP diagnostics", () => {
     expect(response.headers.get("retry-after")).toBeNull();
     await expect(response.json()).resolves.toEqual({ error: "encryption_key_unavailable" });
     expect(mocks.log.error).not.toHaveBeenCalled();
+  });
+
+  describe("an unexpected fault (#1326)", () => {
+    const answerOf = async (error: unknown) => {
+      const response = authErrorResponse(error);
+      return { status: response.status, cache: response.headers.get("cache-control"), body: await response.json() };
+    };
+    const provider = { status: 502, cache: "no-store", body: { error: { code: "provider_error", message: "Authentication could not be completed" } } };
+
+    it("answers as before and logs the application.error record once, never the error's text", async () => {
+      const secret = "unexpected-fault-secret-sentinel";
+      const error = new Error(`database said ${secret}`);
+
+      await expect(answerOf(error)).resolves.toEqual(provider);
+
+      expect(mocks.log.error).toHaveBeenCalledTimes(1);
+      expect(mocks.log.error).toHaveBeenCalledWith({
+        event: "application.error",
+        state: "degraded",
+        reason: "unexpected_failure",
+        action: "inspect_admin_diagnostics",
+        impact: "application_degraded",
+        detail: operationalErrorDetail(error),
+      });
+      expect(JSON.stringify(mocks.log.error.mock.calls)).not.toContain(secret);
+    });
+
+    it.each([
+      ["an AuthError", () => new AuthError("session_required", "Authentication is required", 401), { status: 401, cache: "no-store", body: { error: { code: "session_required", message: "Authentication is required" } } }],
+      ["an AppError", () => new RateLimitedError("slow_down", "Too often", 7), provider],
+      ["a body over a size limit", () => Object.assign(new Error("too big"), { status: 413 }), provider],
+    ])("logs nothing for %s", async (_name, make, answer) => {
+      await expect(answerOf(make())).resolves.toEqual(answer);
+      expect(mocks.log.error).not.toHaveBeenCalled();
+    });
+
+    it("logs only the configuration record for a ZodError", () => {
+      authErrorResponse(new z.ZodError([{ code: "custom", path: ["X"], message: "bad" }]));
+      expect(mocks.log.error).toHaveBeenCalledTimes(1);
+      expect(mocks.log.error).toHaveBeenCalledWith(expect.objectContaining({ event: "auth.configuration" }));
+    });
   });
 });

@@ -5,6 +5,8 @@ import { newestInvitationUid, waitForInvitationLink } from "./support/mail";
 import { claimInstanceAsAdministrator } from "./support/bootstrap";
 import { workerAccount, workerEmail } from "./support/worker-identity";
 import { resetDatabaseBetweenSpecFiles } from "./support/database";
+import { bodyClassSeen, witnessBodyClasses } from "./support/arrival";
+import { SETTLE } from "./support/settle";
 import { signIn } from "./support/signed-in";
 
 /* #1077: back to the stack's own seed before this file's setup runs, so the
@@ -137,5 +139,109 @@ test("a mailed invitation makes a stranger a member, through the real pipe", asy
     expect(joined?.canManage).toBe(false);
   } finally {
     await newcomerContext.close();
+  }
+});
+
+/*
+ * #1326: THE WELCOME, AND WHAT USES IT UP. The invited landing is a cookie the
+ * server sets with the redemption. Reading the session leaves it there; the
+ * arrival says it has played by POST /api/auth/session/landed, and that clears
+ * it. Each welcome sends that POST once, so the POSTs counted here are the
+ * welcomes that began; `showwarp` on <body> is the climb itself.
+ */
+const LANDED = "/api/auth/session/landed";
+
+/** A new household of the owner's, and the link its invitation mailed to the newcomer. */
+async function inviteTheNewcomer(page: Page, name: string) {
+  await signIn(page, { account: OWNER_ACCOUNT() });
+  const created = await createHousehold(page, name);
+  households.track(created);
+  seeded = true;
+  const mark = await newestInvitationUid(NEWCOMER_EMAIL(), name);
+  const sent = await page.request.post(`/api/households/${created.id}/invitations`, {
+    headers: await sessionHeaders(page),
+    data: { email: NEWCOMER_EMAIL() },
+  });
+  expect(sent.ok(), `invitation send failed: ${sent.status()}`).toBe(true);
+  return waitForInvitationLink(NEWCOMER_EMAIL(), name, mark);
+}
+
+async function saysJustJoined(page: Page) {
+  const response = await page.request.get("/api/auth/session");
+  expect(response.status()).toBe(200);
+  return ((await response.json()) as { justJoined?: boolean }).justJoined === true;
+}
+
+const theClimbPlays = (page: Page) =>
+  expect.poll(() => bodyClassSeen(page, "showwarp"), { timeout: SETTLE }).toBe(true);
+
+test("the invited welcome plays again on a reload until the page has told the server it played, and then not again (#1326)", async ({ page, browser }) => {
+  test.setTimeout(180_000);
+  await claimInstanceAsAdministrator(browser);
+  const link = await inviteTheNewcomer(page, `Invitation Welcome ${Date.now()}`);
+
+  const context = await browser.newContext({ ignoreHTTPSErrors: true });
+  const reader = await context.newPage();
+  try {
+    await signIn(reader, { account: NEWCOMER_ACCOUNT() });
+    await witnessBodyClasses(reader);
+    let welcomes = 0;
+    reader.on("request", (request) => { if (new URL(request.url()).pathname === LANDED) welcomes += 1; });
+
+    /* The POST never arrives: the welcome still plays, and is still owed. */
+    await context.route(`**${LANDED}`, (route) => route.abort());
+    await reader.goto(link);
+    await expect(reader).toHaveURL(/\/$/);
+    await theClimbPlays(reader);
+    await expect.poll(() => welcomes, { timeout: SETTLE }).toBe(1);
+    expect(await saysJustJoined(reader), "a welcome the server was never told of is still owed").toBe(true);
+
+    /* It arrives: the reload plays the welcome once more, and that uses it up. */
+    await context.unroute(`**${LANDED}`);
+    const landed = reader.waitForResponse((response) => new URL(response.url()).pathname === LANDED);
+    await reader.reload();
+    await theClimbPlays(reader);
+    expect((await landed).status()).toBe(204);
+    expect(await saysJustJoined(reader), "the welcome was used up").toBe(false);
+    expect(welcomes).toBe(2);
+
+    /* Not again: the next reload is an ordinary return visit, handed on to /home. */
+    await reader.reload();
+    await expect(reader).toHaveURL(/\/home$/, { timeout: SETTLE });
+    expect(welcomes, "a third welcome played").toBe(2);
+    expect(await bodyClassSeen(reader, "showwarp"), "showwarp seen on /home").toBe(false);
+  } finally {
+    await context.close();
+  }
+});
+
+test("opening /home in a second tab first does not lose the invited welcome (#1326)", async ({ page, browser }) => {
+  test.setTimeout(180_000);
+  await claimInstanceAsAdministrator(browser);
+  const link = await inviteTheNewcomer(page, `Invitation Second Tab ${Date.now()}`);
+
+  const context = await browser.newContext({ ignoreHTTPSErrors: true });
+  const reader = await context.newPage();
+  try {
+    await signIn(reader, { account: NEWCOMER_ACCOUNT() });
+    await witnessBodyClasses(reader);
+
+    /* Redeemed, with the browser's own cookies, and the redirect to `/` not followed yet. */
+    const redeemed = await context.request.get(link, { maxRedirects: 0 });
+    expect(redeemed.status()).toBe(303);
+    expect(redeemed.headers().location).toBe("/");
+
+    /* The second tab asks for the session first. */
+    const second = await context.newPage();
+    const asked = second.waitForResponse((response) => new URL(response.url()).pathname === "/api/auth/session");
+    await second.goto("/home");
+    expect((await asked).status()).toBe(200);
+
+    const landed = reader.waitForResponse((response) => new URL(response.url()).pathname === LANDED);
+    await reader.goto("/");
+    await theClimbPlays(reader);
+    expect((await landed).status()).toBe(204);
+  } finally {
+    await context.close();
   }
 });

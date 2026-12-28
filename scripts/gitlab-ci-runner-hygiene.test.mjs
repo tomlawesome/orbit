@@ -35,7 +35,7 @@ describe("in-job Docker daemons clean up after themselves (#823)", () => {
     expect(jobs.map(([name]) => name).sort()).toEqual(
       [
         "acceptance", "backup_drill", "install_bootstrap", "install_bootstrap_latest", "launcher_install_compat", "publish_rehearsal", "repair_journeys",
-        "smoke", "smoke_local_only", "smoke_webkit", "smoke_webkit_mobile", "supply_chain_image",
+        "smoke", "smoke_local_only", "smoke_webkit", "supply_chain_image",
         // #1231 amendment 2 D: the publish rehearsal runs its own daemon, so a registry on 127.0.0.1 is reachable by cosign and imagetools.
         // #1927: the nightly backup/restore drill builds and runs its own stack.
         // #1665: the upgrade cells start their own daemon like `acceptance`.
@@ -172,6 +172,8 @@ function imageReferences(block) {
     ...[...block.matchAll(/^ {4}ORBIT_IMAGE: (\S+)$/gmu)].map((match) => match[1]),
     ...[...block.matchAll(/TESTED_IMAGE_TAG="([^"]+)"/gu)].map((match) => match[1]),
     ...[...block.matchAll(/docker tag "([^"]+)"/gu)].map((match) => match[1]),
+    // #2167: the drill is told the image through its own switch, as a job variable or an assignment.
+    ...[...block.matchAll(/^\s*(?:export\s+)?ORBIT_BACKUP_DRILL_IMAGE(?::\s*|=)"?([^"\s]+)"?\s*$/gmu)].map((match) => match[1]),
   ];
 }
 
@@ -183,8 +185,9 @@ describe("a job names the image it loaded, not the commit it is running on (#104
   it("covers every job that loads the build_image tarball", () => {
     expect(loaders.map(([name]) => name).sort()).toEqual(
       [
-        "acceptance", "launcher_install_compat", "record_image", "repair_journeys",
-        "smoke", "smoke_local_only", "smoke_webkit", "smoke_webkit_mobile", "supply_chain_image",
+        // #2167: backup_drill loads it too, instead of building the image again.
+        "acceptance", "backup_drill", "launcher_install_compat", "record_image", "repair_journeys",
+        "smoke", "smoke_local_only", "smoke_webkit", "supply_chain_image",
       ].sort(),
     );
   });

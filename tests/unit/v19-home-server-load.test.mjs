@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 
 import { readHome } from "../../web/src/lib/data/workspace.js";
 import { load } from "../../web/src/routes/home/+page.server.js";
+import { SESSION_FIXTURE } from "../../web/src/lib/data/fixtures/workspace.js";
+import { answerWith } from "../../web/src/lib/data/answer-with.js";
 
 /* #842: home used to fill its view only in onMount, so the server rendered no
    manifest and a reader without JavaScript got an empty screen. The read now
@@ -14,7 +16,7 @@ import { load } from "../../web/src/routes/home/+page.server.js";
 /* No membership yet (§11): the shortest real HomeView, and enough to see all
    three reads happen. */
 const WORKSPACE = { households: [], visibleHouseholds: [], householdLanding: "choose", fixtureToday: "2026-08-13" };
-const SESSION = { csrfToken: "csrf-1", user: { id: "u-1", displayName: "Ada Lovelace" } };
+const SESSION = answerWith(SESSION_FIXTURE, { csrfToken: "csrf-1", user: { id: "u-1", displayName: "Ada Lovelace" } });
 const INBOX = { receipts: [], households: [], filed: [] };
 
 const BODIES = {

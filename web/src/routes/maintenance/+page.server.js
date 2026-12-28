@@ -7,10 +7,13 @@ import {
   MAINTENANCE_KEY_FIXTURE,
   MAINTENANCE_KEY_FIXTURE_CONTACT,
 } from "$lib/data/fixtures/maintenance.js";
-import { maintenanceView } from "$lib/server/maintenance-view.js";
+import { askEngine, unanswered } from "$lib/server/ask-engine.js";
+
+const NOTICE = "/api/maintenance";
 
 /**
- * What the maintenance screen shows: one route, two kinds of closure.
+ * What the maintenance screen shows, from `GET /api/maintenance`: one route,
+ * two kinds of closure.
  *
  * `kind: "key"` (#1405) is Orbit holding no usable encryption key, decided
  * first: no entries and no expected return (nothing says when the key will
@@ -34,6 +37,12 @@ import { maintenanceView } from "$lib/server/maintenance-view.js";
  * decision 2); `no-store` is set here too so a direct visit is never cached
  * either.
  *
+ * Unless the hook itself asked for this screen (`isSubRequest`): a gate has
+ * closed the address the reader wanted, and a redirect would reach them as a
+ * 503 with nothing in it. So "nothing to show", an answer from a moment after
+ * the gate's, draws the plain screen instead: the key's when the hook could
+ * not see a usable key, otherwise a window with no entries and no time.
+ *
  * Under the fixture harness the screen renders a known window: three entries
  * by default, or `?entries=one` for the one-entry state; `?kind=key` draws the
  * key screen, and `?kind=key&contact=1` the same with a contact address.
@@ -41,7 +50,7 @@ import { maintenanceView } from "$lib/server/maintenance-view.js";
  *
  * @type {import("./$types").PageServerLoad}
  */
-export async function load({ url, setHeaders }) {
+export async function load({ url, locals, setHeaders, fetch, isSubRequest }) {
   if (env.ORBIT_FIXTURES === "1") {
     if (url.searchParams.get("kind") === "key") {
       return { maintenance: url.searchParams.get("contact") === "1" ? MAINTENANCE_KEY_FIXTURE_CONTACT : MAINTENANCE_KEY_FIXTURE };
@@ -49,26 +58,15 @@ export async function load({ url, setHeaders }) {
     return { maintenance: url.searchParams.get("entries") === "one" ? MAINTENANCE_FIXTURE_ONE : MAINTENANCE_FIXTURE };
   }
 
-  const { getKeyState } = await import("orbit/server/key-state");
-  if (getKeyState().verdict !== "usable") {
-    setHeaders({ "cache-control": "no-store" });
-    return { maintenance: { kind: "key", entries: [], expectedEndAt: null, contactAddress: await contactAddressOrNull() } };
-  }
-
-  const { readMaintenanceState } = await import("orbit/server/maintenance");
-  const state = await readMaintenanceState();
-  if (!state.effectivelyActive) redirect(303, "/");
+  /** @type {import("orbit/lib/contract").MaintenanceNotice | null} */
+  const notice = (await askEngine(fetch, NOTICE)).answer;
+  if (!notice) throw unanswered(NOTICE);
+  if (notice.kind === "none" && !isSubRequest) redirect(303, "/");
 
   setHeaders({ "cache-control": "no-store" });
-  return { maintenance: { kind: "window", ...maintenanceView(state), contactAddress: null } };
-}
-
-/** The public contact address, or null when none is set or it cannot be read. */
-async function contactAddressOrNull() {
-  try {
-    const { readPublicContactAddress } = await import("orbit/server/instance-contact");
-    return await readPublicContactAddress();
-  } catch {
-    return null;
+  const screen = { entries: [], expectedEndAt: null, contactAddress: null };
+  if (notice.kind === "none") {
+    return { maintenance: { kind: locals.instance?.key === "usable" ? "window" : "key", ...screen } };
   }
+  return { maintenance: { ...screen, ...notice } };
 }

@@ -198,6 +198,10 @@ describe("what the log says about a refused sign-in (#1405 section 4)", () => {
     "/api/workspace",
     "/api/admin/health",
     "/api/auth/session",
+    "/api/auth/session/landed",
+    "/api/auth/approve/view",
+    "/api/invitations/begin",
+    "/api/invitations/redeem",
     "/api/settings/reminders",
   ])("does not log a refusal on %s, which is not a sign-in and would drown the fault", async (routeId) => {
     await api(vi.fn(ok))(event(routeId));

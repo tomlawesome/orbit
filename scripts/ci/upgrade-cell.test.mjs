@@ -30,7 +30,7 @@ import { afterEach, describe, expect, it } from "vitest";
  *   UPGRADE_CELL_TARGET      the install target directory (the working
  *                            directory of the installers and shape scripts)
  * Other env names used, taken from the design note and the CI file:
- *   SLOT (e.g. latest-1), SHAPE, ORBIT_UPGRADE_MATRIX, ORBIT_UPGRADE_SINCE,
+ *   SLOT (e.g. latest-1), SHAPE, ORBIT_UPGRADE_SINCE,
  *   ORBIT_UPGRADE_SLOT_LATEST_1.. (classify.env), IMAGE_NAME (candidate
  *   repository) and ORBIT_RELEASE_MANIFEST (candidate manifest, a JSON file
  *   with image.digest; the candidate digest is read from it).
@@ -201,7 +201,6 @@ esac`,
     CALLS: calls,
     SLOT: "latest-1",
     SHAPE: "plain",
-    ORBIT_UPGRADE_MATRIX: "true",
     ORBIT_UPGRADE_SINCE: "v0.3.5",
     ORBIT_UPGRADE_SLOT_LATEST_1: "v0.3.5",
     ORBIT_UPGRADE_SLOT_LATEST_2: "v0.3.4",
@@ -353,17 +352,12 @@ describe("upgrade-cell.sh: PASS", () => {
 });
 
 describe("upgrade-cell.sh: SKIP", () => {
-  it("skips when ORBIT_UPGRADE_MATRIX=false, exit 0, touching nothing", () => {
+  it.each(["ORBIT_UPGRADE_MATRIX", "ORBIT_UPGRADE_LAUNCHER"])("no longer skips for %s=false: the cell runs and passes (#2152)", (flag) => {
     const w = buildWorld();
-    const r = runCell(w, { ORBIT_UPGRADE_MATRIX: "false" });
+    const r = runCell(w, { [flag]: "false" });
     expect(r.status, r.all).toBe(0);
-    expect(r.last).toMatch(
-      /^upgrade-cell SKIP version=(-|v0\.3\.5) shape=plain reason="nothing install-relevant changed since v0\.3\.5 \(#1647\)"$/,
-    );
-    expect(verdictLines(r)).toHaveLength(1);
-    expect(callLog(w).filter((l) => !l.startsWith("docker"))).toEqual([]);
-    expect(readFileSync(artefact(w, "line"), "utf8").trimEnd()).toBe(r.last);
-    expect(junit(w, "latest-1", "plain")).not.toContain("<failure");
+    expect(r.last).toMatch(/^upgrade-cell PASS version=v0\.3\.5 shape=plain /);
+    expect(callLog(w).some((l) => l.startsWith("new-install"))).toBe(true);
   });
 
   it("skips an empty slot with the slot's name, exit 0", () => {
@@ -1377,5 +1371,40 @@ describe("upgrade-cell.sh: a one-hop cell gives the shape no stop (#2118)", () =
     expect(asserts).toHaveLength(1);
     // Empty or unset both mean one hop.
     expect(asserts[0]).toMatch(/^assert stop=\[(unset)?\]$/);
+  });
+});
+
+/*
+ * #2152 part 1: a pass is reused, so in CI the test overrides are refused: a
+ * pipeline started with one could print PASS without testing anything. Chosen
+ * here: FAIL with assertion=test-override-refused, naming the variable, before
+ * any step. curl fails in these worlds so that nothing reaches a real port.
+ */
+describe("upgrade-cell.sh: test overrides are refused in CI (#2152)", () => {
+  const OVERRIDES = [
+    "UPGRADE_CELL_OLD_INSTALLER", "UPGRADE_CELL_NEW_INSTALLER", "UPGRADE_CELL_SEED", "UPGRADE_CELL_SHAPES_DIR", "UPGRADE_CELL_OLD_TREE",
+    "UPGRADE_CELL_TARGET", "UPGRADE_CELL_STOP_INSTALLER", "UPGRADE_CELL_STOP_TREE", "UPGRADE_CELL_SKIP_REGISTRY",
+  ];
+  // A CI world with only the named override set.
+  const ciRun = (names, extra = {}) => {
+    const w = buildWorld();
+    exe(join(w.root, "bin", "curl"), "exit 1");
+    const none = Object.fromEntries(OVERRIDES.map((name) => [name, undefined]));
+    const some = Object.fromEntries(names.map((name) => [name, w.env[name] ?? join(w.root, "stop")]));
+    return { w, r: runCell(w, { ...none, ...some, CI: "true", CI_PROJECT_DIR: w.work, RUNNER_TEMP: w.root, ...extra }) };
+  };
+
+  it.each(OVERRIDES)("refuses %s, running nothing", (name) => {
+    const { w, r } = ciRun([name]);
+    expect(r.status, r.all).toBe(1);
+    expect(r.last).toMatch(/^upgrade-cell FAIL version=\S+ shape=plain step=\S+ assertion=test-override-refused detail="[^"\n]*"$/);
+    expect(r.last).toContain(name);
+    expect(callLog(w).filter((l) => !l.startsWith("docker compose"))).toEqual([]);
+  });
+
+  it("does not refuse a CI job that sets none of them", () => {
+    const { r } = ciRun([]);
+    expect(r.last).toMatch(/^upgrade-cell FAIL /); // the stand-in docker cannot load an image
+    expect(r.all).not.toContain("test-override-refused");
   });
 });

@@ -10,6 +10,11 @@ bootstrap claim, the maintenance window end to end, and runtime properties of
 the image. It runs on Chromium desktop and phone, plus a WebKit sliver of the
 sign-in journeys (`webkit-sliver-specs.txt`).
 
+CI's `smoke` runs the suite in two chunks, each on its own stack (#2166), with the
+spec files divided by the seconds in `chunk-weights.json`. A new spec needs no
+entry (it counts as the median); an entry for a deleted file fails a test.
+`ORBIT_E2E_CHUNK=2/2` runs one chunk by hand.
+
 Anything a browser alone can prove (focus, layout, motion, axe, the tour)
 belongs in the rig, `web/tests/rig/`; logic and API boundaries belong in Vitest.
 A new spec here needs a reason the rig or Vitest cannot carry it.

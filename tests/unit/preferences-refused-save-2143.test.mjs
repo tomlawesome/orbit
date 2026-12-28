@@ -3,6 +3,8 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { holds, until } from "../../scripts/test-wait.mjs";
+import { SESSION_FIXTURE } from "../../web/src/lib/data/fixtures/workspace.js";
+import { answerWith } from "../../web/src/lib/data/answer-with.js";
 
 /*
  * #2131 P-1: a refused or failed save is over. The next save sends its own
@@ -48,7 +50,7 @@ describe("savePreferences, a refused save is over", () => {
           failSessionReads -= 1;
           return new Response(JSON.stringify({ error: { message: "Down.", code: "unavailable" } }), { status: 500 });
         }
-        return new Response(JSON.stringify({ csrfToken: "c", user: { ...user } }), { status: 200 });
+        return new Response(JSON.stringify(answerWith(SESSION_FIXTURE, { csrfToken: "c", user: { ...user } })), { status: 200 });
       }
       const body = JSON.parse(init.body);
       const n = puts.length;

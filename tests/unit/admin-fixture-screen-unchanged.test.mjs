@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SESSION_FIXTURE } from "../../web/src/lib/data/fixtures/workspace.js";
+import { answerWith } from "../../web/src/lib/data/answer-with.js";
 
 /*
  * #1697, review finding: once the four admin reads answer in fixture mode,
@@ -45,7 +47,7 @@ function stubFetch(mode) {
   vi.stubGlobal("fetch", vi.fn(async (url) => {
     const href = new URL(String(url), "http://localhost").pathname;
     if (href.includes("/api/auth/session")) {
-      return new Response(JSON.stringify({ user: { id: "u1" }, csrfToken: "t" }), { status: 200 });
+      return new Response(JSON.stringify(answerWith(SESSION_FIXTURE, { csrfToken: "t" })), { status: 200 });
     }
     if (href.includes("/api/workspace")) {
       return new Response(

@@ -23,18 +23,19 @@
 # output can carry a claim code. Only sanitised lines leave it: the last one in
 # the verdict and, when a step fails, its last 5 on stderr (#1746).
 #
-# Environment: SLOT, SHAPE, ORBIT_UPGRADE_MATRIX, ORBIT_UPGRADE_SINCE,
-# ORBIT_UPGRADE_SLOT_<NAME>, IMAGE_NAME (the candidate repository),
+# Environment: SLOT, SHAPE, ORBIT_UPGRADE_SLOT_<NAME>, IMAGE_NAME (the candidate repository),
 # ORBIT_RELEASE_MANIFEST (candidate manifest; step 1 replaces it with the one it
 # writes), and for step 1 what `acceptance` uses: ORBIT_IMAGE_TAG,
 # ORBIT_IMAGE_ID, ORBIT_RUN_ID, ORBIT_RUN_ATTEMPT. CI_IMAGE_CACHE_GHCR, when
 # set, is the registry step 4's old release is pulled from (#1746).
 # SHAPE_SCRIPT names the shape script when it differs from SHAPE (the verdict
 # label); #1666 sets it. Test hooks: UPGRADE_CELL_{OLD_INSTALLER,NEW_INSTALLER,SEED,SHAPES_DIR,
-# OLD_TREE,TARGET,STOP_INSTALLER,STOP_TREE} and UPGRADE_CELL_SKIP_REGISTRY=1 (skips step 1).
+# OLD_TREE,TARGET,STOP_INSTALLER,STOP_TREE} and UPGRADE_CELL_SKIP_REGISTRY=1 (skips step 1);
+# refused when CI is set (cell_refuse_overrides).
 #
 # Run as a script it does everything. Sourced (#1666's launcher cell), it
-# defines cell_init and the step functions cell_skip_checks, cell_registry,
+# defines cell_init and the step functions cell_refuse_overrides,
+# cell_skip_checks, cell_registry,
 # cell_old_tree, cell_shape, cell_old_install, cell_seed and cell_assert;
 # the caller installs its own cell_finish trap.
 set -Eeuo pipefail
@@ -124,12 +125,27 @@ fail_from_out() {
 # in_target CMD...: run in the install directory, output to $OUT.
 in_target() { (cd "$TARGET" && "$@") >"$OUT" 2>&1; }
 
+# Step 0a (#2152): later pipelines stand on a pass, so in CI nothing may be
+# swapped for a stand-in. Every UPGRADE_CELL_* variable is refused, so that a new
+# test hook is too, except the two inputs the launcher job itself sets.
+cell_refuse_overrides() {
+  [[ -n ${CI:-} ]] || return 0
+  local name
+  for name in "${!UPGRADE_CELL_@}"; do
+    [[ -n ${!name} ]] || continue
+    if [[ $SHAPE == launcher ]]; then
+      [[ $name != UPGRADE_CELL_LAUNCHER_SRC ]] || continue
+      [[ $name != UPGRADE_CELL_OLD_TREE || -z ${CI_PROJECT_DIR:-} || ${!name} != "$CI_PROJECT_DIR/.orbit-upgrade-old" ]] || continue
+    fi
+    fail install test-override-refused "$name is a test override and is refused in CI"
+  done
+}
+
 # Step 0.
 cell_skip_checks() {
   # orbit_lane_admits is a CI shell function; it is only there when exported or sourced.
-  if [[ ${ORBIT_UPGRADE_MATRIX:-true} == false ]] ||
-    { declare -F orbit_lane_admits >/dev/null && ! orbit_lane_admits upgrade_cell >/dev/null; }; then
-    skip "nothing install-relevant changed since ${ORBIT_UPGRADE_SINCE:-?} (#1647)"
+  if declare -F orbit_lane_admits >/dev/null && ! orbit_lane_admits upgrade_cell >/dev/null; then
+    skip "this pipeline's lane does not run the upgrade cells (#1647)"
   fi
   [[ -n $VERSION ]] || skip "slot $SLOT is empty"
 }
@@ -421,6 +437,7 @@ cell_finish() {
 main() {
   cell_init
   trap cell_finish EXIT
+  cell_refuse_overrides
   cell_skip_checks
   cell_stop_plan
   mkdir -p "$TARGET"

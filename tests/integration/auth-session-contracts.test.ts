@@ -5,7 +5,7 @@ import { SignJWT, generateKeyPair } from "jose";
 import { readSetCookie } from "./support/set-cookie";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db";
-import { auditLog, metadataDamageSightings, metadataKeys, sessions } from "@/db/schema";
+import { auditLog, households, metadataDamageSightings, metadataKeys, sessions } from "@/db/schema";
 import { AuthError } from "@/lib/auth/errors";
 import { getAuthConfig, resetAuthConfigForTests } from "@/lib/env";
 import { sessionCookieName } from "@/lib/auth/cookies";
@@ -885,5 +885,44 @@ describe("the settings sign-outs hand back the provider's end-session address (#
     expect(all.headers.get("set-cookie")).toContain("Max-Age=0");
     expect(await sessionRows(phone.sessionId)).toHaveLength(0);
     expect(await sessionRows(tablet.sessionId)).toHaveLength(0);
+  });
+});
+
+/* #1326 slice 6a: "is there a household to go to", which the page gate asks
+   the engine for today. The failed query and "no query with one active" are in
+   tests/unit/engine-http-arrival-routes-1326.test.mjs. */
+describe("hasHousehold on the session answer (#1326)", () => {
+  const answerFor = async (session: IntegrationSession) => {
+    const response = await checkSession(session);
+    expect(response.status).toBe(200);
+    return await response.json() as { activeHouseholdId: string | null; hasHousehold?: unknown };
+  };
+  const setActive = (session: IntegrationSession, householdId: string | null) =>
+    getDb().update(sessions).set({ activeHouseholdId: householdId }).where(eq(sessions.id, session.sessionId));
+
+  it("is true for a member, with a household active and with none", async () => {
+    const fixture = await createIntegrationFixture("session-has-household-member");
+    const session = await fixture.session("member");
+    await setActive(session, fixture.household.id);
+    expect(await answerFor(session)).toMatchObject({ activeHouseholdId: fixture.household.id, hasHousehold: true });
+    await setActive(session, null);
+    expect(await answerFor(session)).toMatchObject({ activeHouseholdId: null, hasHousehold: true });
+    await fixture.cleanup();
+  });
+
+  it("is false for somebody who belongs to no household", async () => {
+    const fixture = await createIntegrationFixture("session-has-household-nobody");
+    expect(await answerFor(await fixture.session("outsider"))).toMatchObject({ activeHouseholdId: null, hasHousehold: false });
+    await fixture.cleanup();
+  });
+
+  it("is true for an administrator while the instance has a household, and false once every one is being deleted", async () => {
+    const fixture = await createIntegrationFixture("session-has-household-admin");
+    const admin = await fixture.session("admin");
+    expect(await answerFor(admin)).toMatchObject({ activeHouseholdId: null, hasHousehold: true });
+    /* cleanup() deletes every household, so nothing is left marked. */
+    await getDb().update(households).set({ deletionRequestedAt: new Date() });
+    expect(await answerFor(admin)).toMatchObject({ activeHouseholdId: null, hasHousehold: false });
+    await fixture.cleanup();
   });
 });
