@@ -4,7 +4,7 @@ import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { getDb } from "@/db";
 import { credentialSetupTokens, instanceAuthority, localCredentials, sessions, users } from "@/db/schema";
 import { hashPassword } from "@/lib/auth/password";
-import { persistSetupToken, mintSetupToken, setupTokenOwner } from "@/server/local-credentials";
+import { completePasswordRenewal, persistSetupToken, mintSetupToken, setPassword, setupTokenOwner } from "@/server/local-credentials";
 import { useCheapPasswordHashing } from "./support/cheap-password-hashing";
 import { ORIGIN } from "./support/auth";
 import { cleanupIntegrationEnvironment, createIntegrationFixture } from "./support/fixtures";
@@ -372,3 +372,156 @@ describe("a reset link for an account that has become an administrator since (AD
   }, 30_000);
 });
 
+describe("a new password retires every other live link (ADR-0053 §5, \"A new password retires every other live link\")", () => {
+  const MEMBERS_OWN_PASSWORD = "a-password-from-settings";
+
+  async function newHash(password = MEMBERS_OWN_PASSWORD): Promise<string> {
+    return hashPassword(password);
+  }
+
+  /** What the table says of each of an account's links, by purpose. */
+  async function linkRows(userId: string): Promise<Record<string, { consumedAt: Date | null; live: boolean }>> {
+    const rows = await getDb().select({
+      purpose: credentialSetupTokens.purpose,
+      consumedAt: credentialSetupTokens.consumedAt,
+      expiresAt: credentialSetupTokens.expiresAt,
+    }).from(credentialSetupTokens).where(eq(credentialSetupTokens.userId, userId));
+    return Object.fromEntries(rows.map((row) => [row.purpose, {
+      consumedAt: row.consumedAt,
+      live: row.consumedAt === null && row.expiresAt.getTime() > Date.now(),
+    }]));
+  }
+
+  /** The link is dead when the page opens it and when it is used, and the used attempt changes nothing. */
+  async function expectDead(token: string, userId: string): Promise<void> {
+    await expect(setupTokenOwner(token)).rejects.toMatchObject({ code: "setup_token_invalid" });
+    const hashBefore = await storedHash(userId);
+    expect(await useLink(token)).toEqual({ status: 400, code: "setup_token_invalid" });
+    expect(await storedHash(userId)).toBe(hashBefore);
+  }
+
+  it("a live reset link is dead after the member changes the password in Settings, and the password stays the member's own", async () => {
+    const fixture = await createIntegrationFixture("reset-retired-settings");
+    try {
+      const member = await fixture.session("member");
+      await seedLocalCredential(member.userId, OLD_PASSWORD);
+      const token = await storeLink(member.userId, "reset");
+      await expect(setupTokenOwner(token)).resolves.toBe(member.userId);
+
+      const chosen = await newHash();
+      await setPassword(member.userId, chosen, member.userId);
+
+      await expectDead(token, member.userId);
+      expect(await storedHash(member.userId)).toBe(chosen);
+    } finally {
+      await fixture.cleanup();
+    }
+  }, 30_000);
+
+  it("a live reset link is dead after a required change at sign-in (completePasswordRenewal), and the password stays the member's own", async () => {
+    const fixture = await createIntegrationFixture("reset-retired-renewal");
+    try {
+      const member = await fixture.session("member");
+      await seedLocalCredential(member.userId, OLD_PASSWORD);
+      const marked = new Date(Math.floor(Date.now() / 1000) * 1000);
+      await getDb().update(localCredentials).set({ passwordChangeRequiredAt: marked }).where(eq(localCredentials.userId, member.userId));
+      const token = await storeLink(member.userId, "reset");
+
+      const chosen = await newHash();
+      await completePasswordRenewal(member.userId, marked, chosen, "unused");
+
+      await expectDead(token, member.userId);
+      expect(await storedHash(member.userId)).toBe(chosen);
+    } finally {
+      await fixture.cleanup();
+    }
+  }, 30_000);
+
+  it("a FIRST password set in Settings ends a live setup, recovery and reset link of an account that had none, expired and never marked used", async () => {
+    const fixture = await createIntegrationFixture("reset-retired-first");
+    try {
+      const member = await fixture.session("member");
+      expect(await storedHash(member.userId)).toBeUndefined();
+      const tokens = {
+        setup: await storeLink(member.userId, "setup"),
+        recovery: await storeLink(member.userId, "recovery"),
+        reset: await storeLink(member.userId, "reset"),
+      };
+      expect(Object.values(await linkRows(member.userId)).every((row) => row.live)).toBe(true);
+
+      const chosen = await newHash();
+      await setPassword(member.userId, chosen, member.userId);
+
+      expect(await linkRows(member.userId)).toEqual({
+        setup: { consumedAt: null, live: false },
+        recovery: { consumedAt: null, live: false },
+        reset: { consumedAt: null, live: false },
+      });
+      for (const token of Object.values(tokens)) await expectDead(token, member.userId);
+      expect(await storedHash(member.userId)).toBe(chosen);
+    } finally {
+      await fixture.cleanup();
+    }
+  }, 30_000);
+
+  it("using one link ends another live link of the same account: the used one is the only one marked used, the other is expired", async () => {
+    const fixture = await createIntegrationFixture("reset-retired-by-use");
+    try {
+      const member = await fixture.session("member");
+      await seedLocalCredential(member.userId, OLD_PASSWORD);
+      const used = await storeLink(member.userId, "recovery");
+      const other = await storeLink(member.userId, "reset");
+
+      expect((await useLink(used)).status).toBe(200);
+
+      const rows = await linkRows(member.userId);
+      expect(rows.recovery.consumedAt).not.toBeNull();
+      expect(rows.reset).toEqual({ consumedAt: null, live: false });
+      const afterUse = await storedHash(member.userId);
+      await expect(setupTokenOwner(other)).rejects.toMatchObject({ code: "setup_token_invalid" });
+      expect(await useLink(other)).toEqual({ status: 400, code: "setup_token_invalid" });
+      expect(await storedHash(member.userId)).toBe(afterUse);
+    } finally {
+      await fixture.cleanup();
+    }
+  }, 30_000);
+
+  it("another account's live link is untouched, and still works", async () => {
+    const fixture = await createIntegrationFixture("reset-retired-other-account");
+    try {
+      const member = await fixture.session("member");
+      const owner = await fixture.session("owner");
+      await seedLocalCredential(member.userId, OLD_PASSWORD);
+      await seedLocalCredential(owner.userId, OLD_PASSWORD);
+      const ownersToken = await storeLink(owner.userId, "reset");
+
+      await setPassword(member.userId, await newHash(), member.userId);
+
+      expect(await linkRows(owner.userId)).toEqual({ reset: { consumedAt: null, live: true } });
+      await expect(setupTokenOwner(ownersToken)).resolves.toBe(owner.userId);
+      expect((await useLink(ownersToken)).status).toBe(200);
+    } finally {
+      await fixture.cleanup();
+    }
+  }, 30_000);
+
+  it("a change that is refused and rolled back leaves the link live and the password as it was", async () => {
+    const fixture = await createIntegrationFixture("reset-retired-rollback");
+    try {
+      const member = await fixture.session("member");
+      await seedLocalCredential(member.userId, OLD_PASSWORD);
+      const hashBefore = await storedHash(member.userId);
+      const token = await storeLink(member.userId, "reset");
+      const noSuchActor = "00000000-0000-4000-8000-000000000000";
+
+      /* The change's own audit row names an actor that does not exist, so the transaction fails at its last step, after the password and any link retirement were written. */
+      await expect(setPassword(member.userId, await newHash(), noSuchActor)).rejects.toThrow();
+
+      expect(await storedHash(member.userId)).toBe(hashBefore);
+      expect(await linkRows(member.userId)).toEqual({ reset: { consumedAt: null, live: true } });
+      await expect(setupTokenOwner(token)).resolves.toBe(member.userId);
+    } finally {
+      await fixture.cleanup();
+    }
+  }, 30_000);
+});
