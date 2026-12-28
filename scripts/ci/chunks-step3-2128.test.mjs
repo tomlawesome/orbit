@@ -27,7 +27,7 @@ import { evidenceSlug, run as lookup } from "./reuse-lookup.mjs";
  */
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, "../..");
-const PIN = "7392eef3ae8e613e642aa42b60f7de07bfbb7a74";
+const PIN = "c89ae490e70c1bcece719aefd8714dbdbdfeb9aa";
 const TEMPLATE_FILE = "scripts/chunks/ci-template.yml";
 
 // Quoted job names unquoted, as the shared readers expect them.
@@ -617,6 +617,62 @@ describe("23: no tool version is read from the repository; the pins are covered 
     const users = [...jobBlocksOf].filter(([, block]) => /^ {4}CHUNK_COSIGN: "true"$/mu.test(block)).map(([name]) => name);
     expect(users.length).toBeGreaterThan(0);
     for (const name of users) expect(patternsSelect(manifestChunks.get(name)?.inputs ?? [], "scripts/ci/ensure-cosign.sh"), name).toBe(true);
+  });
+});
+
+/* ---- G. #2181: max_record_age_days on every coverage chunk ----------------- */
+
+describe("#2181: every chunk that hands on coverage files has max_record_age_days, below their expire_in", () => {
+  // The coverage chunks are the ones the jobs file marks CHUNK_COVERAGE "true": the same marking
+  // scripts/ci/chunk-coverage-blobs.sh reads, so no list is copied here.
+  const coverageJobs = [...jobBlocksOf].filter(([name, block]) => name.startsWith("test:") && /^ {4}CHUNK_COVERAGE: "true"$/mu.test(block));
+  // Each chunk's own text of the manifest, by name (a chunk starts at a two-space name line).
+  const manifest = readFileSync(join(ROOT, "ci/chunks-manifest.yml"), "utf8");
+  const chunkText = new Map();
+  let current = null;
+  for (const line of manifest.slice(manifest.search(/^chunks:/mu)).split("\n").slice(1)) {
+    const head = /^ {2}"([^"]+)":\s*$/u.exec(line);
+    if (head) {
+      current = head[1];
+      chunkText.set(current, []);
+    } else if (current) chunkText.get(current).push(line);
+  }
+  const keyOf = (name) => {
+    const hits = (chunkText.get(name) ?? []).filter((line) => /^ {4}max_record_age_days:/u.test(line));
+    return { count: hits.length, raw: hits[0]?.replace(/^ {4}max_record_age_days:\s*/u, "").replace(/\s+#.*$/u, "").trim() };
+  };
+
+  it("there are coverage chunks to hold (the set is read from the jobs file, 18 today)", () => {
+    expect(coverageJobs.length).toBe(18);
+    for (const [name] of coverageJobs) expect(chunkText.has(name), `${name} is in the manifest`).toBe(true);
+  });
+
+  it("each coverage chunk sets it once, as a whole number from 1 to 29", () => {
+    const bad = [];
+    for (const [name] of coverageJobs) {
+      const { count, raw } = keyOf(name);
+      if (count !== 1 || !/^[0-9]+$/u.test(raw ?? "") || Number(raw) < 1 || Number(raw) > 29) bad.push(`${name}: ${count} key(s), value ${raw}`);
+    }
+    expect(bad).toEqual([]);
+  });
+
+  it("each coverage chunk's value is below the days its job keeps the files (expire_in)", () => {
+    for (const [name, block] of coverageJobs) {
+      const days = Number(/^ {4}expire_in: (\d+) days$/mu.exec(block)?.[1]);
+      expect(days, `${name} expire_in`).toBe(30);
+      expect(Number(keyOf(name).raw), name).toBeLessThan(days);
+    }
+  });
+
+  it("the key is not copied onto chunks that hand on no coverage (an integration chunk is not a coverage chunk)", () => {
+    const names = new Set(coverageJobs.map(([name]) => name));
+    const integration = [...chunkText.keys()].filter((name) => name.startsWith("test:integration:") && !names.has(name));
+    expect(integration.length).toBeGreaterThan(0);
+    for (const name of integration) expect(keyOf(name).count, name).toBe(0);
+  });
+
+  it("the jobs file carries no max_record_age_days: it feeds no chunk's record", () => {
+    expect(jobsText).not.toContain("max_record_age_days");
   });
 });
 

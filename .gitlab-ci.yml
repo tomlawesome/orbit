@@ -81,7 +81,7 @@ include:
   # agent-infra's; what is Orbit's is set at the two jobs below. The jobs file
   # includes the same file: `chunks_inputs_check` fails when the commits differ.
   - project: ai/agent-infra
-    ref: 7392eef3ae8e613e642aa42b60f7de07bfbb7a74
+    ref: c89ae490e70c1bcece719aefd8714dbdbdfeb9aa
     file: scripts/chunks/ci-template.yml
   # The shared release-record check (#2160, ai/agent-infra#261): its
   # `release-record` job judges the signed record of a promotion's version
