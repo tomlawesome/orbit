@@ -119,13 +119,18 @@ describe("the repository's ci/chunks-jobs.yml (#1741)", () => {
     for (const name of integration) expect(laneOf(blocks, name), name).toEqual(["light"]);
   });
 
-  it(".chunk_node_light extends .chunk_node and sets only `tags: [light]`", () => {
+  it(".chunk_node_light extends .chunk_node and sets only extends, tags and the worker cap 3", () => {
     const block = blocks.get(".chunk_node_light");
     expect(block, ".chunk_node_light").toBeDefined();
     expect(extendsOf(block)).toEqual([".chunk_node"]);
     expect(ownTags(block)).toEqual(["light"]);
     const keys = block.split("\n").filter((l) => /^ {2}[A-Za-z_]+:/u.test(l)).map((l) => /^ {2}([A-Za-z_]+):/u.exec(l)[1]);
-    expect(keys.sort()).toEqual(["extends", "tags"]);
+    expect(keys.sort()).toEqual(["extends", "tags", "variables"]);
+    // The variables hold the cap and nothing else: "3" here, "4" for everything else in the file's top-level variables.
+    const vars = (/^ {2}variables:\n((?: {4}\S.*\n?)+)/mu.exec(block)?.[1] ?? "").split("\n").filter(Boolean);
+    expect(vars.map((l) => l.trim())).toEqual(['CHUNK_TEST_WORKERS: "3"']);
+    const top = (/^variables:\n((?: {2}\S.*\n?)+)/mu.exec(REAL_JOBS)?.[1] ?? "").split("\n");
+    expect(top.filter((l) => /^ {2}CHUNK_TEST_WORKERS:/u.test(l)).map((l) => l.trim())).toEqual(['CHUNK_TEST_WORKERS: "4"']);
     // .chunk_node itself still puts nothing on a runner: it takes the base's `big`.
     expect(ownTags(blocks.get(".chunk_node"))).toBeNull();
     expect(laneOf(blocks, ".chunk_node")).toEqual(["big"]);
@@ -137,6 +142,7 @@ describe("the repository's ci/chunks-jobs.yml (#1741)", () => {
       expect(block, name).toContain("- *chunk_node_run");
       expect(block, name).toMatch(/CHUNK_COVERAGE: "(true|false)"/u);
       expect(block, name).toMatch(/CHUNK_COSIGN: "(true|false)"/u);
+      expect(block, `${name} sets the worker cap itself`).not.toContain("CHUNK_TEST_WORKERS");
       for (const key of ["tags", "image", "timeout", "retry", "parallel", "services"]) {
         expect(block, `${name} sets ${key}`).not.toMatch(new RegExp(`^ {2}${key}:`, "mu"));
       }
