@@ -19,7 +19,7 @@ export const READY_WORDS = "your address is ready · check the address you send 
 export const ARMED_WORDS = "your old address keeps collecting for 14 days, so mail already on its way still arrives";
 export const NOTHING_YET = "nothing yet · forward one to try";
 /* #1810 W-R1: the relay read failed. Said in place of the tab's parts, with its own `try again`. */
-export const RELAY_NOT_READ = "Orbit couldn't read your relay — reload to try again";
+export const RELAY_NOT_READ = "Orbit couldn't read your relay";
 const UNCHECKED = "no checked sending address";
 
 /**
@@ -45,4 +45,14 @@ export function relayShape(relay) {
   if (!usable) return { unavailable, mailbox, usable, unset, status: relay.status, tone: "warm", dish: "still" };
   const on = /listen|connect/iu.test(relay.status) && !/not listening/iu.test(relay.status);
   return { unavailable, mailbox, usable, unset, status: relay.status, tone: on ? "on" : "warm", dish: on ? "" : "still" };
+}
+
+/**
+ * The Inbox's relay line (#1990 H/W-R2), the desk and the phone alike: the
+ * tone and the dish as Settings draws them, and the state in words.
+ * @param {Parameters<typeof relayShape>[0]} relay
+ */
+export function relayLine(relay) {
+  const { unavailable, status, tone, dish } = relayShape(relay);
+  return { tone, dish, words: unavailable ? RELAY_NOT_READ : status };
 }

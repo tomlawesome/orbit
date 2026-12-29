@@ -8,7 +8,7 @@
  * `runImapReceiptCycle` runs once against a stubbed nodemailer transport.
  * Only nodemailer's `createTransport` is stood in for.
  */
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db";
 import { imapIngestionMessages, imapNotificationDeliveries } from "@/db/schema";
@@ -121,5 +121,58 @@ describe("one forwarded email sends the member one notice for the same news (#20
     expect(review.text).not.toBe(receipt.text);
     expect(review.subject).toMatch(/review/i);
     expect(receipt.subject).not.toMatch(/review/i);
+  });
+});
+
+/*
+ * #1990 (G/A-R2): the receipt's close is one transaction: the read of the
+ * message's status, the delivery's close and the message's
+ * `receiptStatus = "cancelled"` change together or not at all. The second write is
+ * made to fail with a trigger that refuses that one update, so no seam in the
+ * worker is needed. The delivery must then still be `processing` with its lease, so
+ * the next cycle retries it. Needs a real database: not run when written.
+ */
+describe("a receipt superseded by the review is closed in one transaction (#1990)", () => {
+  const TRIGGER = "orbit_test_refuse_receipt_cancel_1990";
+
+  async function refuseCancelledReceiptStatus(): Promise<void> {
+    await getDb().execute(sql.raw(`create or replace function ${TRIGGER}() returns trigger language plpgsql as $$ begin raise exception 'test: receipt_status cancelled refused'; end $$`));
+    await getDb().execute(sql.raw(`create trigger ${TRIGGER} before update on imap_ingestion_messages for each row when (new.receipt_status = 'cancelled') execute function ${TRIGGER}()`));
+  }
+  async function allowAgain(): Promise<void> {
+    await getDb().execute(sql.raw(`drop trigger if exists ${TRIGGER} on imap_ingestion_messages`));
+    await getDb().execute(sql.raw(`drop function if exists ${TRIGGER}()`));
+  }
+  afterEach(allowAgain);
+
+  it("leaves the delivery processing with its lease when the message's status write fails, so the next cycle retries it", async () => {
+    const messageId = await seedMessage("pending_review", 2090);
+    await refuseCancelledReceiptStatus();
+
+    await runImapReceiptCycle().catch(() => undefined);
+
+    const receipts = await getDb().select({ status: imapNotificationDeliveries.status, leaseToken: imapNotificationDeliveries.leaseToken })
+      .from(imapNotificationDeliveries)
+      .where(and(eq(imapNotificationDeliveries.messageId, messageId), eq(imapNotificationDeliveries.kind, "receipt")));
+    expect(receipts).toHaveLength(1);
+    expect(receipts[0].status).toBe("processing");
+    expect(receipts[0].leaseToken).not.toBeNull();
+    const [message] = await getDb().select({ receiptStatus: imapIngestionMessages.receiptStatus }).from(imapIngestionMessages)
+      .where(eq(imapIngestionMessages.id, messageId));
+    expect(message.receiptStatus).not.toBe("cancelled");
+  });
+
+  it("closes both rows together when nothing fails (control)", async () => {
+    const messageId = await seedMessage("pending_review", 2091);
+
+    await runImapReceiptCycle();
+
+    const receipts = await getDb().select({ status: imapNotificationDeliveries.status })
+      .from(imapNotificationDeliveries)
+      .where(and(eq(imapNotificationDeliveries.messageId, messageId), eq(imapNotificationDeliveries.kind, "receipt")));
+    expect(receipts.map((row) => row.status)).toEqual(["cancelled"]);
+    const [message] = await getDb().select({ receiptStatus: imapIngestionMessages.receiptStatus }).from(imapIngestionMessages)
+      .where(eq(imapIngestionMessages.id, messageId));
+    expect(message.receiptStatus).toBe("cancelled");
   });
 });

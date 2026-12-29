@@ -1,7 +1,6 @@
 import { ESLint } from "eslint";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -262,8 +261,8 @@ describe("a single line switched off with a written reason (spec)", () => {
 });
 
 describe("no ratchet: no suppressions and no baseline (chunk 15b)", () => {
-  function eslintCli(args) {
-    const r = spawnSync(process.execPath, [ESLINT_BIN, ...args], { cwd: ROOT, encoding: "utf8", timeout: 280_000 });
+  function eslintCli(args, input) {
+    const r = spawnSync(process.execPath, [ESLINT_BIN, ...args], { cwd: ROOT, encoding: "utf8", timeout: 280_000, input });
     return { status: r.status, out: `${r.stdout}${r.stderr}` };
   }
 
@@ -279,18 +278,13 @@ describe("no ratchet: no suppressions and no baseline (chunk 15b)", () => {
     }
   });
 
+  // #1990 (G/L-S5): the sample is linted from stdin under a name in a guarded folder, so no file is written into the checkout.
   it("fails on a first offender in any file, with no count to hide behind", () => {
-    const dir = mkdtempSync(join(tmpdir(), "wallclock-2039-"));
-    try {
-      const rel = "tests/unit/zz-wallclock-probe-2039.mjs";
-      writeFileSync(join(ROOT, rel), "export async function probe(page) {\n  await page.waitForTimeout(100);\n}\n");
-      const r = eslintCli([rel]);
-      expect(r.status).toBe(1);
-      expect(r.out).toContain("no-restricted-properties");
-    } finally {
-      rmSync(join(ROOT, "tests/unit/zz-wallclock-probe-2039.mjs"), { force: true });
-      rmSync(dir, { recursive: true, force: true });
-    }
+    const sample = "export async function probe(page) {\n  await page.waitForTimeout(100);\n}\n";
+    const r = eslintCli(["--stdin", "--stdin-filename", "tests/unit/zz-wallclock-probe-2039.mjs"], sample);
+    expect(r.status).toBe(1);
+    expect(r.out).toContain("no-restricted-properties");
+    expect(existsSync(join(ROOT, "tests/unit/zz-wallclock-probe-2039.mjs"))).toBe(false);
   }, 300_000);
 
   // The whole tree is linted by the checks job's `pnpm lint` (eslint .); this is a small fixed sample of it.

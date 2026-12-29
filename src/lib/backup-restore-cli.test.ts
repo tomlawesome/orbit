@@ -1204,6 +1204,43 @@ describe("leftover stage databases (#1316)", () => {
     expect(context.adapter.stageEvents).not.toContain(`drop:${recent}`);
     expect(context.adapter.openStageDatabases.has(recent)).toBe(true);
   });
+
+  // #1990 (E/A-F1): the migration journal's own stage database is named `..._journal` (restore-engine.ts) and is a leftover in the same way.
+  it("drops a day-old `_journal` stage database, in a full run and in --recover", () => {
+    const context = setup();
+    const staleJournal = `${staleName()}_journal`;
+    context.adapter.openStageDatabases.add(staleJournal);
+    expect(runRestore(restoreOptions(context, "journal-full")).outcome).toBe("completed");
+    expect(context.adapter.stageEvents).toContain(`drop:${staleJournal}`);
+    expect(context.adapter.openStageDatabases.has(staleJournal)).toBe(false);
+
+    const again = `orbit_restore_stage_${Date.now() - TWO_DAYS_MS}_2_journal`;
+    context.adapter.openStageDatabases.add(again);
+    runRecoverRestore({ adapter: context.adapter, paths: context.restorePaths, workDir: mkdtempSync(join(sandbox, "leftover-journal-recover-")) });
+    expect(context.adapter.stageEvents).toContain(`drop:${again}`);
+  });
+
+  it("keeps a fresh `_journal` stage database, which may belong to a restore still running", () => {
+    const context = setup();
+    const freshJournal = `${recentName()}_journal`;
+    context.adapter.openStageDatabases.add(freshJournal);
+    expect(runRestore(restoreOptions(context, "journal-fresh")).outcome).toBe("completed");
+    expect(context.adapter.stageEvents).not.toContain(`drop:${freshJournal}`);
+    expect(context.adapter.openStageDatabases.has(freshJournal)).toBe(true);
+  });
+
+  it("does not touch a stage name with any other ending, however old", () => {
+    const context = setup();
+    const other = `orbit_restore_stage_${Date.now() - TWO_DAYS_MS}_2_other`;
+    const named = "orbit_restore_stage_1_2_other";
+    context.adapter.openStageDatabases.add(other);
+    context.adapter.openStageDatabases.add(named);
+    expect(runRestore(restoreOptions(context, "journal-other")).outcome).toBe("completed");
+    expect(context.adapter.stageEvents).not.toContain(`drop:${other}`);
+    expect(context.adapter.stageEvents).not.toContain(`drop:${named}`);
+    expect(context.adapter.openStageDatabases.has(other)).toBe(true);
+    expect(context.adapter.openStageDatabases.has(named)).toBe(true);
+  });
 });
 
 describe("runExportRecoveryBundle (export-recovery-bundle.sh's orchestration)", { timeout: 20_000 }, () => {

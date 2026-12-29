@@ -77,6 +77,7 @@ export const signedOutToo = (state, provider, view) =>
 export function removeNow(state, provider) {
   return removeProviderLinks(provider, state.password, {
     card: state.card,
+    actorHasPassword: state.links?.viewerHasPassword,
     cleared: () => { state.password = ""; },
     refused: () => { state.refusal = provider.issuer; state.password = ""; },
     landed: (answer) => {

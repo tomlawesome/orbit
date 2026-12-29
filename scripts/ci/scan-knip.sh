@@ -16,7 +16,7 @@
 #   `docker build` (COPY only, no RUN), so the root filesystem holding them is
 #   read-only. Not a bind mount: under the dind service the daemon cannot see
 #   the job's workspace, and a bind mount of it comes up empty;
-#   every writable place a --tmpfs with a size cap (/tmp, HOME and the two
+#   every writable place a --tmpfs with a size cap (/tmp, HOME and the three
 #   below) and no volumes of any kind, so nothing knip runs can fill the
 #   runner's disk;
 #   `svelte-kit sync` run inside the container, never in the job (it loads

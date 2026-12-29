@@ -134,8 +134,9 @@
     value: null, choices: [], days: entry.reminderDays, due: entry.dueDate || null, today: todayIso(),
   });
   /* A 0 is "on the day" (#2102): it is never "0d before". The days of 1 and up
-     read first, then "before", then "on the day" last. */
-  const remindAhead = $derived(entry.reminderDays.filter((d) => d > 0));
+     read first, then "before", then "on the day" last. A day held twice is
+     drawn once (#1990). */
+  const remindAhead = $derived([...new Set(entry.reminderDays)].filter((d) => d > 0));
   const remindOnDay = $derived(entry.reminderDays.includes(0));
   const remindWords = $derived(entry.reminderDays.length ? remindAhead.map((d) => `${d}d`) : ["none"]);
   const remindLabel = $derived(

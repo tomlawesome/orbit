@@ -211,17 +211,20 @@ describe("install.sh --update: room for the backup, short or ample room for a ro
 });
 
 describe("install.sh --update: the sizes line is missing or unreadable (#1986)", () => {
-  it("absent: the update stops as 'database not running', before anything changes", () => {
+  it("absent though the database answered (#1990): the update stops as not measured, never as 'database not running', before anything changes", () => {
     const { targetDir, marker } = installed();
     const before = targetEntries(targetDir);
     const result = update(targetDir, ["--plain", "--update"], { FAKE_MEASURE_STDOUT: "update-measure: database\n", FAKE_FREE_BYTES: String(4096 * MIB) });
-    expect(result.status).not.toBe(0);
-    expect(result.stderr).toContain(NOT_RUNNING);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(NOT_MEASURED);
+    expect(result.stderr).not.toContain("not running");
+    expect(refusalEvents(result.stdout)).toHaveLength(1);
+    expect(existsSync(join(targetDir, "backups")), "no backup folder").toBe(false);
     expect(result.stderr).not.toContain("Not enough room");
     expectNothingChanged(result, targetDir, before, marker);
   });
 
-  it("absent because the database did not answer its health check: also stops with the same words (today it goes on)", () => {
+  it("absent because the database did not answer its health check: stops as 'database not running' (today it goes on)", () => {
     const { targetDir, marker } = installed();
     const before = targetEntries(targetDir);
     const result = update(targetDir, ["--plain", "--update"], { FAKE_PROBE_FAIL: "orbit-db", FAKE_FREE_BYTES: String(4096 * MIB) });

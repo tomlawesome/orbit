@@ -200,3 +200,11 @@ decisions 70a and 71a.
 - Key rotation: new pair, replace the files on the runner host, commit new
   `cosign.pub`; old attestations become unverifiable, so anything
   unpublished revalidates.
+
+## Note, 2026-12-24 (#2152)
+
+The seven-day limit is for validation evidence and publication. The 18 upgrade
+cell jobs are the exception: a pass of theirs has no age limit, because with
+the same key nothing has changed. See
+[ADR-0053](0053-upgrade-cells-stand-on-earlier-pass.md). Seven days stands for
+everything else.

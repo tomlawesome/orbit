@@ -20,9 +20,11 @@
 #
 # The tested commit (#1640): the merge request's Merge button leaves `main` at
 # a merge commit, a commit GitLab never built an image for. So the commit
-# promoted is main's head when `:sha-<main head>` exists, else the merged-in
-# (second) parent of a two-parent main head whose `:sha-<parent>` exists and
-# whose tree is identical to main's -- the merge added nothing the tested
+# promoted is main's head when `:sha-<main head>` exists. Otherwise the walk
+# follows merged-in (second) parents from main's head, at most 3 hops and only
+# through two-parent merges, to the first whose `:sha-<parent>` exists: after a
+# hotfix (#2066) the first of them can itself be a merge with no image. Every
+# commit on the way must have main's tree -- the merges added nothing the tested
 # commit did not already have. Anything else is refused. The digest, the
 # evidence check and the GitLab tag all use that tested commit, and the tag
 # message records the branch it was tested on for release-on-tag.yml.
@@ -388,7 +390,7 @@ if [[ "${ORBIT_PROMOTE_SKIP_UPDATE_PATH:-}" != "1" || -n "${ORBIT_RELEASE_MANIFE
   manifest_dir=""
   if [[ -z "${ORBIT_RELEASE_MANIFEST:-}" ]]; then
     # Found through the tested commit's own pipelines, never by branch: a hotfix
-    # branch is deleted when it merges (#2066), and the newest pipeline on
+    # branch may be deleted when it merges (#2066), and the newest pipeline on
     # `preview` has no manifest after an empty back-merge (#2127). The shared
     # helper (scripts/ci/fetch-tested-manifest.sh) writes the manifest (from
     # record_image) and its .sig (from the same pipeline's sign_evidence),

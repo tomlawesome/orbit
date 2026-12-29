@@ -24,6 +24,7 @@
   import { prefersReducedMotion } from "$lib/motion.js";
   import { T_CLASS } from "$lib/data/bands.js";
   import { createReceiptActs } from "./acts.js";
+  import { relayLine } from "../settings/relay-shape.js";
 
   /**
    * THE INBOX ON A PHONE (#1120, proposal §2.6). Server-rendered beside the
@@ -99,6 +100,7 @@
     }
   });
   const toggleRelay = () => { relayOpen = !relayOpen; };
+  const relayState = $derived.by(() => (view ? relayLine(view.relay) : null));
 
   /* ---- acts ------------------------------------------------------------
      The decision itself is acts.js's, the desk's too: here, where the busy
@@ -230,7 +232,7 @@
         <h1 class="p-title">Inbox</h1>
         <!-- The relay's dish (§1.10: art that survives whole stays), the
              inbox's own mark: it listens while the relay does. -->
-        <div class="pki-dish" class:quiet={!view} aria-hidden="true"><span></span><span></span><span></span><i></i></div>
+        <div class="pki-dish {relayState?.dish ?? ''}" class:quiet={!view} aria-hidden="true"><span></span><span></span><span></span><i></i></div>
       </div>
     </header>
 
@@ -248,13 +250,13 @@
           <div class="pki-relay-line">
             <button type="button" class="pki-relay-copy" disabled={!addressUsable(view.relay.address)} onclick={() => view && copyRelayAddress(view.relay.address)}
                     aria-label={relayAddressLabel(view.relay.address)}><span class="pki-relay-addr">{view.relay.address}</span><small aria-hidden="true">{addressUsable(view.relay.address) ? "copy" : ""}</small></button>
-            <p class="pki-live pki-state"><i aria-hidden="true"></i><span class="ok">{view.relay.status.replace(/^connected · /u, "")}{#if view.lastCaught}<span class="sep" aria-hidden="true">&nbsp;·&nbsp;</span>{/if}</span>{#if view.lastCaught}<span class="nb">last caught {ago(view.lastCaught, view.now)}</span>{/if}</p>
+            <p class="pki-live pki-state" data-tone={relayState?.tone}><i aria-hidden="true"></i><span class={relayState?.tone === "on" ? "ok" : "said"}>{relayState?.words.replace(/^connected · /u, "")}{#if view.lastCaught}<span class="sep" aria-hidden="true">&nbsp;·&nbsp;</span>{/if}</span>{#if view.lastCaught}<span class="nb">last caught {ago(view.lastCaught, view.now)}</span>{/if}</p>
           </div>
         {/if}
         <div class="pki-relay-drawer" class:open={relayOpen} id="pki-relay-drawer"><div class="pki-relay-in" inert={!relayOpen}>
           <div class="p-card proposed pki-relaycard">
             <p class="pki-alias">{view.relay.address}</p>
-            <p class="pki-live"><span class="ok pki-line">{view.relay.status}</span>{#if view.lastCaught}<span class="pki-line">last caught {ago(view.lastCaught, view.now)}</span>{/if}</p>
+            <p class="pki-live" data-tone={relayState?.tone}><span class="{relayState?.tone === "on" ? "ok" : "said"} pki-line">{relayState?.words}</span>{#if view.lastCaught}<span class="pki-line">last caught {ago(view.lastCaught, view.now)}</span>{/if}</p>
             <a class="p-pill act-accent wide" href={`${resolve("/settings")}#mail`}>open the relay →</a>
           </div>
         </div></div>
@@ -266,7 +268,7 @@
           <h2 class="p-caps pki-lanehead" id="pki-review-h">
             <span class="p-body sug" aria-hidden="true"></span>for your review
           </h2>
-          <p class="pki-empty-slot">the dish is listening — nothing waiting · forward a document to your relay address and it lands here</p>
+          <p class="pki-empty-slot">{relayState?.tone === "on" ? "the dish is listening — nothing waiting · forward a document to your relay address and it lands here" : "nothing waiting"}</p>
         </section>
       {/if}
 
@@ -397,6 +399,10 @@
   .pki-dish span:nth-child(2){animation-delay:1s}
   .pki-dish span:nth-child(3){animation-delay:2s}
   .pki-dish.quiet span{animation:none}
+  /* #1990: the desk's tones. Still: a steady warm dot. Off: a hollow dim one. Neither has rings. */
+  .pki-dish.still i{background:var(--warm)}
+  .pki-dish.off i{background:none;border:1px solid var(--ink-quiet)}
+  .pki-dish.still span,.pki-dish.off span{display:none}
   @keyframes pki-signal{from{opacity:.7;transform:scale(.3)}to{opacity:0;transform:scale(1.4)}}
 
   /* LANES (§2.6): stacked in priority order, each head carrying its mark,
@@ -447,6 +453,7 @@
     font:500 var(--p-type-meta)/1.4 var(--mono);color:var(--accent-text);overflow-wrap:anywhere;text-align:center}
   .pki-live{margin:8px 0 16px;text-align:center;font:var(--p-type-meta)/1.4 var(--mono);color:var(--ink-quiet)}
   .pki-live .ok{color:var(--ok-text);white-space:nowrap}
+  .pki-live[data-tone=warm] .said{color:var(--warm-text)}
   .pki-live .nb{white-space:nowrap}
   .pki-live .sep{color:var(--ink-quiet)}
   .pki-live .pki-line{display:block}
@@ -455,6 +462,8 @@
     font:var(--p-type-meta)/1.5 var(--mono);color:var(--ink-quiet)}
   .pki-state{display:flex;flex-wrap:wrap;align-items:center;gap:0}
   .pki-state i{width:6px;height:6px;margin-right:7px;border-radius:50%;background:var(--ok)}
+  .pki-state[data-tone=warm] i{background:var(--warm)}
+  .pki-state[data-tone=quiet] i{box-sizing:border-box;background:none;border:1px solid var(--ink-quiet)}
   .pki-hint{margin:8px 0 0 calc(var(--p-row-mark) + var(--p-row-gap))}
 
   .pki-foot{margin:28px 0 0;text-align:center;font:var(--p-type-meta)/1.7 var(--mono);color:var(--ink-quiet)}

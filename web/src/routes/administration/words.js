@@ -64,11 +64,11 @@ export function setupWords(error, hasPassword = true) {
 /**
  * A refused address change (#1869) in its own words: nothing is created by
  * one, so a wrong password says the address was not changed.
- * @param {unknown} error
+ * @param {unknown} error @param {boolean} [hasPassword]
  */
-export function addressWords(error) {
+export function addressWords(error, hasPassword = true) {
   const code = /** @type {{ code?: string }} */ (error)?.code;
-  if (code === "recent_authentication_required") return "that isn't your current password — the address was not changed";
+  if (code === "recent_authentication_required") return hasPassword ? "that isn't your current password — the address was not changed" : wordsOf(error);
   if (code === "address_confirmation_required") return "press set again to confirm your own address — the address was not changed";
   return setupWords(error);
 }
@@ -76,11 +76,11 @@ export function addressWords(error) {
 /**
  * A refused change of administrator access (#1633) in its own words: nothing
  * is created by one, so a wrong password says nothing was changed.
- * @param {unknown} error
+ * @param {unknown} error @param {boolean} [hasPassword]
  */
-export function adminAccessWords(error) {
+export function adminAccessWords(error, hasPassword = true) {
   const code = /** @type {{ code?: string }} */ (error)?.code;
-  if (code === "recent_authentication_required") return "that isn't your current password — nothing was changed";
+  if (code === "recent_authentication_required") return hasPassword ? "that isn't your current password — nothing was changed" : wordsOf(error);
   return setupWords(error);
 }
 
@@ -500,10 +500,10 @@ export function notMailedWords(reason) {
           : "the message could not be sent";
 }
 
-/** What a refused removal means here, from the bounded code. @param {unknown} error */
-export function removalWords(error) {
+/** What a refused removal means here, from the bounded code. @param {unknown} error @param {boolean} [hasPassword] */
+export function removalWords(error, hasPassword = true) {
   const code = /** @type {{ code?: string }} */ (error)?.code;
-  if (code === "recent_authentication_required") return "that isn't your current password — nothing was removed";
+  if (code === "recent_authentication_required") return hasPassword ? "that isn't your current password — nothing was removed" : wordsOf(error);
   if (code === "too_many_attempts") return "too many attempts at once; try again shortly";
   return wordsOf(error);
 }

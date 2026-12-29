@@ -360,22 +360,28 @@ export async function cancelDisabledImapNotificationForTests(id: string, leaseTo
   return cancelDisabledNotification(id, leaseToken, delivery?.disabledAt, now);
 }
 
-/** #2081: closes a claimed receipt unsent when its message is already pending review. */
+/**
+ * #2081: closes a claimed receipt unsent when its message is already pending
+ * review. One transaction, so both rows change or neither (#1990); the message
+ * is locked first, as every other writer that goes on from it does.
+ */
 async function closeReceiptSupersededByReview(id: string, leaseToken: string, messageId: string, now: Date): Promise<boolean> {
-  const [message] = await getDb().select({ status: imapIngestionMessages.status }).from(imapIngestionMessages)
-    .where(eq(imapIngestionMessages.id, messageId));
-  if (message?.status !== "pending_review") return false;
-  const [closed] = await getDb().update(imapNotificationDeliveries).set({
-    status: "cancelled", lockedAt: null, leaseToken: null, failureCode: null, updatedAt: now,
-  }).where(and(
-    eq(imapNotificationDeliveries.id, id),
-    eq(imapNotificationDeliveries.status, "processing"),
-    eq(imapNotificationDeliveries.leaseToken, leaseToken),
-  )).returning({ id: imapNotificationDeliveries.id });
-  if (!closed) return false;
-  await getDb().update(imapIngestionMessages).set({ receiptStatus: "cancelled", updatedAt: now })
-    .where(eq(imapIngestionMessages.id, messageId));
-  return true;
+  return getDb().transaction(async (transaction) => {
+    const [message] = await transaction.select({ status: imapIngestionMessages.status }).from(imapIngestionMessages)
+      .where(eq(imapIngestionMessages.id, messageId)).for("update");
+    if (message?.status !== "pending_review") return false;
+    const [closed] = await transaction.update(imapNotificationDeliveries).set({
+      status: "cancelled", lockedAt: null, leaseToken: null, failureCode: null, updatedAt: now,
+    }).where(and(
+      eq(imapNotificationDeliveries.id, id),
+      eq(imapNotificationDeliveries.status, "processing"),
+      eq(imapNotificationDeliveries.leaseToken, leaseToken),
+    )).returning({ id: imapNotificationDeliveries.id });
+    if (!closed) return false;
+    await transaction.update(imapIngestionMessages).set({ receiptStatus: "cancelled", updatedAt: now })
+      .where(eq(imapIngestionMessages.id, messageId));
+    return true;
+  });
 }
 
 /** Sends only leased, content-free receipt/review-ready operations. */
@@ -430,7 +436,24 @@ export async function runImapReceiptCycle(): Promise<void> {
         /* #2081: a receipt would go out when the review notice is due too.
            Say it once: close the receipt row unsent and let the review
            notice carry the news. */
-        if (delivery.kind === "receipt" && await closeReceiptSupersededByReview(delivery.id, leaseToken, delivery.messageId, now)) continue;
+        if (delivery.kind === "receipt") {
+          let superseded: boolean;
+          try {
+            superseded = await closeReceiptSupersededByReview(delivery.id, leaseToken, delivery.messageId, now);
+          } catch {
+            /* A failed close is not a failed send (#1990): nothing changed, so
+               the delivery keeps its lease and is claimed again once that expires. */
+            log.error({
+              event: "imap.receipt",
+              state: "retrying",
+              reason: "worker_cycle_failed",
+              action: "inspect_admin_diagnostics",
+              impact: "mail_delivery_delayed",
+            });
+            continue;
+          }
+          if (superseded) continue;
+        }
         const notification = buildImapNotification(delivery.kind, reviewUrl);
         await transporter.sendMail({ from: config.smtpFrom, to: recipient, ...notification });
         await markNotificationSent(delivery.id, leaseToken, now);

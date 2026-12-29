@@ -155,7 +155,6 @@ exit 1`,
     HOME: root,
     CALLS: calls,
     SLOT: "latest-3",
-    ORBIT_UPGRADE_MATRIX: "true",
     ORBIT_UPGRADE_SINCE: STOP,
     ORBIT_UPGRADE_SLOT_LATEST_1: STOP,
     ORBIT_UPGRADE_SLOT_LATEST_2: "v0.3.9",
@@ -339,5 +338,45 @@ exit 1`,
     } finally {
       rmSync(generated, { force: true });
     }
+  });
+});
+
+/*
+ * #2152 part 1: a pass is reused, so in CI the test overrides are refused: a
+ * pipeline started with one could print PASS without testing anything. Chosen
+ * here: FAIL with assertion=test-override-refused, naming the variable, before
+ * any step. curl fails in these worlds so that nothing reaches a real port.
+ */
+describe("upgrade-cell-rollback.sh: test overrides are refused in CI (#2152)", () => {
+  const OVERRIDES = [
+    "UPGRADE_CELL_OLD_INSTALLER", "UPGRADE_CELL_NEW_INSTALLER", "UPGRADE_CELL_SEED", "UPGRADE_CELL_SHAPES_DIR", "UPGRADE_CELL_OLD_TREE",
+    "UPGRADE_CELL_TARGET", "UPGRADE_CELL_STOP_INSTALLER", "UPGRADE_CELL_STOP_TREE", "UPGRADE_CELL_SKIP_REGISTRY",
+  ];
+  // A CI world with only the named override set.
+  const ciRun = (names, extra = {}) => {
+    const w = buildWorld();
+    exe(join(w.root, "bin", "curl"), "exit 1");
+    const none = Object.fromEntries(OVERRIDES.map((name) => [name, undefined]));
+    const some = Object.fromEntries(names.map((name) => [name, w.env[name] ?? join(w.root, "stop")]));
+    return { w, r: runCell(w, { ...none, ...some, CI: "true", CI_PROJECT_DIR: w.work, RUNNER_TEMP: w.root, ...extra }) };
+  };
+
+  it.each(OVERRIDES)("refuses %s, running nothing", (name) => {
+    const { w, r } = ciRun([name]);
+    expect(r.status, r.all).toBe(1);
+    expect(r.last).toMatch(/^upgrade-cell FAIL version=\S+ shape=rollback step=\S+ assertion=test-override-refused detail="[^"\n]*"$/);
+    expect(r.last).toContain(name);
+    expect(callLog(w).filter((l) => !l.startsWith("docker compose"))).toEqual([]);
+  });
+
+  it("does not refuse a CI job that sets none of them", () => {
+    const { r } = ciRun([]);
+    expect(r.last).toMatch(/^upgrade-cell FAIL /); // the stand-in docker cannot load an image
+    expect(r.all).not.toContain("test-override-refused");
+  });
+
+  it("does not skip for ORBIT_UPGRADE_MATRIX=false", () => {
+    const r = runCell(buildWorld(), { SLOT: "latest-1", ORBIT_UPGRADE_SLOT_LATEST_1: "v0.3.4", ORBIT_UPGRADE_MATRIX: "false" });
+    expect(r.last).toMatch(/^upgrade-cell PASS /);
   });
 });

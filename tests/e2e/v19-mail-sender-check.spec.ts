@@ -101,6 +101,15 @@ async function seedHousehold(page: Page) {
   }
 }
 
+/** Opens Settings > Mail and waits for the five reads the screen is drawn from:
+ *  until all are back it shows only its heading (`readSettingsScreen`). */
+async function openMailSettings(page: Page) {
+  const reads = ["/api/workspace", "/api/auth/session", "/api/imap-inbox", "/api/settings/mail-relay", "/api/settings/reminders"].map(
+    (path) => page.waitForResponse((response) => new URL(response.url()).pathname === path),
+  );
+  await Promise.all([page.goto("/settings#mail"), ...reads]);
+}
+
 test.afterAll(async ({ browser }) => {
   if (!seeded) return;
   const context = await browser.newContext({ ignoreHTTPSErrors: true });
@@ -123,7 +132,7 @@ test("a member sends the check email from the settings mail screen, opens the li
   const address = workerEmail(role);
   const mark = await newestSenderCheckUid(address);
 
-  await page.goto("/settings#mail");
+  await openMailSettings(page);
   const senderRow = page.locator(".kv, .rl-field").filter({ visible: true }).filter({ hasText: "sender check" });
   await expect(page.locator(".kv, .rl-field").filter({ visible: true }).filter({ hasText: "sending from" })).toContainText(address);
   await expect(senderRow).toContainText("not yet checked");
@@ -174,7 +183,7 @@ test("the mail settings page shows no relay footer note (#1649)", async ({ page,
   await signInAs(page, "member");
   await seedHousehold(page);
 
-  await page.goto("/settings#mail");
+  await openMailSettings(page);
   await expect(page.getByRole("tab", { name: "your relay", exact: true })).toHaveAttribute("aria-selected", "true");
   // The panel has drawn its mailbox: the status row, which every state with an
   // address carries ("last received" waits for a checked sender, #1509 mock-up,

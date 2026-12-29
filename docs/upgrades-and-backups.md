@@ -22,7 +22,9 @@ pictures Orbit keeps for them (#1433). A backup taken while pages were still
 being drawn restores cleanly: Orbit draws any missing picture again.
 
 - Orbit is stopped while the backup runs, so the copy is of one moment in time,
-  and is started again afterwards.
+  and is started again afterwards. With `ORBIT_BACKUP_KEEP_STOPPED=1` it is
+  not started again: the update sets this for the backup of a fresh install
+  over an unfinished update (below), which starts Orbit itself.
 - To keep backups somewhere else, set `ORBIT_BACKUP_DIR` to that directory
   when you run the script. If you set it, set it the same way for every
   backup, restore, `--recover` and `--finish`: a restore keeps its recovery
@@ -136,6 +138,8 @@ backup or its check fails, the update stops there and is not applied, and
 Orbit is started again. If Orbit's database is not running, the update
 cannot take the backup and stops before anything changes:
 `Orbit installer: Orbit's database is not running, so the update cannot take its backup. Start Orbit from this folder (or run Repair), then run the update again.`
+An update that carries on an earlier one is different: it starts the
+database itself (below).
 When the update has finished it names the backup:
 `The backup taken before this update is /srv/orbit/backups/orbit-20261127-101500.tar. Keep it until you are sure the new version is right; it is an ordinary Orbit backup.`
 The backup holds the data; your settings and secrets are kept separately,
@@ -198,10 +202,39 @@ question, also for a stop; it has one meaning wherever it is set: the
 installer may restore a backup an earlier run took. If the rollback itself cannot finish, see
 [Go back after a failed update](#go-back-after-a-failed-update).
 
+**If the old version does not start.** Sometimes the old version is put back
+whole, files and data, but then does not start. The update is then finished
+with: Orbit is left stopped, and the last lines say so and point to Repair:
+
+```text
+Orbit installer: the update to v0.3.11 failed: Orbit did not report ready within 300 s.
+Orbit installer: the previous version, v0.3.9, is back in this folder with your settings and data as they were before the update (data restored from /srv/orbit/backups/orbit-20261127-101500.tar), but it is not running: the previous version did not report ready within 300 s.
+Orbit installer: Orbit is stopped. Files: the previous version's. Containers: stopped, except the database. Data: restored from /srv/orbit/backups/orbit-20261127-101500.tar.
+Orbit installer: nothing is left for the update to finish. To see why Orbit is not starting, and to start it, run Repair in a terminal, from this folder:
+Orbit installer:   bash scripts/repair.sh --check
+```
+
+If the installer could not stop Orbit, or could not tell, the last lines say
+`but it is not ready` and `Orbit may still be running.` instead.
+
+Run Repair as the lines say: it shows why Orbit is not starting and can
+start it. You may also run the update again later: it is an ordinary update
+and starts from a fresh backup.
+
 **If it stops part-way** (a power cut, a reboot), run the update again: it
 reads the record the stopped update left and either starts afresh or carries
 that update on, with its backup as the way back (restored only after a
-yes, as above). An update stopped while it
+yes, as above). If the database is stopped, that run starts it, and
+nothing else, to carry the update on; if the database's image is no longer
+on the machine, it is pulled first. If the run then stops before it
+carries on, it stops the database again. A database that is running but does
+not answer yet, as after a power cut, is only waited for, never started or
+stopped. If the database's volume is
+missing, the run starts nothing and says so: keep the backup it names. If a
+restore of your data did not finish, it starts nothing and names the restore
+command to run first. Reading a large backup to check it can take a few
+minutes; the run says so. An update
+stopped while it
 was putting the old version back is finished the same way: the next run
 finishes putting the old version back, and does not update. After an
 install or update of v0.3.10 or earlier was stopped, run the update again
@@ -222,7 +255,9 @@ Update to v0.3.4 first, then to v0.3.6.`
 
 To step through, install the release it names (pin it with its version tag,
 for example `ORBIT_VERSION=v0.3.4 ./update.sh`), check `/api/health`, then run the update
-again for the next release. Each stop repeats the check, so a long way back
+again for the next release. When the release it names cannot itself be updated
+straight to the one you are installing, the message ends `then run the update
+again from this folder: it names the next release to update to.` Each stop repeats the check, so a long way back
 takes a few steps. An install whose `.env-orbit` records an applied
 digest (`ORBIT_CONFIG_APPLIED_DIGEST`) but no `ORBIT_CONFIG_APPLIED_VERSION`, or
 is on a version that is not a stable release, is refused with a line saying so
@@ -247,14 +282,17 @@ work, so the count only ever falls. Run the update again later. If
 Orbit is locked because its household key is missing, restore the key and let
 Orbit run first. If the database is not running, the installer cannot ask,
 and the update stops before anything changes, with the line about the backup
-above: start Orbit, then run the update again.
+above: start Orbit, then run the update again. An update that carries on an
+earlier one starts a stopped database itself, or waits for a running one,
+and then asks it.
 
 ## Go back after a failed update
 
 An update that fails puts the old version back by itself (see
 [Update](#update); one that carries on an earlier run's update asks first);
 there is nothing to do by hand. You need this section
-only when that rollback could not finish. Orbit is then left stopped, and
+only when that rollback could not finish. Orbit is then left stopped (the
+lines say `Orbit may still be running.` if it could not be), and
 the installer's last lines say what could not be put back, what stands, and
 the one command to run, for example:
 
@@ -280,6 +318,14 @@ for help. The command is one of these:
 - `bash scripts/repair.sh --check`: anything else, a restore that failed or
   never ran included. Repair says what stands. You do not restore the backup
   yourself: the update restores it when you run it again.
+
+If the restore itself failed, one more line says what to do when it stops for
+the same reason every time and the backup cannot be used. The old version can
+then not be put back. Move the backup out of its folder, keep it, and run the
+update again: it offers to install the new version over this folder instead,
+and asks before it does. Until you agree to that, putting the backup back
+undoes the step. See
+[An update that can be neither carried on nor undone](#an-update-that-can-be-neither-carried-on-nor-undone).
 
 **Then run the update again.** That run finishes putting the old version
 back, and does nothing else: it does not update. If it has to restore the
@@ -308,6 +354,13 @@ version: that is a fresh update, with its own backup. If it could not
 finish this time either, it says so with the same kind of lines as above;
 follow them again.
 
+The update also records a checksum of its backup when it checks it. If the
+file has changed since, for example because the disk is failing, the update
+does not restore it. It says the backup `is no longer the file the update
+checked when it took it` and gives the way out in the section linked above.
+If you have a good copy of that backup, put it back under the same name and
+run the update again.
+
 **Do not start Orbit by hand** until the update has finished putting the
 old version back: the database may still hold what the new version wrote.
 While that is so, the deployment directory holds a folder
@@ -323,6 +376,122 @@ the server was deleted then.
 
 [Installer guarantees](installer-guarantees.md#before-and-after-an-upgrade)
 lists exactly what the installer promises around an upgrade.
+
+## An update that did not finish and cannot be carried on
+
+An update that stopped part-way is normally carried on, or put back, by the
+next run. Sometimes what it left no longer matches its record: a file was
+changed by hand, a folder was damaged, or two records stand. The update then
+changes nothing and says what does not match, for example:
+
+```text
+Orbit installer: an earlier update in this folder did not finish, and the image this folder runs is not the one its record names, so nothing was touched. The reason is recorded for Repair. Run Repair from this folder: it shows what stands and, where that is safe, offers to set the unfinished update aside.
+```
+
+It records the reason in a small file, `update-refused`, beside the record
+in `orbit-install-backups/<date and time>/`. A plan-only run records nothing
+and says so. If the reason cannot be recorded, the line says why. Make sure
+the folder can be written to, then run the update again.
+
+**What Repair offers.** Run `bash scripts/repair.sh --check` from the
+deployment directory. Repair reads that file and shows what the record says:
+its path, how far it got, the version it was going to and its backup. Where
+it is safe, it offers one action: set the unfinished update aside. It is safe
+when the files Orbit uses are one whole release and nothing it would move is
+the only copy of files the folder may still need. Repair does not offer it
+in these cases, and says why:
+
+- While the update is still running, or a restore is under way. Repair says
+  what to do, as it does for any unfinished update.
+- When a staging folder holds the previous version's files in
+  `rollback/original`. If Repair can put those files back, it plans that
+  instead. Run it, then run Repair again. Repair never puts files back while
+  an install or update may be running: it changes nothing and says to wait for
+  it to finish, or what to check if waiting does not help. If the folder is marked committed,
+  it may hold the only copy of the files the update replaced. Move it out of
+  the deployment directory by hand and keep it, then run Repair again.
+- When a staging folder is in a shape Repair does not know, or there are
+  several.
+- While any update's record cannot be read by the account that runs Repair.
+
+**A record that cannot be read.** Then the update says its record cannot be
+read by this account, and changes nothing. That update may still be running,
+so Repair holds its other actions too. Run the update as the account that
+made the record, or make that file readable by the account that runs the
+update. Then run the update again.
+
+An update that failed while putting the previous version back, and whose
+copy of the previous files is gone, is not set aside: see the next section.
+
+**Setting it aside.** Run `bash scripts/repair.sh --execute --dangerous` and
+type `aside` when asked. Repair checks the folder again first. It then moves
+the staging folder, the copy of the previous files, `resume-files` (what a
+stopped attempt to carry the update on leaves), the `update-refused` file and,
+last, the record into `orbit-install-backups/<date and time>/set-aside/`.
+Nothing in the install is deleted. Each item is renamed, never copied. If a rename fails, or
+a name in `set-aside/` is already taken, Repair stops there, names the path,
+and moves nothing back. Put that right and run Repair again: it moves what is
+left.
+
+**What to do next.** Repair then names the image the folder runs now. It names
+the version too, but only when that image is the one the update was moving to.
+It also says where the backup taken before that update is. Orbit's data may already have
+been changed by the newer version, and the record cannot tell. Run the update
+again from this folder. It starts fresh, takes its own backup, and either
+finishes or puts everything back. Keep the `set-aside/` folder until you are
+sure all is well.
+
+## An update that can be neither carried on nor undone
+
+Some unfinished updates have no way back: a rollback stopped part way whose
+record no longer matches the folder, a record that cannot be read beside
+what a rollback leaves, a `.orbit-install-staging.rollback` guard with no
+record, a staging folder in a shape no update leaves, or an update whose
+backup is gone, or has changed since the update checked it, after the new
+version may have started. A working copy of the previous files that Repair
+cannot put back is one of these staging folders. The update then changes
+nothing and ends with the command to run. When it is the backup that is
+gone, it also says: "If that backup was only moved, or its disk is not
+attached, put it back and run the update again instead."
+
+If the backup is gone or changed but the new version was never started,
+there is no dead end: the update clears away any unfinished working copy the stopped
+update left, puts the previous version back itself, asks nothing,
+restores no data, and, once the previous version is running again, tells
+you to run the update again.
+
+The refusal looks like this:
+
+```text
+Orbit installer: an earlier update in this folder did not finish, and putting the previous version back was interrupted and cannot be finished from its record, so nothing was touched. It can be neither carried on nor undone. The way out is to install v0.3.11 fresh over it: the previous version cannot be put back afterwards, your data is kept as it stands, and no backup is restored or removed. To do that, run the command below from this folder.
+Orbit installer:   ORBIT_UPDATE_FORWARD=yes ./update.sh
+```
+
+Repair says the same and holds its other actions. Keep Orbit stopped.
+
+`ORBIT_UPDATE_FORWARD=yes ./update.sh` (or `forward` typed at the update's
+question on a terminal) installs the current release fresh over the folder.
+It stops Orbit, moves what the earlier update left into
+`orbit-install-backups/<date and time>/set-aside/`, writes every release file
+again, backs up your data as it stands with Orbit still stopped, then starts
+Orbit. Nothing is deleted, no earlier backup is restored or removed, and the
+previous version cannot be put back afterwards. If it stops part way, Orbit
+stays stopped: run the update again and it carries on from the step that
+failed, without asking. If that release itself does not come up, the way on
+is a newer release, run the same way.
+
+It does not go forward while Orbit's database volume is missing or cannot be
+checked, because Orbit would start with an empty database. It says so and
+changes nothing. Check that Docker is running, then run the update again. If
+the volume has been deleted, do not go forward: a backup taken before the
+update holds your data, so keep it and see [Restore](#restore). It does not go
+forward while a restore is unfinished either: it gives the command that
+settles the restore first.
+
+On a folder that does not need it, `ORBIT_UPDATE_FORWARD=yes` changes
+nothing: the update says so in one line and runs as an ordinary update.
+Where another way out stands (setting the update aside, or Repair putting
+the previous files back where it can), the update refuses as above, unchanged.
 
 ## Restore
 

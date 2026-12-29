@@ -105,33 +105,31 @@ describe("archive card: the step-up return notice (#1344, web-12)", () => {
       expect(src).toMatch(/archive-controller\.svelte\.js/);
     }
     expect(controller()).toContain(NOTICE);
-    expect(controller()).toContain("STEPUP_RETURN_FLAG");
   });
 
   it("the controller says the same words on the return, for the desk and the phone alike", () => {
     expect(controller()).toContain(NOTICE);
   });
 
-  it("the controller names the return flag STEPUP_RETURN_FLAG and keeps it in sessionStorage", () => {
+  /* #1990 (W-S2): the way back is named in the address, not on a shelf in the tab. What the controller does with it is
+     proved by archive-controller-1975.test.mjs; here only the shape that is not behaviour. */
+  it("the controller writes nothing to sessionStorage and has no return flag", () => {
     const src = controller();
-    expect(src).toMatch(/const\s+STEPUP_RETURN_FLAG\s*=\s*["'][^"']+["']/);
-    expect(src).toMatch(/sessionStorage\.setItem\(\s*STEPUP_RETURN_FLAG/);
-    expect(src).toMatch(/sessionStorage\.getItem\(\s*STEPUP_RETURN_FLAG/);
+    expect(src).not.toMatch(/sessionStorage/);
+    expect(src).not.toContain("STEPUP_RETURN_FLAG");
   });
 
-  it("the shared toProvider sets the flag before it leaves for the provider, and clears it if the redirect fails", () => {
+  it("the shared toProvider asks for the step-up with a returnTo that names the intent", () => {
     const body = blockAfter(controller(), "async function toProvider()");
-    const set = body.indexOf("setItem");
-    const start = body.indexOf("startStepUp(");
-    expect(set, "flag is never set in toProvider").toBeGreaterThanOrEqual(0);
-    expect(start).toBeGreaterThan(set);
-    expect(body).toMatch(/catch[\s\S]*sessionStorage\.removeItem\(\s*STEPUP_RETURN_FLAG/);
+    expect(body).toMatch(/startStepUp\(/);
+    expect(body).toMatch(/returnTo:[^\n]*\?stepup=/);
   });
 
-  it("the controller reads the flag on arrival and consumes it; the desk and the phone each show the notice in the card", () => {
+  it("the controller reads the parameter from the address on arrival and takes it off with replaceState; the desk and the phone each show the notice in the card", () => {
     const src = controller();
     expect(src).toMatch(/onMount/);
-    expect(src).toMatch(/sessionStorage\.removeItem\(\s*STEPUP_RETURN_FLAG/);
+    expect(src).toMatch(/URLSearchParams\([^)]*location\.search/);
+    expect(src).toMatch(/history\.replaceState\(/);
     expect(src).toMatch(/stepUpNotice\s*=\s*"back from signing in again/);
     // shown as a note in each markup, not only assigned
     for (const markup of [deskSrc(), phoneSrc()]) expect(markup).toMatch(/\{#if\s+a\.stepUpNotice\}/);

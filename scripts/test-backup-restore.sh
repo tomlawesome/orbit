@@ -46,20 +46,27 @@
 #     restore intact, and a session created after the backup point does not
 #     survive restoring to before it existed.
 #
-# Usage: scripts/test-backup-restore.sh [--own-stack]
+# Usage: scripts/test-backup-restore.sh [--own-stack] [--group 1/2|2/2]
+#        scripts/test-backup-restore.sh --list-scenarios [--group 1/2|2/2]
 #
 # In CI the GitLab job `backup_drill` (.gitlab-ci.yml, #1927) runs this with
-# --own-stack, nightly only, on the privileged orbit-build runner; a failure
+# --own-stack, nightly only, on the privileged orbit-build runner, as two
+# chunks, one --group each, on the image `build_image` built (#2167); a failure
 # fails the nightly pipeline and `nightly_report` files it.
+#
+# --group runs one half of the scenarios with the whole set-up and clean-up
+# around it; without it every scenario runs. --list-scenarios prints their
+# names and needs no Docker. The log times each one.
 #
 # Ownership (#1241, #1273). By default this drill does NOT bring up a stack of
 # its own: it runs against the deployment that ORBIT_ENV_FILE (default
 # .env-orbit) names, which must already be running. The rest of this
 # paragraph describes that borrowed path.
 #
-# --own-stack is how CI, and a clean local host, run it (#1273): the drill builds an image
-# from this working tree, installs a throwaway deployment with install.sh into
-# a `mktemp -d` target under its own Compose project (orbit-backup-drill,
+# --own-stack is how CI, and a clean local host, run it (#1273): the drill
+# builds an image from this working tree (CI hands it the pipeline's), installs
+# a throwaway deployment with install.sh into a `mktemp -d` target under its
+# own Compose project (orbit-backup-drill,
 # app on 127.0.0.1:3212, local registry on 5302), copies this checkout's
 # backup, restore, recovery-bundle and end-maintenance scripts into it, and
 # runs against that. It owns the whole stack, so teardown removes it all on
@@ -72,7 +79,7 @@
 # (docs/testing.md, "Local traps"). Environment values aimed
 # at another deployment (ORBIT_ENV_FILE, ORBIT_BACKUP_DIR, ORBIT_BIND_ADDRESS,
 # ORBIT_PORT, COMPOSE_FILE, COMPOSE_PROJECT_NAME) are
-# ignored. ORBIT_BACKUP_DRILL_IMAGE=<ref> skips the build.
+# ignored. ORBIT_BACKUP_DRILL_IMAGE=<ref> skips the build and tests that image.
 #
 #   Borrowed, never removed: the Compose project and its orbit-app and orbit-db
 #   containers, every volume and network, the images, the live document KEK and
@@ -112,14 +119,119 @@ cd "$repo_dir"
 # shellcheck source=scripts/release-metadata-patterns.sh
 source "${repo_dir}/scripts/release-metadata-patterns.sh"
 
+# --- The scenarios (#2167) ---------------------------------------------------
+#
+# The one table of what the drill checks between exporting the recovery bundle
+# and removing the fixtures, in the order it runs. A row is: group, name, then
+# the command and its arguments. `$1` is the function each row is handed to:
+# list_scenario prints it, run_scenario runs it. Group 1 comes first, so the two
+# groups together are the table in order; every scenario ends with the
+# deployment as it found it, which is what lets a group start anywhere. To
+# rebalance the CI chunks, change the group of the rows at the boundary.
+scenario_table() {
+  "$1" 1 recovery-bundle-diagnostics test_recovery_bundle_diagnostics
+  "$1" 1 missing-object bundle_case make_missing_object_bundle expect_preflight_rejection missing-object.tar 'missing ciphertext object'
+  "$1" 1 missing-attachment-object bundle_case make_missing_attachment_object_bundle expect_preflight_rejection missing-attachment-object.tar 'missing held IMAP attachment object'
+  "$1" 1 cross-table-duplicate bundle_case make_cross_table_duplicate_bundle expect_preflight_rejection cross-table-duplicate.tar 'cross-table duplicate object reference'
+  "$1" 1 extra-object-accepted bundle_case make_extra_object_bundle expect_restore_acceptance extra-object.tar 'unreferenced ciphertext object'
+  "$1" 1 truncated-object bundle_case make_truncated_object_bundle expect_preflight_rejection truncated-object.tar 'truncated ciphertext object'
+  "$1" 1 size-mismatch bundle_case make_size_mismatch_bundle expect_preflight_rejection size-mismatch.tar 'size-mismatched ciphertext object'
+  "$1" 1 corrupt-manifest bundle_case make_corrupt_manifest_bundle expect_preflight_rejection corrupt-manifest.tar 'corrupt manifest'
+  "$1" 1 corrupt-hmac bundle_case make_corrupt_hmac_bundle expect_preflight_rejection corrupt-hmac.tar 'corrupt manifest authentication tag'
+  "$1" 1 corrupt-checksum bundle_case make_corrupt_checksum_bundle expect_preflight_rejection corrupt-checksum.tar 'corrupt checksum'
+  "$1" 1 invalid-database bundle_case make_invalid_database_bundle expect_preflight_rejection invalid-database.tar 'invalid database archive'
+  "$1" 1 local-key-rejections test_local_key_rejections
+  "$1" 1 missing-crypto-available test_missing_crypto_metadata available
+  "$1" 1 missing-crypto-pending-deletion test_missing_crypto_metadata pending_deletion
+  "$1" 1 incomplete-correspondence-query test_incomplete_correspondence_query
+  "$1" 1 journal-publication-failures test_journal_publication_failures
+  "$1" 1 ordinary-rollback test_ordinary_rollback
+  "$1" 2 checkpoint-failure-recovery test_checkpoint_failure_recovery
+  "$1" 2 hard-interruption-recovery test_hard_interruption_recovery
+  "$1" 2 wrong-recovery-material test_wrong_recovery_material
+  "$1" 2 import-with-missing-key test_import_with_missing_key
+  "$1" 2 restore-removes-post-backup-table test_restore_removes_post_backup_table
+  "$1" 2 restore-during-maintenance test_restore_during_maintenance
+}
+
+# bundle_case <make function> <expect function> <bundle file> <label>: build a
+# variant of the backup, then restore it and expect the one answer.
+bundle_case() {
+  "$1"
+  "$2" "$test_directory/$3" "$4"
+}
+
+scenario_group=""         # --group's value, 1/2 or 2/2; empty runs every scenario
+scenario_current=""       # the scenario that is running, for a run that ends inside it
+scenario_started=0
+completed_scenarios=()    # what this run did, for the closing summary
+
+scenario_selected() {
+  [[ -z "$scenario_group" || "$1" == "${scenario_group%/*}" ]]
+}
+
+list_scenario() {
+  if scenario_selected "$1"; then printf '%s\n' "$2"; fi
+}
+
+# The scenario runs as a plain statement in this shell. Not after `if`, `!`,
+# `&&` or `||`, here or in any caller: bash switches `set -e` off for all that
+# runs there, so a failing check inside the scenario would pass. Not in a
+# subshell either: scenarios set globals the teardown reads (key_backup,
+# maintenance_backup_path). So one that fails ends the run on the spot, and
+# cleanup prints its seconds (report_unfinished_scenario).
+run_scenario() {
+  if ! scenario_selected "$1"; then return 0; fi
+  scenario_current="$2"
+  scenario_started=$SECONDS
+  printf 'Orbit backup test: scenario %s: starting.\n' "$scenario_current" >&2
+  shift 2
+  "$@"
+  printf 'Orbit backup test: scenario %s: passed in %s s.\n' "$scenario_current" "$((SECONDS - scenario_started))" >&2
+  completed_scenarios+=("$scenario_current")
+  scenario_current=""
+}
+
+report_unfinished_scenario() {
+  printf 'Orbit backup test: scenario %s: did not pass; ended after %s s (exit status %s).\n' \
+    "$scenario_current" "$((SECONDS - scenario_started))" "$1" >&2
+}
+
+# Names only what this run did: the scenarios that completed, and the import
+# readback only when the import ran.
+print_summary() {
+  local names="" name import_note=""
+  for name in ${completed_scenarios[@]+"${completed_scenarios[@]}"}; do
+    names+="${names:+, }$name"
+    if [[ "$name" == import-with-missing-key ]]; then import_note=' and after the recovery-bundle import'; fi
+  done
+  printf 'Orbit backup test: passed%s, %s scenarios: %s.\n' \
+    "${scenario_group:+ (group $scenario_group)}" "${#completed_scenarios[@]}" "$names"
+  if [[ "$real_document" == 1 ]]; then
+    printf 'Orbit backup test: a real document uploaded through the app decrypted to its original bytes after every restore this run expected to succeed%s.\n' "$import_note"
+  fi
+}
+
+readonly usage='usage: scripts/test-backup-restore.sh [--own-stack] [--group 1/2|2/2] [--list-scenarios]'
 own_stack=0
+list_scenarios=0
 while (($#)); do
   case "$1" in
     --own-stack) own_stack=1 ;;
-    *) printf 'Orbit backup test: unknown option %s (usage: scripts/test-backup-restore.sh [--own-stack])\n' "$1" >&2; exit 2 ;;
+    --list-scenarios) list_scenarios=1 ;;
+    --group)
+      case "${2-}" in
+        1/2 | 2/2) scenario_group="$2"; shift ;;
+        *) printf "Orbit backup test: --group takes 1/2 or 2/2, not '%s' (%s)\n" "${2-}" "$usage" >&2; exit 2 ;;
+      esac ;;
+    *) printf 'Orbit backup test: unknown option %s (%s)\n' "$1" "$usage" >&2; exit 2 ;;
   esac
   shift
 done
+if [[ "$list_scenarios" == 1 ]]; then
+  scenario_table list_scenario
+  exit 0
+fi
 
 # The deployment the drill runs against: this checkout's, or with --own-stack
 # the throwaway one it installs (#1273). own_stack_started is set just before
@@ -361,8 +473,9 @@ case "\$url" in
 esac
 SHIM
   chmod 755 "$own_workdir/shim/curl"
-  # This image is built here and never signed, so a host cosign would refuse
-  # it (install.sh verifies only when cosign answers `cosign version`). CI's
+  # This image is built here or by the pipeline and never signed, so a host
+  # cosign would refuse it (install.sh verifies only when cosign answers
+  # `cosign version`). CI's
   # job image has no cosign; hide this host's so the install takes the same
   # path, and leave signature checks to the harnesses that test them.
   printf '#!/bin/sh\nexit 127\n' > "$own_workdir/shim/cosign"
@@ -488,6 +601,7 @@ cleanup() {
   trap '' INT TERM
   trap - ERR
   set +e +E +u
+  if [[ -n "$scenario_current" ]]; then report_unfinished_scenario "$status"; fi
   printf 'Orbit backup test: teardown: starting (exit status %s)\n' "$status" >&2
 
   # Bounded: a hung docker must not hang the teardown.
@@ -1511,40 +1625,9 @@ bash scripts/backup.sh --verify "$backup_path" >/dev/null
 # comment for why this session must NOT be part of the archive under test.
 insert_post_backup_session_fixture
 create_recovery_bundle
-test_recovery_bundle_diagnostics
 
-make_missing_object_bundle
-expect_preflight_rejection "$test_directory/missing-object.tar" 'missing ciphertext object'
-make_missing_attachment_object_bundle
-expect_preflight_rejection "$test_directory/missing-attachment-object.tar" 'missing held IMAP attachment object'
-make_cross_table_duplicate_bundle
-expect_preflight_rejection "$test_directory/cross-table-duplicate.tar" 'cross-table duplicate object reference'
-make_extra_object_bundle
-expect_restore_acceptance "$test_directory/extra-object.tar" 'unreferenced ciphertext object'
-make_truncated_object_bundle
-expect_preflight_rejection "$test_directory/truncated-object.tar" 'truncated ciphertext object'
-make_size_mismatch_bundle
-expect_preflight_rejection "$test_directory/size-mismatch.tar" 'size-mismatched ciphertext object'
-make_corrupt_manifest_bundle
-expect_preflight_rejection "$test_directory/corrupt-manifest.tar" 'corrupt manifest'
-make_corrupt_hmac_bundle
-expect_preflight_rejection "$test_directory/corrupt-hmac.tar" 'corrupt manifest authentication tag'
-make_corrupt_checksum_bundle
-expect_preflight_rejection "$test_directory/corrupt-checksum.tar" 'corrupt checksum'
-make_invalid_database_bundle
-expect_preflight_rejection "$test_directory/invalid-database.tar" 'invalid database archive'
-test_local_key_rejections
-test_missing_crypto_metadata available
-test_missing_crypto_metadata pending_deletion
-test_incomplete_correspondence_query
-test_journal_publication_failures
-test_ordinary_rollback
-test_checkpoint_failure_recovery
-test_hard_interruption_recovery
-test_wrong_recovery_material
-test_import_with_missing_key
-test_restore_removes_post_backup_table
-test_restore_during_maintenance
+# A plain statement, never behind `if`, `||`, `&&` or `!`: see run_scenario.
+scenario_table run_scenario
 
 remove_document_fixture
 assert_fixture_absent
@@ -1552,7 +1635,4 @@ remove_credential_fixture
 drop_post_backup_table
 fixtures_removed=1
 
-printf 'Orbit backup test: staged correspondence, rollback, interruption recovery, key handling, restore during maintenance, document/crypto round trip, and the authentication-data revocation boundary passed.\n'
-if [[ "$real_document" == 1 ]]; then
-  printf 'Orbit backup test: a real document uploaded through the app decrypted to its original bytes after every restore the drill expects to succeed and after the recovery-bundle import.\n'
-fi
+print_summary

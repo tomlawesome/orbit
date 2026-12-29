@@ -905,7 +905,12 @@ let saveChain = /** @type {Promise<unknown>} */ (Promise.resolve());
 async function sendPreferences(change) {
   const session = await readSession({ refresh: true });
   const user = /** @type {any} */ (session.user ?? {});
-  const dismissedAt = change.recoveryBundleWarningDismissedAt ?? user.recoveryBundleWarningDismissedAt;
+  let dismissedAt = change.recoveryBundleWarningDismissedAt ?? user.recoveryBundleWarningDismissedAt;
+  /* #1990 R2b: a later hide goes out later than the stored time, whatever this clock says, so the server keeps it. */
+  if (change.recoveryBundleWarningDismissedAt && user.recoveryBundleWarningDismissedAt) {
+    const floor = Date.parse(user.recoveryBundleWarningDismissedAt) + 1;
+    if (Date.parse(change.recoveryBundleWarningDismissedAt) < floor) dismissedAt = new Date(floor).toISOString();
+  }
   const body = {
     theme: themeOrDefault(change.theme ?? user.themeId),
     textSize: textSizeOrDefault(change.textSize ?? user.textSize),

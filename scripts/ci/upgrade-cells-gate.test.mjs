@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -9,33 +10,61 @@ import { run, updateRelevant } from "./upgrade-cells-gate.mjs";
 import { UPGRADE_MATRIX_PATTERNS } from "./upgrade-versions.mjs";
 
 /*
- * The re-run check for the upgrade cells (#1665, owner answer 60a), from the
- * specification note on the issue.
+ * Which upgrade cells may stand on an earlier pass (#2152 part 1). The contract
+ * is at the top of upgrade-cell-key.test.mjs, section 2. This replaces the
+ * path-diff gate of #1665 and #1767: a cell now skips only on a pass with the
+ * same key, checked through GitLab's job API.
  *
- * On a dev -> preview merge request the cells run on the first pipeline and
- * after that only when a commit touches something an update depends on, since
- * the last commit whose cells passed. The same shape as the reuse lookup
- * (ADR-0028): skip only when a passing run covers the content, and run on any
- * doubt.
+ * What the gate reads, all with the read-only ORBIT_REUSE_TOKEN:
+ *   packages/generic/upgrade-cell-pass/<key>/<id>.json   the pointer, untrusted
+ *   jobs/<job>                                           name, status, commit
+ *   pipelines/<pipeline>                                 source and ref
+ *   merge_requests/<iid>                                 the target branch
+ *   jobs/<job>/artifacts/upgrade-cells/<slot>-<shape>.line   the verdict
+ *   jobs/<job>/artifacts/upgrade-cells/<slot>-<shape>.json   key and Docker version
  *
- * A fake fetch stands in for GitLab and a real temporary git repository stands
- * in for the checkout, so `git diff` really runs. The repository has no
- * remote, so a base commit that is not in it cannot be fetched either.
+ * A fake fetch stands in for GitLab and a real temporary git repository for
+ * the checkout. Every "must run" case first shows the same world skipping, so
+ * a gate that never skips cannot pass it.
  */
 
 const TOKEN = "TEST-GATE-TOKEN-NOT-REAL";
 const API = "https://gitlab.example.test/api/v4";
 const PROJECT = "49";
-const MR = "7";
-const CURRENT = 300;
+const DOCKER = "29.6.2";
+const JOB = 900;
+const PIPELINE = 800;
+const EARLIER_MR = 5;
+const TWO_HUNDRED_DAYS_MS = 200 * 86_400_000;
+
+// Written out rather than imported, so a wrong list in the code shows here.
+const FIVE = ["plain", "mail", "secrets-file", "oidc", "all-keys"];
+const matrixCell = (job, slot, shape) => ({ id: `${job}-${slot}-${shape}`, job, slot, shape, name: `${job}: [${slot}, ${shape}]` });
+const CELLS = [
+  ...["latest-1", "latest-2"].flatMap((slot) => FIVE.map((shape) => matrixCell("upgrade_cell", slot, shape))),
+  ...FIVE.map((shape) => matrixCell("upgrade_cell_two_hop", "latest-3", shape)),
+  matrixCell("upgrade_cell_rollback", "latest-1", "rollback"),
+  matrixCell("upgrade_cell_rollback", "latest-3", "rollback"),
+  { id: "upgrade_cell_launcher-latest-1-launcher", job: "upgrade_cell_launcher", slot: "latest-1", shape: "launcher", name: "upgrade_cell_launcher" },
+];
+const ALWAYS = [
+  "upgrade_cell-latest-1-plain",
+  "upgrade_cell_rollback-latest-1-rollback",
+  "upgrade_cell_two_hop-latest-3-plain",
+  "upgrade_cell_launcher-latest-1-launcher",
+];
+const MAIL = CELLS.find(({ id }) => id === "upgrade_cell-latest-1-mail");
+
+const RELEASES = ["v0.3.12", "v0.3.11", "v0.3.10", "v0.3.9"];
+const SLOTS = { "latest-1": "v0.3.12", "latest-2": "v0.3.11", "latest-3": "v0.3.10" };
+const slotEnv = { ORBIT_UPGRADE_SLOT_LATEST_1: "v0.3.12", ORBIT_UPGRADE_SLOT_LATEST_2: "v0.3.11", ORBIT_UPGRADE_SLOT_LATEST_3: "v0.3.10" };
 
 let directory;
 let repo;
 let outFile;
 let calls;
-const logged = [];
+let logged;
 
-const log = (line) => logged.push(String(line));
 const lines = () => logged.join("\n");
 const written = () => readFileSync(outFile, "utf8");
 
@@ -43,6 +72,7 @@ function git(...args) {
   return execFileSync("git", args, {
     cwd: repo,
     encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
     env: {
       PATH: process.env.PATH,
       HOME: directory,
@@ -65,786 +95,452 @@ function commit(files, message = "change") {
   git("-c", "commit.gpgsign=false", "commit", "-q", "-m", message);
   return git("rev-parse", "HEAD");
 }
-
-let counter = 0;
-const touch = (path) => commit({ [path]: `change ${(counter += 1)}\n` }, `touch ${path}`);
+const head = () => git("rev-parse", "HEAD");
 
 beforeEach(() => {
   directory = mkdtempSync(join(tmpdir(), "orbit-upgrade-gate-"));
   repo = join(directory, "repo");
   mkdirSync(repo);
   git("init", "-q", "-b", "work");
-  commit({ "README.md": "base\n" }, "base");
+  // Oldest first; v1.0.0 is in scripts/retracted-tags.json, so it is no release.
+  for (const tag of ["v1.0.0", ...[...RELEASES].reverse()]) {
+    commit({ "release.txt": `${tag}\n` }, tag);
+    git("-c", "tag.gpgsign=false", "tag", tag);
+  }
+  commit({ Dockerfile: "FROM base\n", "scripts/backup.sh": "one\n", "launcher/pin.json": "{}\n", "CHANGELOG.md": "one\n" }, "candidate");
   outFile = join(directory, "gate.env");
   calls = [];
-  logged.length = 0;
+  logged = [];
 });
 
 afterEach(() => rmSync(directory, { recursive: true, force: true }));
 
-const ok = (body, nextPage = "") => ({
+// The input lines of a commit, from what git lists. A commit never changes, so each is read once.
+const inputLines = new Map();
+function inputsOf(sha) {
+  if (!inputLines.has(sha)) {
+    inputLines.set(sha, git("ls-tree", "-r", sha).split("\n").map((row) => /^(\d+) blob ([0-9a-f]+)\t(.*)$/u.exec(row))
+      .filter(([, , , path]) => !/^docs\/|^[^/]*\.md$|^\.github\/|\.test\.tsx?$/u.test(path))
+      .map(([, mode, oid, path]) => `input ${mode} ${oid} ${path}`));
+  }
+  return inputLines.get(sha);
+}
+
+// The key by the specification's own lines.
+function keyFor({ job, slot, shape }, sha = head()) {
+  const commits = git("rev-parse", ...Object.values(SLOTS).map((tag) => `${tag}^{commit}`)).split("\n");
+  const text = [
+    "upgrade-cell-key 1",
+    `cell ${job} ${slot} ${shape}`,
+    ...Object.entries(SLOTS).map(([name, tag], index) => `slot ${name} ${tag} ${commits[index]}`),
+    `releases ${RELEASES.join(" ")}`,
+    ...inputsOf(sha),
+    "",
+  ].join("\n");
+  return createHash("sha256").update(text).digest("hex");
+}
+
+const ok = (body) => ({
   ok: true,
   status: 200,
-  headers: { get: (name) => (String(name).toLowerCase() === "x-next-page" ? nextPage : null) },
-  json: async () => body,
+  headers: { get: () => null },
+  json: async () => (typeof body === "string" ? JSON.parse(body) : body),
   text: async () => (typeof body === "string" ? body : JSON.stringify(body)),
 });
-const fail = (status) => ({
-  ok: false,
-  status,
-  json: async () => ({ message: `${status}` }),
-  text: async () => `${status}`,
+const fail = (status) => ({ ok: false, status, headers: { get: () => null }, json: async () => ({ message: `${status}` }), text: async () => `${status}` });
+
+const jobUrl = (job) => `https://gitlab.example.test/ai/orbit/-/jobs/${job}`;
+
+/*
+ * GitLab with one recorded pass per cell, all in one earlier merge-request
+ * pipeline: `api` maps an API path (after projects/49/) to its answer, so a
+ * case changes exactly one answer. Job ids are JOB + the cell's index.
+ */
+function passes({ cells = CELLS, sha = head(), target = "dev" } = {}) {
+  const api = new Map();
+  const pipeline = { id: PIPELINE, sha, ref: `refs/merge-requests/${EARLIER_MR}/head`, source: "merge_request_event", status: "success" };
+  api.set(`pipelines/${PIPELINE}`, pipeline);
+  api.set(`merge_requests/${EARLIER_MR}`, { iid: EARLIER_MR, target_branch: target });
+  for (const cell of cells) {
+    const job = JOB + CELLS.indexOf(cell);
+    const key = keyFor(cell, sha);
+    const line = `upgrade-cell PASS version=${SLOTS[cell.slot]} shape=${cell.shape} seconds=171`;
+    const proof = { key, job, pipeline: PIPELINE, commit: sha, line, time: "2026-06-06T10:00:00Z", docker: DOCKER };
+    api.set(`packages/generic/upgrade-cell-pass/${key}/${cell.id}.json`, proof);
+    api.set(`jobs/${job}`, {
+      id: job, name: cell.name, status: "success", ref: pipeline.ref, commit: { id: sha }, pipeline: { ...pipeline },
+      created_at: "2026-06-06T09:50:00Z", finished_at: "2026-06-06T10:00:00Z", web_url: jobUrl(job),
+    });
+    api.set(`jobs/${job}/artifacts/upgrade-cells/${cell.slot}-${cell.shape}.line`, `${line}\n`);
+    api.set(`jobs/${job}/artifacts/upgrade-cells/${cell.slot}-${cell.shape}.json`, { ...proof });
+  }
+  return api;
+}
+
+const jobOf = (cell) => JOB + CELLS.indexOf(cell);
+const pointerPath = (cell = MAIL, sha = head()) => `packages/generic/upgrade-cell-pass/${keyFor(cell, sha)}/${cell.id}.json`;
+const jobPath = (cell = MAIL) => `jobs/${jobOf(cell)}`;
+const filePath = (ext, cell = MAIL) => `${jobPath(cell)}/artifacts/upgrade-cells/${cell.slot}-${cell.shape}.${ext}`;
+
+function fetchFrom(api) {
+  return async (url, options = {}) => {
+    calls.push({ url: String(url), headers: options.headers ?? {} });
+    const path = decodeURIComponent(new URL(String(url)).pathname).replace(/^\/api\/v4\/projects\/49\//u, "");
+    const answer = api.get(path);
+    if (answer === undefined) return fail(404);
+    if (typeof answer === "number") return fail(answer);
+    if (answer instanceof Error) throw answer;
+    return ok(answer);
+  };
+}
+
+const TO_DEV = { CI_PIPELINE_SOURCE: "merge_request_event", CI_MERGE_REQUEST_TARGET_BRANCH_NAME: "dev", CI_MERGE_REQUEST_IID: "7" };
+const TO_PREVIEW = { ...TO_DEV, CI_MERGE_REQUEST_TARGET_BRANCH_NAME: "preview" };
+const HOTFIX_PUSH = {
+  CI_PIPELINE_SOURCE: "push", CI_COMMIT_BRANCH: "hotfix/1.2", CI_MERGE_REQUEST_TARGET_BRANCH_NAME: undefined, CI_MERGE_REQUEST_IID: undefined,
+};
+
+// Run the gate and read back what it decided for each cell.
+async function gate(api, { env = {}, fetchImpl = fetchFrom(api), cwd = repo } = {}) {
+  calls = [];
+  logged = [];
+  rmSync(outFile, { force: true });
+  await run({
+    env: { ...TO_DEV, CI_PROJECT_ID: PROJECT, CI_API_V4_URL: API, CI_PIPELINE_ID: "1000", CI_COMMIT_SHA: head(), ORBIT_REUSE_TOKEN: TOKEN, ...slotEnv, ...env },
+    argv: [outFile],
+    fetchImpl,
+    cwd,
+    log: (line) => logged.push(String(line)),
+  });
+  const verdicts = new Map();
+  for (const line of written().split("\n").filter(Boolean)) {
+    const match = /^([A-Za-z0-9_-]+)=(run|skip) (\S.*)$/u.exec(line);
+    if (match) {
+      expect(verdicts.has(match[1]), `two verdicts for ${match[1]}`).toBe(false);
+      verdicts.set(match[1], { verdict: match[2], rest: match[3].split(" ") });
+    }
+  }
+  expect([...verdicts.keys()].sort(), "one verdict per cell").toEqual(CELLS.map(({ id }) => id).sort());
+  return verdicts;
+}
+
+const skipped = (verdicts) => [...verdicts].filter(([, { verdict }]) => verdict === "skip").map(([id]) => id).sort();
+const ids = (cells = CELLS) => cells.map(({ id }) => id).sort();
+
+// The mail cell skips on these answers, then runs once `change` is made to them.
+async function runsAfter(change, options = {}) {
+  const api = passes({ cells: [MAIL] });
+  expect(skipped(await gate(api)), "the unchanged world must skip").toEqual([MAIL.id]);
+  change(api);
+  const verdicts = await gate(api, options);
+  expect(skipped(verdicts)).toEqual([]);
+  return verdicts;
+}
+const edit = (path, change) => (api) => {
+  const at = typeof path === "function" ? path() : path;
+  const value = structuredClone(api.get(at));
+  change(value);
+  api.set(at, value);
+};
+
+describe("a pass with the same key", () => {
+  it("is stood on: the line carries the key, job, pipeline, commit, URL and Docker version", async () => {
+    const verdicts = await gate(passes({ cells: [MAIL] }));
+
+    expect(verdicts.get(MAIL.id)).toEqual({
+      verdict: "skip",
+      rest: [keyFor(MAIL), String(jobOf(MAIL)), String(PIPELINE), head(), jobUrl(jobOf(MAIL)), DOCKER],
+    });
+  });
+
+  it("covers only its own cell: the other seventeen run", async () => {
+    expect(skipped(await gate(passes({ cells: [MAIL] })))).toEqual([MAIL.id]);
+  });
+
+  it("lets every cell skip on a merge request into dev", async () => {
+    expect(skipped(await gate(passes()))).toEqual(ids());
+  });
+
+  it("has no age limit: a pass 200 days old with everything matching still skips (123c)", async () => {
+    const api = passes({ cells: [MAIL] });
+    const old = new Date(Date.now() - TWO_HUNDRED_DAYS_MS).toISOString();
+    edit(jobPath(), (job) => Object.assign(job, { created_at: old, finished_at: old }))(api);
+    edit(pointerPath, (record) => { record.time = old; })(api);
+    edit(filePath("json"), (record) => { record.time = old; })(api);
+
+    expect(skipped(await gate(api))).toEqual([MAIL.id]);
+  });
+
+  it("is found from a later commit that changed only denied paths", async () => {
+    const api = passes({ cells: [MAIL] });
+    const passed = head();
+    commit({ "CHANGELOG.md": "two\n", "docs/releases/v0.0.0.md": "notes\n", "src/a.test.ts": "x\n" });
+
+    expect((await gate(api)).get(MAIL.id).rest[3]).toBe(passed);
+  });
+
+  it("is found when its commit is not in the checkout but can be fetched", async () => {
+    const passed = commit({ "docs/a.md": "on a branch since deleted\n" });
+    const api = passes({ cells: [MAIL], sha: passed });
+    const origin = join(directory, "origin.git");
+    git("clone", "-q", "--bare", repo, origin);
+    execFileSync("git", ["-C", origin, "config", "uploadpack.allowAnySHA1InWant", "true"]);
+    git("remote", "add", "origin", origin);
+    git("reset", "-q", "--hard", "HEAD~1");
+    git("reflog", "expire", "--expire=now", "--all");
+    git("gc", "-q", "--prune=now");
+    expect(() => git("cat-file", "-e", passed), "the commit must be gone from the checkout").toThrow();
+
+    expect(skipped(await gate(api))).toEqual([MAIL.id]);
+  });
+});
+
+describe("the key it writes", () => {
+  it("is written for a cell that runs, so its pass can be recorded", async () => {
+    const verdicts = await gate(new Map());
+    for (const cell of CELLS) expect(verdicts.get(cell.id), cell.id).toEqual({ verdict: "run", rest: [keyFor(cell)] });
+  });
+
+  it.each([
+    ["Dockerfile", "FROM other\n"],
+    ["scripts/backup.sh", "two\n"],
+    ["launcher/pin.json", '{"tag":"x"}\n'],
+    ["a/new/file", "x\n"],
+  ])("reruns after a change to %s", async (path, content) => {
+    const api = passes();
+    expect(skipped(await gate(api))).toEqual(ids());
+    commit({ [path]: content });
+
+    expect(skipped(await gate(api))).toEqual([]);
+  });
+
+  it("reruns every cell when a slot's tag is moved to another commit", async () => {
+    const api = passes();
+    expect(skipped(await gate(api))).toEqual(ids());
+    git("tag", "-f", "v0.3.11", "v0.3.9^{commit}");
+
+    expect(skipped(await gate(api))).toEqual([]);
+  });
+
+  it("reruns every cell on a new stable release", async () => {
+    const api = passes();
+    expect(skipped(await gate(api))).toEqual(ids());
+    git("tag", "v0.3.13");
+    const env = { ORBIT_UPGRADE_SLOT_LATEST_1: "v0.3.13", ORBIT_UPGRADE_SLOT_LATEST_2: "v0.3.12", ORBIT_UPGRADE_SLOT_LATEST_3: "v0.3.11" };
+
+    expect(skipped(await gate(api, { env }))).toEqual([]);
+  });
+
+  it("reruns every cell when only the release list differs, with the same three slots", async () => {
+    const api = passes();
+    expect(skipped(await gate(api))).toEqual(ids());
+    git("tag", "-d", "v0.3.9");
+
+    expect(skipped(await gate(api))).toEqual([]);
+  });
+});
+
+describe("anything that does not check out runs the cell", () => {
+  it("runs with no record", () => runsAfter((api) => api.delete(pointerPath())));
+  it("runs when the record is not JSON", () => runsAfter((api) => api.set(pointerPath(), "not json {")));
+  it.each([["null", null], ["a list", []], ["an empty object", {}]])("runs when the record is %s", (_name, value) => runsAfter((api) => api.set(pointerPath(), JSON.stringify(value))));
+  it.each([["text", "900; rm"], ["a path", "../900"], ["negative", -1], ["missing", undefined]])("runs when the record's job id is %s", (_name, value) => runsAfter(edit(pointerPath, (record) => { record.job = value; })));
+
+  it("runs when the job does not exist in this project", () => runsAfter((api) => api.delete(jobPath())));
+  it.each(["failed", "canceled", "running", "skipped"])("runs when the job is %s", (status) => runsAfter(edit(jobPath(), (job) => { job.status = status; })));
+  it.each(["upgrade_cell: [latest-1, plain]", "upgrade_cell", "upgrade_cell: [latest-1, mail] ", "fast_checks"])("runs when the job is named %j", (name) => runsAfter(edit(jobPath(), (job) => { job.name = name; })));
+
+  it.each(["push", "web", "schedule", "api", "trigger", "parent_pipeline"])("runs when the pass came from a %s pipeline, where a caller may set variables", (source) =>
+    runsAfter((api) => {
+      edit(`pipelines/${PIPELINE}`, (pipeline) => { pipeline.source = source; })(api);
+      edit(jobPath(), (job) => { job.pipeline.source = source; })(api);
+    }));
+
+  it("runs when the proof line has gone", () => runsAfter((api) => api.delete(filePath("line"))));
+  it("runs when the proof file has gone", () => runsAfter((api) => api.delete(filePath("json"))));
+  it.each([
+    ["FAIL", 'upgrade-cell FAIL version=v0.3.12 shape=mail step=seed assertion=x detail="upgrade-cell PASS version=v0.3.12 shape=mail"'],
+    ["SKIP, so a skip never stands on a skip", 'upgrade-cell SKIP version=v0.3.12 shape=mail reason="x"'],
+    ["PASS for another version", "upgrade-cell PASS version=v0.3.11 shape=mail seconds=1"],
+    ["PASS for a version that only starts the same", "upgrade-cell PASS version=v0.3.123 shape=mail seconds=1"],
+    ["PASS for another shape", "upgrade-cell PASS version=v0.3.12 shape=mailbox seconds=1"],
+    ["empty", ""],
+  ])("runs when the proof line is %s", (_name, line) => runsAfter((api) => api.set(filePath("line"), `${line}\n`)));
+
+  it.each([["missing", undefined], ["empty", ""], ["null", null], ["not a version", "unknown version"], ["two lines", "29.6.2\nupgrade_cell-latest-1-oidc=skip"]])(
+    "runs when the proof's Docker version is %s",
+    async (_name, value) => {
+      await runsAfter(edit(filePath("json"), (proof) => { proof.docker = value; }));
+    },
+  );
+
+  it.each([401, 403, 404, 500])("runs when the API answers %i", (status) => runsAfter((api) => { for (const path of api.keys()) api.set(path, status); }));
+  it("runs when a request throws", () => runsAfter((api) => { for (const path of api.keys()) api.set(path, new Error("socket hang up")); }));
+
+  it("runs when the job's commit cannot be found or fetched", () => runsAfter(edit(jobPath(), (job) => { job.commit.id = "f".repeat(40); })));
+  it.each(["--upload-pack=x", "HEAD", ""])("runs when the job's commit is %j, not a commit id", (id) => runsAfter(edit(jobPath(), (job) => { job.commit.id = id; })));
+
+  it("runs, with no key, when there are no tags", async () => {
+    const api = passes({ cells: [MAIL] });
+    expect(skipped(await gate(api))).toEqual([MAIL.id]);
+    for (const tag of git("tag").split("\n")) git("tag", "-d", tag);
+    const env = { ORBIT_UPGRADE_SLOT_LATEST_1: "", ORBIT_UPGRADE_SLOT_LATEST_2: "", ORBIT_UPGRADE_SLOT_LATEST_3: "" };
+
+    for (const [id, value] of await gate(api, { env })) expect(value, id).toEqual({ verdict: "run", rest: ["-"] });
+  });
+
+  it("runs, with no key, when the checkout is not a git repository", async () => {
+    const bare = join(directory, "not-a-repository");
+    mkdirSync(bare);
+    for (const [id, value] of await gate(passes(), { cwd: bare })) expect(value, id).toEqual({ verdict: "run", rest: ["-"] });
+  });
 });
 
 /*
- * pipelines: [{ id, sha, jobs: [{ id, name, status }], gate }], newest first.
- * gate is the text of the classify job's .orbit-upgrade/gate.env, or undefined
- * for "no such artefact" (404).
- * A job named "classify" is added to each pipeline with id pipeline*10.
+ * Any job of any pipeline may write a record. A wrong one may cost a run; it
+ * may never cause a skip that the job API and the job's own files do not bear out.
  */
-function fakeFetch({ pipelines = [], others = [], mergeRequests = [], mrPipelinesStatus = 200, jobsStatus = 200 } = {}) {
-  /*
-   * others (#1767): pipelines of the project that are not on this merge
-   * request, each { id, sha, status, source, ref, jobs, gate }. They are served
-   * by the project-wide listing (/projects/:id/pipelines, with source and ref,
-   * as reuse-lookup.mjs reads it) and by /merge_requests/:iid/pipelines of
-   * their own merge request (ref refs/merge-requests/<iid>/head).
-   * mergeRequests: [{ iid, target_branch }] served by /merge_requests, filtered
-   * by ?target_branch= when given. An implementation may use any of these.
-   */
-  const everything = [...pipelines, ...others];
-  return async (url, options = {}) => {
-    calls.push({ url: String(url), headers: options.headers ?? {} });
-    const { pathname } = new URL(String(url));
-    const path = pathname.replace(/^\/api\/v4\//u, "");
+describe("a forged record", () => {
+  it("runs when it names a real pass of a commit with other inputs", async () => {
+    const other = head();
+    commit({ "scripts/backup.sh": "broken\n" });
+    const api = passes({ cells: [MAIL], sha: other });
+    // The old pass, filed under the new commit's key, in both places.
+    api.set(pointerPath(), { ...api.get(pointerPath(MAIL, other)), key: keyFor(MAIL), commit: head() });
+    api.set(filePath("json"), { ...api.get(filePath("json")), key: keyFor(MAIL), commit: head() });
 
-    if (path === `projects/${PROJECT}/merge_requests/${MR}/pipelines`) {
-      if (mrPipelinesStatus !== 200) return fail(mrPipelinesStatus);
-      return ok(pipelines.map(({ id, sha, status = "success" }) => ({ id, sha, status })));
-    }
-    if (path === `projects/${PROJECT}/pipelines`) {
-      return ok(everything.map(({ id, sha, status = "success", source = "merge_request_event", ref }) => ({ id, sha, status, source, ref })));
-    }
-    if (path === `projects/${PROJECT}/merge_requests`) {
-      const target = new URL(String(url)).searchParams.get("target_branch");
-      return ok(mergeRequests.filter((entry) => !target || entry.target_branch === target));
-    }
-    const otherMr = path.match(/^projects\/49\/merge_requests\/(\d+)\/pipelines$/u);
-    if (otherMr) {
-      return ok(others
-        .filter((entry) => entry.ref === `refs/merge-requests/${otherMr[1]}/head`)
-        .map(({ id, sha, status = "success", source = "merge_request_event", ref }) => ({ id, sha, status, source, ref })));
-    }
-    const jobsMatch = path.match(/^projects\/49\/pipelines\/(\d+)\/jobs$/u);
-    if (jobsMatch) {
-      if (jobsStatus !== 200) return fail(jobsStatus);
-      const pipeline = everything.find((entry) => entry.id === Number(jobsMatch[1]));
-      if (!pipeline) return ok([]);
-      // pipeline.pages, when given, is a list of job pages served with x-next-page.
-      const pages = pipeline.pages ?? [pipeline.jobs];
-      const page = Number(new URL(String(url)).searchParams.get("page") ?? 1) || 1;
-      const classify = [{ id: pipeline.id * 10, name: "classify", status: "success" }];
-      const jobs = [...(page === 1 ? classify : []), ...(pages[page - 1] ?? [])];
-      return ok(jobs, page < pages.length ? String(page + 1) : "");
-    }
-    const artefactMatch = path.match(/^projects\/49\/jobs\/(\d+)\/artifacts\/\.orbit-upgrade\/gate\.env$/u);
-    if (artefactMatch) {
-      const pipeline = everything.find((entry) => entry.id * 10 === Number(artefactMatch[1]));
-      if (!pipeline || pipeline.gate === undefined) return fail(404);
-      return ok(pipeline.gate);
-    }
-    return fail(404);
-  };
-}
-
-const cell = (status, name = "upgrade_cell", id = 1) => ({ id, name, status });
-const gateRun = "UPGRADE_CELLS=run\n";
-const gateSkip = (since) => `UPGRADE_CELLS=skip\nUPGRADE_CELLS_SINCE=${since}\n`;
-
-function environment(overrides = {}) {
-  return {
-    CI_PIPELINE_SOURCE: "merge_request_event",
-    CI_MERGE_REQUEST_TARGET_BRANCH_NAME: "preview",
-    CI_MERGE_REQUEST_IID: MR,
-    CI_PROJECT_ID: PROJECT,
-    CI_API_V4_URL: API,
-    CI_PIPELINE_ID: String(CURRENT),
-    CI_COMMIT_SHA: git("rev-parse", "HEAD"),
-    ORBIT_REUSE_TOKEN: TOKEN,
-    ...overrides,
-  };
-}
-
-async function gate({ env = {}, fetchImpl } = {}) {
-  return run({
-    env: environment(env),
-    argv: [outFile],
-    fetchImpl,
-    cwd: repo,
-    log,
-  });
-}
-
-// One earlier pipeline on `sha` whose cells passed and which ran for real.
-const passedRun = (sha, id = 299, gate = gateRun + SLOTS) => ({ id, sha, jobs: [cell("success")], gate });
-
-// A passed run on another merge request (iid `mr`), into preview unless the case says otherwise.
-const previewRun = (sha, id, mr, gate = gateRun, extra = {}) => ({
-  id,
-  sha,
-  jobs: [cell("success")],
-  gate,
-  source: "merge_request_event",
-  ref: `refs/merge-requests/${mr}/head`,
-  ...extra,
-});
-const PREVIEW_MRS = [{ iid: 5, target_branch: "preview" }, { iid: 6, target_branch: "preview" }];
-const SLOTS = "ORBIT_UPGRADE_SLOT_LATEST_1=v1.2.0\nORBIT_UPGRADE_SLOT_LATEST_2=v1.1.0\n";
-const slotEnv = { ORBIT_UPGRADE_SLOT_LATEST_1: "v1.2.0", ORBIT_UPGRADE_SLOT_LATEST_2: "v1.1.0" };
-
-function expectRun(result) {
-  expect(result.decision).toBe("run");
-  expect(written()).toContain("UPGRADE_CELLS=run");
-  expect(written()).not.toContain("UPGRADE_CELLS=skip");
-  expect(written()).not.toContain("UPGRADE_CELLS_SINCE");
-  expect(logged.length).toBeGreaterThan(0);
-}
-
-function expectNoTokenAnywhere() {
-  expect(lines()).not.toContain(TOKEN);
-  expect(written()).not.toContain(TOKEN);
-  expect(calls.map((call) => call.url).join("\n")).not.toContain(TOKEN);
-}
-
-describe("the first pipeline of the merge request", () => {
-  it("writes run when the merge request has no earlier pipeline", async () => {
-    const result = await gate({ fetchImpl: fakeFetch({ pipelines: [] }) });
-
-    expectRun(result);
+    expect(skipped(await gate(api))).toEqual([]);
   });
 
-  it("writes run when the only earlier pipeline is the current one", async () => {
-    const sha = git("rev-parse", "HEAD");
-    const result = await gate({
-      fetchImpl: fakeFetch({ pipelines: [passedRun(sha, CURRENT)] }),
-    });
+  it("runs when it names a real pass from before a slot's tag was moved", async () => {
+    // Recomputing from the job's commit cannot see this: the current tags give
+    // the current key. Only the key the job itself kept shows what it ran on.
+    const api = passes({ cells: [MAIL] });
+    const before = api.get(pointerPath());
+    git("tag", "-f", "v0.3.11", "v0.3.9^{commit}");
+    api.set(pointerPath(), { ...before, key: keyFor(MAIL) });
 
-    expectRun(result);
+    expect(skipped(await gate(api))).toEqual([]);
   });
 
-  it("writes run when no earlier pipeline has passed cells", async () => {
-    const sha = git("rev-parse", "HEAD");
-    touch("src/a.test.ts");
-    const result = await gate({
-      fetchImpl: fakeFetch({
-        pipelines: [
-          { id: 299, sha, jobs: [], gate: gateRun },
-          { id: 298, sha, jobs: [cell("failed")], gate: gateRun },
-        ],
-      }),
-    });
-
-    expectRun(result);
-  });
-
-  it("creates the output file's directory when it does not exist", async () => {
-    outFile = join(directory, ".orbit-upgrade", "gate.env");
-
-    await gate({ fetchImpl: fakeFetch({ pipelines: [] }) });
-
-    expect(written()).toContain("UPGRADE_CELLS=run");
-  });
-});
-
-describe("a change to something updates depend on, after a passed run", () => {
-  // One representative file per group in the specification, plus the matrix.
-  it.each([
-    ["the installer scripts", "scripts/install.sh"],
-    ["the installer scripts", "scripts/update-and-start.sh"],
-    ["the compose files at the root", "docker-compose.mail.yml"],
-    ["the compose directory", "compose/x.yml"],
-    ["database migrations", "drizzle/0001_x.sql"],
-    ["the env template", ".env-orbit.example"],
-    ["the settings directory", "config/tika-config.json"],
-    ["the matrix itself", "scripts/ci/upgrade-cell.sh"],
-    ["the matrix's manifest writer", "scripts/ci/write-test-manifest.sh"],
-    ["the launcher checkout the launcher cell builds from", "scripts/ci/checkout-launcher-source.sh"],
-    ["the registry the cells install from", "scripts/ci/start-installer-registry.sh"],
-    ["the oidc sidecar the oidc cell builds", "tests/oidc/Dockerfile"],
-    ["this script", "scripts/ci/upgrade-cells-gate.mjs"],
-  ])("writes run for %s (%s)", async (unused, path) => {
-    const base = git("rev-parse", "HEAD");
-    touch(path);
-
-    const result = await gate({ env: slotEnv, fetchImpl: fakeFetch({ pipelines: [passedRun(base)] }) });
-
-    expectRun(result);
-  });
-
-  it("writes run when an update-relevant change sits among test-only ones", async () => {
-    const base = git("rev-parse", "HEAD");
-    touch("src/a.test.ts");
-    touch("drizzle/0002_y.sql");
-    touch("docs/notes.md");
-
-    const result = await gate({ env: slotEnv, fetchImpl: fakeFetch({ pipelines: [passedRun(base)] }) });
-
-    expectRun(result);
-  });
-});
-
-describe("a change to nothing updates depend on, after a passed run", () => {
-  it("writes skip with the base sha for a test-only change", async () => {
-    const base = git("rev-parse", "HEAD");
-    touch("src/widget.test.ts");
-
-    const result = await gate({ env: slotEnv, fetchImpl: fakeFetch({ pipelines: [passedRun(base)] }) });
-
-    expect(result).toEqual({ decision: "skip", since: base });
-    expect(written()).toContain("UPGRADE_CELLS=skip");
-    expect(written()).toContain(`UPGRADE_CELLS_SINCE=${base}`);
-  });
-
-  it("prints the sha it relies on", async () => {
-    const base = git("rev-parse", "HEAD");
-    touch("docs/notes.md");
-
-    await gate({ env: slotEnv, fetchImpl: fakeFetch({ pipelines: [passedRun(base)] }) });
-
-    expect(lines()).toContain(base);
-  });
-
-  it("does not treat near-miss paths as update-relevant", async () => {
-    const base = git("rev-parse", "HEAD");
-    touch("scripts/ci/reuse-lookup.mjs");
-    touch("scripts/other.sh");
-    touch("web/config/page.ts");
-    touch("src/compose/notes.md");
-
-    const result = await gate({ env: slotEnv, fetchImpl: fakeFetch({ pipelines: [passedRun(base)] }) });
-
-    expect(result).toEqual({ decision: "skip", since: base });
-  });
-
-  it("writes skip when nothing at all changed since the base", async () => {
-    const base = git("rev-parse", "HEAD");
-
-    const result = await gate({ env: slotEnv, fetchImpl: fakeFetch({ pipelines: [passedRun(base)] }) });
-
-    expect(result).toEqual({ decision: "skip", since: base });
-  });
-});
-
-describe("a chain of skips", () => {
-  it("keeps the sha of the original real run, not the skipping pipeline's", async () => {
-    const realRun = git("rev-parse", "HEAD");
-    const skipped = touch("src/a.test.ts");
-    touch("src/b.test.ts");
-
-    const result = await gate({
-      env: slotEnv,
-      fetchImpl: fakeFetch({
-        pipelines: [
-          // The newest pipeline skipped: its cells exited 0 and count as passed.
-          { id: 299, sha: skipped, jobs: [cell("success")], gate: gateSkip(realRun) + SLOTS },
-        ],
-      }),
-    });
-
-    expect(result).toEqual({ decision: "skip", since: realRun });
-    expect(written()).toContain(`UPGRADE_CELLS_SINCE=${realRun}`);
-    expect(written()).not.toContain(skipped);
-    expect(lines()).toContain(realRun);
-  });
-
-  it("writes run when an update-relevant change came after the original run", async () => {
-    const realRun = git("rev-parse", "HEAD");
-    const skipped = touch("src/a.test.ts");
-    touch("compose/x.yml");
-
-    const result = await gate({
-      env: slotEnv,
-      fetchImpl: fakeFetch({
-        pipelines: [{ id: 299, sha: skipped, jobs: [cell("success")], gate: gateSkip(realRun) + SLOTS }],
-      }),
-    });
-
-    expectRun(result);
-  });
-
-  it("writes run when the skipping pipeline's own change was update-relevant", async () => {
-    // The skip would have been wrong to rely on: the diff runs from the real run.
-    const realRun = git("rev-parse", "HEAD");
-    const skipped = touch("scripts/install.sh");
-    touch("src/b.test.ts");
-
-    const result = await gate({
-      env: slotEnv,
-      fetchImpl: fakeFetch({
-        pipelines: [{ id: 299, sha: skipped, jobs: [cell("success")], gate: gateSkip(realRun) + SLOTS }],
-      }),
-    });
-
-    expectRun(result);
-  });
-});
-
-describe("which earlier pipeline is the base", () => {
-  it("walks on past a failed cell to an older pipeline that passed", async () => {
-    const older = git("rev-parse", "HEAD");
-    const newer = touch("src/a.test.ts");
-    touch("src/b.test.ts");
-
-    const result = await gate({
-      env: slotEnv,
-      fetchImpl: fakeFetch({
-        pipelines: [
-          { id: 299, sha: newer, jobs: [cell("failed")], gate: gateRun + SLOTS },
-          passedRun(older, 298),
-        ],
-      }),
-    });
-
-    expect(result).toEqual({ decision: "skip", since: older });
-  });
-
-  it("does not count a pipeline as passed when any one cell failed", async () => {
-    const older = git("rev-parse", "HEAD");
-    const newer = touch("src/a.test.ts");
-
-    const result = await gate({
-      env: slotEnv,
-      fetchImpl: fakeFetch({
-        pipelines: [
-          {
-            id: 299,
-            sha: newer,
-            jobs: [cell("success", "upgrade_cell", 1), cell("failed", "upgrade_cell", 2)],
-            gate: gateRun + SLOTS,
-          },
-          passedRun(older, 298),
-        ],
-      }),
-    });
-
-    expect(result).toEqual({ decision: "skip", since: older });
-  });
-
-  it("counts the launcher job as one of the cells", async () => {
-    const older = git("rev-parse", "HEAD");
-    const newer = touch("src/a.test.ts");
-
-    const result = await gate({
-      env: slotEnv,
-      fetchImpl: fakeFetch({
-        pipelines: [
-          {
-            id: 299,
-            sha: newer,
-            jobs: [cell("success", "upgrade_cell", 1), cell("failed", "upgrade_cell_launcher", 2)],
-            gate: gateRun + SLOTS,
-          },
-          passedRun(older, 298),
-        ],
-      }),
-    });
-
-    expect(result).toEqual({ decision: "skip", since: older });
-  });
-
-  it("takes the newest passed pipeline when several passed", async () => {
-    const oldest = git("rev-parse", "HEAD");
-    const newer = touch("scripts/install.sh");
-    touch("src/a.test.ts");
-
-    const result = await gate({
-      env: slotEnv,
-      fetchImpl: fakeFetch({
-        pipelines: [passedRun(newer, 299), passedRun(oldest, 298)],
-      }),
-    });
-
-    // The newest passed run is the base, so the installer change is covered.
-    expect(result).toEqual({ decision: "skip", since: newer });
-  });
-
-  it("never uses the current pipeline as the base", async () => {
-    const older = git("rev-parse", "HEAD");
-    const current = touch("src/a.test.ts");
-
-    const result = await gate({
-      env: slotEnv,
-      fetchImpl: fakeFetch({
-        pipelines: [passedRun(current, CURRENT, gateSkip(older) + SLOTS), passedRun(older, 298)],
-      }),
-    });
-
-    expect(result).toEqual({ decision: "skip", since: older });
-  });
-
-  it("looks beyond this merge request's pipelines, and still reads at most twenty", async () => {
-    const base = git("rev-parse", "HEAD");
-    touch("src/a.test.ts");
-    const pipelines = Array.from({ length: 25 }, (unused, index) => ({
-      id: 299 - index,
-      sha: base,
-      jobs: [],
-      gate: gateRun + SLOTS,
+  it("runs when it names another cell's pass", () =>
+    runsAfter((api) => {
+      for (const [path, answer] of passes({ cells: [CELLS[0]] })) if (path.startsWith("jobs/")) api.set(path, answer);
+      edit(pointerPath, (record) => { record.job = jobOf(CELLS[0]); })(api);
     }));
 
-    const result = await gate({
-      env: slotEnv,
-      fetchImpl: fakeFetch({
-        pipelines,
-        others: [previewRun(base, 150, 5, gateRun + SLOTS)],
-        mergeRequests: [{ iid: 5, target_branch: "preview" }],
-      }),
-    });
+  it("cannot supply the pipeline, commit or Docker version: those come from the job", async () => {
+    const api = passes({ cells: [MAIL] });
+    edit(pointerPath, (record) => Object.assign(record, { pipeline: 666, commit: "e".repeat(40), docker: "6.6.6", line: "forged" }))(api);
 
-    // Nothing of this merge request passed, but a run on another preview merge request did (#1767 U1).
-    expect(result).toEqual({ decision: "skip", since: base });
-    expect(calls.some((call) => new URL(call.url).pathname === `/api/v4/projects/${PROJECT}/pipelines`
-      || /\/merge_requests(\?|\/)/u.test(call.url) && !call.url.includes(`/merge_requests/${MR}/`))).toBe(true);
-    const jobCalls = calls.filter((call) => /\/pipelines\/\d+\/jobs/u.test(call.url));
-    expect(jobCalls.length).toBeLessThanOrEqual(20);
-  });
-
-  it("reads the gate file from the classify job of the passed pipeline", async () => {
-    const base = git("rev-parse", "HEAD");
-    touch("src/a.test.ts");
-
-    await gate({ env: slotEnv, fetchImpl: fakeFetch({ pipelines: [passedRun(base)] }) });
-
-    expect(calls.map((call) => new URL(call.url).pathname)).toContain(
-      "/api/v4/projects/49/jobs/2990/artifacts/.orbit-upgrade/gate.env",
-    );
+    const { verdict, rest } = (await gate(api)).get(MAIL.id);
+    if (verdict === "skip") expect(rest).toEqual([keyFor(MAIL), String(jobOf(MAIL)), String(PIPELINE), head(), jobUrl(jobOf(MAIL)), DOCKER]);
+    expect(written()).not.toMatch(/666|6\.6\.6|e{40}/u);
   });
 });
 
-describe("the escape hatches and the pipelines that always run", () => {
-  async function withASkippablePass(env) {
-    const base = git("rev-parse", "HEAD");
-    touch("src/a.test.ts");
-    const result = await gate({ env: { ...slotEnv, ...env }, fetchImpl: fakeFetch({ pipelines: [passedRun(base)] }) });
-    return result;
-  }
+describe("the four that always run on the promotion", () => {
+  it("run on a merge request into preview when the pass is from a merge request into dev; the other fourteen skip", async () => {
+    const verdicts = await gate(passes({ target: "dev" }), { env: TO_PREVIEW });
 
-  it("writes run, asking nothing, when there is no token", async () => {
-    const result = await withASkippablePass({ ORBIT_REUSE_TOKEN: "" });
-
-    expectRun(result);
-    expect(calls).toEqual([]);
+    expect(skipped(verdicts)).toEqual(ids().filter((id) => !ALWAYS.includes(id)));
   });
 
-  it("writes run, asking nothing, when the token variable is absent", async () => {
-    const result = await withASkippablePass({ ORBIT_REUSE_TOKEN: undefined });
-
-    expectRun(result);
-    expect(calls).toEqual([]);
+  it("skip on a pass from a merge request into preview (60a)", async () => {
+    expect(skipped(await gate(passes({ target: "preview" }), { env: TO_PREVIEW }))).toEqual(ids());
   });
 
-  it("writes run, asking nothing, when the merge request is labelled 'ci: rerun'", async () => {
-    const result = await withASkippablePass({ CI_MERGE_REQUEST_LABELS: "type: chore,ci: rerun" });
+  it("run when the pass's merge request cannot be read", async () => {
+    const api = passes({ target: "preview" });
+    api.delete(`merge_requests/${EARLIER_MR}`);
 
-    expectRun(result);
-    expect(calls).toEqual([]);
-  });
-
-  it("is not turned off by some other label", async () => {
-    const result = await withASkippablePass({ CI_MERGE_REQUEST_LABELS: "ci: acceptance" });
-
-    expect(result.decision).toBe("skip");
-  });
-
-  it("writes run, asking nothing, when ORBIT_REUSE is off", async () => {
-    const result = await withASkippablePass({ ORBIT_REUSE: "off" });
-
-    expectRun(result);
-    expect(calls).toEqual([]);
-  });
-
-  it("writes run for a merge request into dev", async () => {
-    const result = await withASkippablePass({ CI_MERGE_REQUEST_TARGET_BRANCH_NAME: "dev" });
-
-    expectRun(result);
-  });
-
-  it("writes run for a push to a hotfix branch", async () => {
-    const result = await withASkippablePass({
-      CI_PIPELINE_SOURCE: "push",
-      CI_MERGE_REQUEST_TARGET_BRANCH_NAME: undefined,
-      CI_MERGE_REQUEST_IID: undefined,
-      CI_COMMIT_BRANCH: "hotfix/v0.3.6-1",
-    });
-
-    expectRun(result);
-  });
-
-  it("writes run for a push to preview", async () => {
-    const result = await withASkippablePass({
-      CI_PIPELINE_SOURCE: "push",
-      CI_MERGE_REQUEST_TARGET_BRANCH_NAME: undefined,
-      CI_MERGE_REQUEST_IID: undefined,
-    });
-
-    expectRun(result);
-  });
-
-  it("writes run for a scheduled pipeline", async () => {
-    const result = await withASkippablePass({ CI_PIPELINE_SOURCE: "schedule" });
-
-    expectRun(result);
+    const verdicts = await gate(api, { env: TO_PREVIEW });
+    for (const id of ALWAYS) expect(verdicts.get(id).verdict, id).toBe("run");
   });
 });
 
-describe("any doubt writes run, and the script never throws", () => {
-  it("writes run when the merge request's pipelines cannot be listed", async () => {
-    touch("src/a.test.ts");
-
-    const result = await gate({ env: slotEnv, fetchImpl: fakeFetch({ mrPipelinesStatus: 500 }) });
-
-    expectRun(result);
-    expectNoTokenAnywhere();
-  });
-
-  it("writes run when the request itself throws", async () => {
-    touch("src/a.test.ts");
-    const fetchImpl = async () => {
-      throw new Error(`connection refused (token ${TOKEN} must not leak)`);
-    };
-
-    const result = await gate({ env: slotEnv, fetchImpl });
-
-    expectRun(result);
-    expect(lines()).not.toContain(TOKEN);
-  });
-
-  it("writes run when the jobs of a pipeline cannot be listed", async () => {
-    const base = git("rev-parse", "HEAD");
-    touch("src/a.test.ts");
-
-    const result = await gate({
-      env: slotEnv,
-      fetchImpl: fakeFetch({ pipelines: [passedRun(base)], jobsStatus: 500 }),
-    });
-
-    expectRun(result);
-  });
-
-  it("writes run when the pipeline list is not JSON of the expected shape", async () => {
-    touch("src/a.test.ts");
-    const fetchImpl = async () => ({
-      ok: true,
-      status: 200,
-      json: async () => {
-        throw new SyntaxError("Unexpected token");
-      },
-      text: async () => "<html>",
-    });
-
-    const result = await gate({ env: slotEnv, fetchImpl });
-
-    expectRun(result);
-  });
-
-  it("writes run when the gate file is missing", async () => {
-    const base = git("rev-parse", "HEAD");
-    touch("src/a.test.ts");
-
-    const result = await gate({
-      env: slotEnv,
-      fetchImpl: fakeFetch({ pipelines: [{ ...passedRun(base, 299), gate: undefined }] }),
-    });
-
-    expectRun(result);
-  });
+describe("the pipelines and switches that never skip", () => {
+  const packageCalls = () => calls.filter(({ url }) => url.includes("upgrade-cell-pass"));
 
   it.each([
-    ["garbage", "this is not a dotenv file\n\u0000\u0001"],
-    ["empty", ""],
-    ["an unknown verdict", "UPGRADE_CELLS=maybe\n"],
-    ["a skip with no sha", "UPGRADE_CELLS=skip\n"],
-    ["a skip with an empty sha", "UPGRADE_CELLS=skip\nUPGRADE_CELLS_SINCE=\n"],
-    ["a skip with a malformed sha", "UPGRADE_CELLS=skip\nUPGRADE_CELLS_SINCE=not-a-sha\n"],
-  ])("writes run when the gate file is malformed (%s)", async (unused, gateText) => {
-    const base = git("rev-parse", "HEAD");
-    touch("src/a.test.ts");
+    ["a push to hotfix/*", HOTFIX_PUSH],
+    ["no token", { ORBIT_REUSE_TOKEN: undefined }],
+    ["an empty token", { ORBIT_REUSE_TOKEN: "" }],
+    ["the label ci: rerun", { CI_MERGE_REQUEST_LABELS: "bug,ci: rerun" }],
+    ["ORBIT_REUSE=off", { ORBIT_REUSE: "off" }],
+  ])("%s: every cell runs and no record is asked for", async (_name, env) => {
+    const api = passes({ target: "preview" });
+    expect(skipped(await gate(api))).toEqual(ids());
+    expect(packageCalls().length).toBeGreaterThan(0);
 
-    const result = await gate({
-      env: slotEnv,
-      fetchImpl: fakeFetch({ pipelines: [passedRun(base, 299, gateText + SLOTS)] }),
-    });
-
-    expectRun(result);
+    expect(skipped(await gate(api, { env }))).toEqual([]);
+    expect(packageCalls()).toEqual([]);
   });
 
-  it("writes run when the git diff fails because the base is unknown and cannot be fetched", async () => {
-    touch("src/a.test.ts");
-    const unknownBase = "1234567890abcdef1234567890abcdef12345678";
+  it("another label turns nothing off", async () => {
+    expect(skipped(await gate(passes(), { env: { CI_MERGE_REQUEST_LABELS: "ci: acceptance" } }))).toEqual(ids());
+  });
+});
 
-    const result = await gate({
-      env: slotEnv,
-      fetchImpl: fakeFetch({ pipelines: [passedRun(unknownBase)] }),
-    });
+describe("what it prints", () => {
+  it("is one line per cell, with run or skip and the reason", async () => {
+    await gate(passes({ cells: [MAIL] }));
 
-    expectRun(result);
+    for (const cell of CELLS) {
+      const own = logged.flatMap((text) => text.split("\n")).filter((text) => text.includes(cell.name));
+      expect(own, cell.name).toHaveLength(1);
+      const [, verdict, reason] = /\b(run|skip)\b(.*)$/u.exec(own[0].replace(cell.name, "")) ?? [];
+      expect(verdict, own[0]).toBe(cell === MAIL ? "skip" : "run");
+      expect(reason, own[0]).toMatch(/[a-z0-9]{3}/iu);
+      if (cell === MAIL) expect(own[0]).toContain(String(jobOf(MAIL)));
+    }
   });
 
-  it("writes run when the working directory is not a git repository", async () => {
-    const base = git("rev-parse", "HEAD");
-    const notARepo = mkdtempSync(join(directory, "plain-"));
-
-    const result = await run({
-      env: environment(),
-      argv: [outFile],
-      fetchImpl: fakeFetch({ pipelines: [passedRun(base)] }),
-      cwd: notARepo,
-      log,
-    });
-
-    expectRun(result);
+  it("makes the directory of the file it writes", async () => {
+    outFile = join(directory, ".orbit-upgrade", "gate.env");
+    expect(skipped(await gate(passes()))).toEqual(ids());
   });
 });
 
 describe("the token", () => {
-  it("is sent as the PRIVATE-TOKEN header on every request", async () => {
-    const base = git("rev-parse", "HEAD");
-    touch("src/a.test.ts");
-
-    await gate({ env: slotEnv, fetchImpl: fakeFetch({ pipelines: [passedRun(base)] }) });
-
+  it("is sent as PRIVATE-TOKEN on every request, only to the configured API", async () => {
+    await gate(passes());
     expect(calls.length).toBeGreaterThan(0);
-    for (const call of calls) {
-      const names = Object.keys(call.headers);
-      const name = names.find((entry) => entry.toLowerCase() === "private-token");
-      expect(name).toBeDefined();
-      expect(call.headers[name]).toBe(TOKEN);
+    for (const { url, headers } of calls) {
+      expect(url.startsWith(`${API}/projects/${PROJECT}/`), url).toBe(true);
+      expect(headers["PRIVATE-TOKEN"]).toBe(TOKEN);
     }
-    expect(calls.map((call) => call.url).join("\n")).not.toContain(TOKEN);
   });
 
-  it("goes to the configured API base", async () => {
-    await gate({ env: slotEnv, fetchImpl: fakeFetch({ pipelines: [] }) });
-
-    expect(calls.every((call) => call.url.startsWith(`${API}/`))).toBe(true);
-  });
-
-  it("appears in no logged line, whatever was decided", async () => {
-    const base = git("rev-parse", "HEAD");
-    touch("src/a.test.ts");
-    await gate({ env: slotEnv, fetchImpl: fakeFetch({ pipelines: [passedRun(base)] }) });
-    expectNoTokenAnywhere();
-
-    touch("scripts/install.sh");
-    await gate({ env: slotEnv, fetchImpl: fakeFetch({ pipelines: [passedRun(base)] }) });
-    expectNoTokenAnywhere();
-
-    await gate({ env: slotEnv, fetchImpl: fakeFetch({ mrPipelinesStatus: 401 }) });
-    expectNoTokenAnywhere();
-
-    await gate({ env: { ORBIT_REUSE: "off" }, fetchImpl: fakeFetch() });
-    expectNoTokenAnywhere();
-  });
-});
-
-describe("review additions (note 51657)", () => {
-  const filler = (count) => Array.from({ length: count }, (unused, index) => ({
-    id: 5000 + index,
-    name: `lane_${index}`,
-    status: "success",
-  }));
-
-  it("writes run when a failed cell is on the second page of the jobs listing", async () => {
-    const base = git("rev-parse", "HEAD");
-    touch("src/a.test.ts");
-    const pipeline = {
-      id: 299,
-      sha: base,
-      pages: [[...filler(99), cell("success", "upgrade_cell", 1)], [cell("failed", "upgrade_cell", 2)]],
-      gate: gateRun + SLOTS,
+  it("appears in no URL, logged line or written file, even when an error quotes it", async () => {
+    await gate(passes());
+    const quiet = () => {
+      expect(lines()).not.toContain(TOKEN);
+      expect(written()).not.toContain(TOKEN);
+      expect(calls.map(({ url }) => url).join("\n")).not.toContain(TOKEN);
     };
-
-    const result = await gate({ env: slotEnv, fetchImpl: fakeFetch({ pipelines: [pipeline] }) });
-
-    expectRun(result);
-    expect(calls.some((call) => new URL(call.url).searchParams.get("page") === "2")).toBe(true);
+    quiet();
+    await gate(new Map(), { fetchImpl: async () => { throw new Error(`refused for ${TOKEN}`); } });
+    quiet();
   });
 
-  it("still writes skip when every cell, on both pages, passed", async () => {
-    const base = git("rev-parse", "HEAD");
-    touch("src/a.test.ts");
-    const pipeline = {
-      id: 299,
-      sha: base,
-      pages: [[...filler(99), cell("success", "upgrade_cell", 1)], [cell("success", "upgrade_cell", 2)]],
-      gate: gateRun + SLOTS,
-    };
-
-    const result = await gate({ env: slotEnv, fetchImpl: fakeFetch({ pipelines: [pipeline] }) });
-
-    expect(result).toEqual({ decision: "skip", since: base });
-  });
-
-  it("writes run for a non-ASCII path under config/ after a passed run", async () => {
-    const base = git("rev-parse", "HEAD");
-    touch("config/\u00e9.json");
-
-    const result = await gate({ env: slotEnv, fetchImpl: fakeFetch({ pipelines: [passedRun(base)] }) });
-
-    expectRun(result);
-  });
-
-  it("does not take an earlier pipeline that is still running as the base", async () => {
-    const older = git("rev-parse", "HEAD");
-    const newer = touch("src/a.test.ts");
-    touch("src/b.test.ts");
-
-    const result = await gate({
-      env: slotEnv,
-      fetchImpl: fakeFetch({
-        pipelines: [{ ...passedRun(newer, 299, gateRun + SLOTS), status: "running" }, passedRun(older, 298)],
-      }),
-    });
-
-    expect(result).toEqual({ decision: "skip", since: older });
-  });
-
-  it.each(["created", "pending", "running", "waiting_for_resource", "preparing", "scheduled"])(
-    "writes run when the only earlier pipeline is %s",
-    async (status) => {
-      const base = git("rev-parse", "HEAD");
-      touch("src/a.test.ts");
-
-      const result = await gate({
-        env: slotEnv,
-        fetchImpl: fakeFetch({ pipelines: [{ ...passedRun(base), status }] }),
-      });
-
-      expectRun(result);
-    },
-  );
-
-  it("masks CI_JOB_TOKEN in a logged git fetch error", async () => {
+  it("masks CI_JOB_TOKEN when git quotes it in a failed fetch", async () => {
     const jobToken = "TEST-JOB-TOKEN-NOT-REAL";
-    git("remote", "add", "origin", join(directory, "missing", jobToken));
-    touch("src/a.test.ts");
-    const unknownBase = "1234567890abcdef1234567890abcdef12345678";
+    git("remote", "add", "origin", join(directory, `missing-${jobToken}`));
+    const api = passes({ cells: [MAIL] });
+    edit(jobPath(), (job) => { job.commit.id = "f".repeat(40); })(api);
 
-    const result = await gate({
-      env: { CI_JOB_TOKEN: jobToken },
-      fetchImpl: fakeFetch({ pipelines: [passedRun(unknownBase)] }),
-    });
-
-    expectRun(result);
+    expect(skipped(await gate(api, { env: { CI_JOB_TOKEN: jobToken } }))).toEqual([]);
     expect(lines()).not.toContain(jobToken);
-    expect(written()).not.toContain(jobToken);
   });
 });
 
 /*
- * D-F4 (#1722): the gate must re-run the cells for every path that
- * upgrade-versions.mjs watches, or a later push that only changes one of them
- * prints SKIP after one green run.
+ * The path list is no longer proof of anything. It stays as the trigger that
+ * starts the cells on a merge request into dev (126a), and gitlab-ci-lanes
+ * holds .upgrade_cell_paths to it through updateRelevant.
+ *
+ * D-F4 (#1722): it must cover every path upgrade-versions.mjs lists.
  */
 describe("the gate watches what upgrade-versions.mjs watches (#1722)", () => {
   // One example path per UPGRADE_MATRIX_PATTERNS entry, keyed by the pattern.
@@ -897,199 +593,5 @@ describe("the gate watches what upgrade-versions.mjs watches (#1722)", () => {
     for (const path of ["README.md", "launcher/README.md", "src/lib/install-orchestrator-notes.md"]) {
       expect(updateRelevant(path)).toBe(false);
     }
-  });
-
-  it("writes run when only launcher/pin.json changed since a passed run", async () => {
-    const base = git("rev-parse", "HEAD");
-    touch("launcher/pin.json");
-
-    const result = await gate({ env: slotEnv, fetchImpl: fakeFetch({ pipelines: [passedRun(base)] }) });
-
-    expectRun(result);
-  });
-
-  it("writes run when only the install orchestrator changed since a passed run", async () => {
-    const base = git("rev-parse", "HEAD");
-    touch("src/lib/install-orchestrator/steps.ts");
-
-    const result = await gate({ env: slotEnv, fetchImpl: fakeFetch({ pipelines: [passedRun(base)] }) });
-
-    expectRun(result);
-  });
-});
-
-/*
- * Reuse across merge requests into preview (#1767 U1-U6). Assumed API shape:
- * the project-wide pipeline list carries id, sha, status, source and ref; a
- * run's slot tags are ORBIT_UPGRADE_SLOT_* lines in its gate artefact, and
- * this pipeline's are in its environment.
- */
-describe("a passed run on another merge request into preview (#1767)", () => {
-  const crossMr = (env, others, extra = {}) => ({
-    env,
-    fetchImpl: fakeFetch({ others, mergeRequests: PREVIEW_MRS, ...extra }),
-  });
-
-  it("skips when it ran on the same base with the same slot tags", async () => {
-    const base = git("rev-parse", "HEAD");
-    touch("src/a.test.ts");
-
-    const result = await gate(crossMr(slotEnv, [previewRun(base, 250, 5, gateRun + SLOTS)]));
-
-    expect(result).toEqual({ decision: "skip", since: base });
-    expect(written()).toContain(`UPGRADE_CELLS_SINCE=${base}`);
-  });
-
-  it("takes the base B from a skip's own gate artefact, not the run's sha", async () => {
-    const real = git("rev-parse", "HEAD");
-    const reused = touch("src/a.test.ts");
-    touch("src/b.test.ts");
-
-    const result = await gate(crossMr(slotEnv, [previewRun(reused, 250, 5, gateSkip(real) + SLOTS)]));
-
-    expect(result).toEqual({ decision: "skip", since: real });
-  });
-
-  it("runs when a slot tag differs (a new stable release)", async () => {
-    const base = git("rev-parse", "HEAD");
-    touch("src/a.test.ts");
-
-    const result = await gate(crossMr(
-      { ...slotEnv, ORBIT_UPGRADE_SLOT_LATEST_1: "v1.3.0" },
-      [previewRun(base, 250, 5, gateRun + SLOTS)],
-    ));
-
-    expectRun(result);
-  });
-
-  it("runs when the run recorded no slot tags but this pipeline has them", async () => {
-    const base = git("rev-parse", "HEAD");
-    touch("src/a.test.ts");
-
-    expectRun(await gate(crossMr(slotEnv, [previewRun(base, 250, 5, gateRun)])));
-  });
-
-  it("runs when this pipeline has no slot tags, even if a passed run matches otherwise", async () => {
-    const base = git("rev-parse", "HEAD");
-    touch("src/a.test.ts");
-
-    // The run's gate file also has no slot lines: two empty strings must not count as equal.
-    expectRun(await gate(crossMr({}, [previewRun(base, 250, 5, gateRun)])));
-    // ...and a run that did record tags is no match for a pipeline that has none.
-    expectRun(await gate(crossMr({}, [previewRun(base, 250, 5, gateRun + SLOTS)])));
-  });
-
-  it("treats a run whose gate file has no slot lines as missing data and ends the search with run", async () => {
-    const base = git("rev-parse", "HEAD");
-    touch("src/a.test.ts");
-
-    // Newest is a pre-slot artefact; an older run matches in every way. Passing the
-    // newest over and skipping on the older one would be a wrong skip.
-    expectRun(await gate(crossMr(slotEnv, [
-      previewRun(base, 250, 5, gateRun),
-      previewRun(base, 240, 6, gateRun + SLOTS),
-    ])));
-  });
-
-  it("runs when an update-relevant path changed since B", async () => {
-    const base = git("rev-parse", "HEAD");
-    touch("scripts/install.sh");
-
-    expectRun(await gate(crossMr(slotEnv, [previewRun(base, 250, 5, gateRun + SLOTS)])));
-  });
-
-  it("is never a hotfix push or branch pipeline", async () => {
-    const base = git("rev-parse", "HEAD");
-    touch("src/a.test.ts");
-    const others = [
-      previewRun(base, 250, 5, gateRun + SLOTS, { source: "push", ref: "hotfix/1.2.1" }),
-      previewRun(base, 249, 5, gateRun + SLOTS, { source: "push", ref: "preview" }),
-    ];
-
-    expectRun(await gate(crossMr(slotEnv, others)));
-  });
-
-  it("is never a merge request into another branch", async () => {
-    const base = git("rev-parse", "HEAD");
-    touch("src/a.test.ts");
-
-    const result = await gate(crossMr(
-      slotEnv,
-      [previewRun(base, 250, 9, gateRun + SLOTS)],
-      { mergeRequests: [{ iid: 9, target_branch: "dev" }] },
-    ));
-
-    expectRun(result);
-  });
-
-  it("runs when the other run's gate artefact is missing", async () => {
-    const base = git("rev-parse", "HEAD");
-    touch("src/a.test.ts");
-
-    expectRun(await gate(crossMr(slotEnv, [previewRun(base, 250, 5, undefined)])));
-  });
-
-  it("runs when the other run's gate artefact does not parse", async () => {
-    const base = git("rev-parse", "HEAD");
-    touch("src/a.test.ts");
-
-    expectRun(await gate(crossMr(slotEnv, [previewRun(base, 250, 5, "<html>nope</html>")])));
-  });
-
-  it("runs when the other run's base is not a commit in this checkout", async () => {
-    touch("src/a.test.ts");
-    const unknown = "0123456789abcdef0123456789abcdef01234567";
-
-    expectRun(await gate(crossMr(slotEnv, [previewRun(unknown, 250, 5, gateRun + SLOTS)])));
-  });
-
-  it("runs when the project-wide listing cannot be read", async () => {
-    const base = git("rev-parse", "HEAD");
-    touch("src/a.test.ts");
-    const failing = async (url) => {
-      const path = new URL(String(url)).pathname;
-      if (path.endsWith(`/projects/${PROJECT}/pipelines`) || /\/merge_requests$/u.test(path)) return fail(500);
-      return fakeFetch({ others: [previewRun(base, 250, 5, gateRun + SLOTS)], mergeRequests: PREVIEW_MRS })(url);
-    };
-
-    expectRun(await gate({ env: slotEnv, fetchImpl: failing }));
-  });
-
-  it("names the reused run, its sha and the base in the skip line", async () => {
-    const base = git("rev-parse", "HEAD");
-    const reused = touch("src/a.test.ts");
-    touch("src/b.test.ts");
-
-    await gate(crossMr(slotEnv, [previewRun(reused, 250, 5, gateSkip(base) + SLOTS)]));
-
-    expect(lines()).toMatch(/upgrade cells: skip/u);
-    expect(lines()).toContain("250");
-    expect(lines()).toContain(reused);
-    expect(lines()).toContain(base);
-    expectNoTokenAnywhere();
-  });
-
-  it.each([
-    ["no token", { ORBIT_REUSE_TOKEN: "" }],
-    ["the label ci: rerun", { CI_MERGE_REQUEST_LABELS: "ci: rerun" }],
-    ["ORBIT_REUSE=off", { ORBIT_REUSE: "off" }],
-  ])("still runs, asking nothing, with %s", async (unused, force) => {
-    const base = git("rev-parse", "HEAD");
-    touch("src/a.test.ts");
-
-    expectRun(await gate(crossMr({ ...slotEnv, ...force }, [previewRun(base, 250, 5, gateRun + SLOTS)])));
-    expect(calls).toEqual([]);
-  });
-
-  it("keeps reusing this merge request's own passed run (U6)", async () => {
-    const base = git("rev-parse", "HEAD");
-    touch("src/a.test.ts");
-
-    const result = await gate({
-      env: slotEnv,
-      fetchImpl: fakeFetch({ pipelines: [passedRun(base, 299, gateRun + SLOTS)], mergeRequests: PREVIEW_MRS }),
-    });
-
-    expect(result).toEqual({ decision: "skip", since: base });
   });
 });

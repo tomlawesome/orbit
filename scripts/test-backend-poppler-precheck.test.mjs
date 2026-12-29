@@ -18,6 +18,12 @@ import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
+// Commits here are in throwaway repositories: keep this machine's git settings,
+// and so its commit hook, out of them (#1990; vitest files get this from
+// tests/support/throwaway-git.ts, which node's own runner does not load).
+process.env.GIT_CONFIG_GLOBAL = "/dev/null";
+process.env.GIT_CONFIG_NOSYSTEM = "1";
+
 // #1793: scripts/test-backend.sh checks, before any work, that pdfinfo and
 // pdftoppm (poppler) are installed, and stops at once with one stderr line if
 // either is missing. Written from the specification alone. Stub `node` and
