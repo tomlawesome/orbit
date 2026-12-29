@@ -128,6 +128,10 @@ const EXPECTED_ROUTES = [
   // Spends a setup or recovery link and signs its owner in (M7 slice 8,
   // #911, ADR-0023 §3): signed out by design, called by `/setup/<token>`.
   "/api/auth/local/setup",
+  // #2172: whether a setup, recovery or reset link is still good, asked by
+  // `/setup/<token>`'s load before it draws a form. Signed out by design; it
+  // writes nothing.
+  "/api/auth/local/setup/view",
   "/api/auth/login",
   // The caller's own sign-in methods and their removal (M7, ADR-0023 §6).
   "/api/auth/methods",

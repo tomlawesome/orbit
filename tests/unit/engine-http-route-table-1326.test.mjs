@@ -54,6 +54,7 @@ const METHODS = {
   "/api/auth/local/password": ["POST"],
   "/api/auth/local/reset": ["POST"],
   "/api/auth/local/setup": ["POST"],
+  "/api/auth/local/setup/view": ["POST"],
   "/api/auth/login": ["GET"],
   "/api/auth/logout": ["POST"],
   "/api/auth/methods": ["GET"],

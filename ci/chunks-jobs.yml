@@ -1469,6 +1469,7 @@ chunks:kit:
       tests/integration/provider-address-retires-links-2151.test.ts
       tests/integration/recent-authentication.test.ts
       tests/integration/session-limits-and-retention.test.ts
+      tests/integration/setup-link-view-2172.test.ts
       tests/integration/sign-in-approval-address-2173.test.ts
       tests/integration/sign-in-approval-mail-limit-1882.test.ts
       tests/integration/sign-in-approval-maybe-delivered-1896.test.ts
@@ -2031,11 +2032,16 @@ chunks:kit:
       tests/unit/settings-sign-out.test.mjs
       tests/unit/settings-text-size-tab-stop.test.mjs
       tests/unit/settings-waiting-counts-held-mail-1810.test.js
+      tests/unit/setup-link-page-2172.test.mjs
+      tests/unit/setup-link-page-load-2172.test.mjs
+      tests/unit/setup-link-view-route-2172.test.mjs
       tests/unit/shell-boundary-1326.test.mjs
       tests/unit/shell-gates-1326.test.mjs
       tests/unit/shell-loads-1326.test.mjs
       tests/unit/sign-in-address-limits-2173.test.mjs
       tests/unit/sign-in-answers-2145.test.mjs
+      tests/unit/sign-in-forgot-cards-2172.test.mjs
+      tests/unit/sign-in-forgot-door-2172.test.mjs
       tests/unit/sign-in-saved-card-1901.test.mjs
       tests/unit/sign-in-without-key-removed.test.mjs
       tests/unit/sign-out-descent-home-ready-2006.test.mjs
