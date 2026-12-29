@@ -131,7 +131,7 @@ function running(pid) {
   }
 }
 
-/** repair.sh's owner_step_grace (repair.sh:1590): root's reader of an owner step is bounded at the limit plus this. */
+/** repair.sh's `owner_step_grace`: root's reader of an owner step is bounded at the limit plus this. */
 export const OWNER_STEP_GRACE = 5;
 
 /**

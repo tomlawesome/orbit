@@ -278,7 +278,7 @@ describe("the pipeline and the declarations agree", () => {
     }
   });
 
-  it("puts the image-running jobs on the image artefact: ADR-0028's six and the two webkit jobs (#1192); smoke_firefox retired (#1615)", () => {
+  it("puts the image-running jobs on the image artefact: ADR-0028's six and the one webkit job (#1192, #2165); smoke_firefox retired (#1615)", () => {
     expect(jobsOnArtefact(config, "image")).toEqual([
       "acceptance",
       "launcher_install_compat",
@@ -286,7 +286,6 @@ describe("the pipeline and the declarations agree", () => {
       "smoke",
       "smoke_local_only",
       "smoke_webkit",
-      "smoke_webkit_mobile",
       "supply_chain_image",
     ]);
     for (const job of ["fast_checks", "rig_chromium", "rig_firefox", "rig_webkit", "rig_webkit_phone", "film_webkit"]) {
@@ -583,19 +582,22 @@ describe("the retired private-names job is named nowhere it would mislead (D-F10
 describe("sharded candidates (#1546)", () => {
   const raw = JSON.parse(readFileSync(new URL("./job-inputs.json", import.meta.url), "utf8"));
 
-  it("declares the shard counts of the design: rig_chromium 3, rig_firefox 2, rig_webkit 4, rig_webkit_phone 5, film_webkit 2", () => {
+  it("declares the shard counts of the design: rig_chromium 3, rig_firefox 2, rig_webkit 4, rig_webkit_phone 5, film_webkit 2, screens_chromium 3 (#2163), smoke 2 (#2166), smoke_webkit 2 (#2165), launcher_install_compat 2 (#1741)", () => {
+    expect(raw.jobs.smoke.shards).toBe(2);
+    expect(raw.jobs.smoke_webkit.shards).toBe(2);
+    expect(raw.jobs.launcher_install_compat.shards).toBe(2);
     expect(raw.jobs.rig_chromium.shards).toBe(3);
+    expect(raw.jobs.screens_chromium.shards).toBe(3);
     expect(raw.jobs.rig_firefox.shards).toBe(2);
     expect(raw.jobs.rig_webkit.shards).toBe(4);
     expect(raw.jobs.rig_webkit_phone.shards).toBe(5);
     expect(raw.jobs.film_webkit.shards).toBe(2);
   });
 
-  it("shards nothing else, and screens_chromium runs alone", () => {
+  it("shards nothing else (#2163: screens_chromium is three chunks, as rig_chromium is three shards)", () => {
     const sharded = Object.entries(raw.jobs).filter(([, job]) => job.shards !== undefined).map(([name]) => name).sort();
     // #2128: `fast` (five Vitest shards, #1933) and `integration` (five) are chunk jobs, which forbid `parallel:`.
-    expect(sharded).toEqual(["film_webkit", "rig_chromium", "rig_firefox", "rig_webkit", "rig_webkit_phone"]);
-    expect(raw.jobs.screens_chromium.shards).toBeUndefined();
+    expect(sharded).toEqual(["film_webkit", "launcher_install_compat", "rig_chromium", "rig_firefox", "rig_webkit", "rig_webkit_phone", "screens_chromium", "smoke", "smoke_webkit"]);
   });
 
   it("lists screens_chromium as a source-keyed candidate with no deny-list, like the rig jobs", () => {
@@ -610,6 +612,7 @@ describe("sharded candidates (#1546)", () => {
     expect(shardNames(config, "rig_webkit")).toEqual(["rig_webkit 1/4", "rig_webkit 2/4", "rig_webkit 3/4", "rig_webkit 4/4"]);
     expect(shardNames(config, "rig_chromium")).toEqual(["rig_chromium 1/3", "rig_chromium 2/3", "rig_chromium 3/3"]);
     expect(shardNames(config, "film_webkit")).toEqual(["film_webkit 1/2", "film_webkit 2/2"]);
+    expect(shardNames(config, "screens_chromium")).toEqual(["screens_chromium 1/3", "screens_chromium 2/3", "screens_chromium 3/3"]);
     expect(shardNames(config, "rig_webkit_phone")).toEqual([1, 2, 3, 4, 5].map((n) => `rig_webkit_phone ${n}/5`));
   });
 
@@ -623,8 +626,21 @@ describe("sharded candidates (#1546)", () => {
 
   it("names an unsharded job as itself", () => {
     expect(shardNames(config, "fast_checks")).toEqual(["fast_checks"]);
-    expect(shardNames(config, "screens_chromium")).toEqual(["screens_chromium"]);
-    expect(shardNames(config, "smoke")).toEqual(["smoke"]);
+  });
+
+  // #2166: `smoke` is two chunks, each the unit of evidence under its own name.
+  it("names the two chunks of smoke, in order (#2166)", () => {
+    expect(shardNames(config, "smoke")).toEqual(["smoke 1/2", "smoke 2/2"]);
+  });
+
+  // #2165 points 1 and 6: the two WebKit chunks are each the unit of evidence under their own name.
+  it("names the two chunks of smoke_webkit, in order (#2165)", () => {
+    expect(shardNames(config, "smoke_webkit")).toEqual(["smoke_webkit 1/2", "smoke_webkit 2/2"]);
+  });
+
+  // #1741: the two chunks of the install check are each the unit of evidence under their own name.
+  it("names the two chunks of launcher_install_compat, in order (#1741)", () => {
+    expect(shardNames(config, "launcher_install_compat")).toEqual(["launcher_install_compat 1/2", "launcher_install_compat 2/2"]);
   });
 
   it("follows the declared count", () => {
@@ -641,6 +657,15 @@ describe("sharded candidates (#1546)", () => {
     expect(key, "rig_webkit has a final key").toBeTruthy();
     const lines = formatVariables(keys, (job) => shardNames(config, job)).split("\n");
     for (const n of [1, 2, 3, 4]) expect(lines, `shard ${n}/4`).toContain(`ORBIT_INPUTS_RIG_WEBKIT_${n}_4=${key}`);
+  });
+
+  it("publishes each screens_chromium chunk's variable under its own name (#2163 point 10)", () => {
+    const keys = computeKeys(config, tree);
+    const key = keys.get("screens_chromium").key;
+    expect(key, "screens_chromium has a final key").toBeTruthy();
+    const lines = formatVariables(keys, (job) => shardNames(config, job)).split("\n");
+    for (const n of [1, 2, 3]) expect(lines, `chunk ${n}/3`).toContain(`ORBIT_INPUTS_SCREENS_CHROMIUM_${n}_3=${key}`);
+    expect(lines.some((line) => line.startsWith("ORBIT_INPUTS_SCREENS_CHROMIUM=")), "no whole-job variable").toBe(false);
   });
 
   it("turns a shard name into the variable suffix the gate uses", () => {

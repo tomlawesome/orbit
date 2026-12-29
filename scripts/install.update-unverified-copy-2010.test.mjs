@@ -7,7 +7,6 @@ import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
 import { copyInstalledFolder, repositoryRoot, runInstall, runInstallSignalled, scratchDir, terminalFailure } from "./install-test-support.mjs";
 import { TO, envImage, installed, update, updateEnv } from "./install-update-1987-fixture.mjs";
 import {
-  DOES_NOT_MATCH,
   NEW_IMAGE,
   OLD_IMAGE,
   RESUME_LINE,
@@ -17,8 +16,11 @@ import {
   backupRuns,
   buildInterruptedTemplate,
   changesMade,
+  expectRefusalMarker,
+  expectRefusedFolder,
   recordText,
   recoveryCommands,
+  refusalLine,
   stagingFolder,
   stderrOrbit,
   stoppedFolder,
@@ -68,7 +70,7 @@ const P_LINE = (name) =>
   );
 const U_FIRST = (name) =>
   new RegExp(
-    `^Orbit installer: an earlier install or update in this folder was stopped and left ${folderOf(name)}\\. An older release made it without marking its copy of the previous files as whole, so the copy may be incomplete; nothing was put back and nothing was touched\\. Do not run Repair on it: the Repair of an older release takes away files that are missing from the copy\\.$`,
+    `^Orbit installer: an earlier install or update in this folder was stopped and left ${folderOf(name)}\\. Its copy of the previous files is not marked as whole \\(an older release never marked one, and a run stopped just before the mark leaves one unmarked\\), so the copy may be incomplete; nothing was put back and nothing was touched\\. Do not run Repair on it: the Repair of an older release takes away files that are missing from the copy\\.$`,
     "u",
   );
 const U_SECOND = (name) =>
@@ -147,12 +149,13 @@ const P_SHAPES = {
   "the copy lacks .orbit-secrets, the rest matching": { lacking: [".orbit-secrets"] },
 };
 
-/** A refusal in the form of "does not match its record", in U's words: exit 1, action=repair, nothing touched, Repair never named. */
+/** The refusal in U's words: exit 1, action=abort (#1990: never repair, which the words forbid), no command, nothing touched, Repair never named. */
 function expectU(result, dir, before, name = STAGING) {
   expect(result.status, result.stderr).toBe(1);
   expect(matching(result, U_FIRST(name)), stderrOrbit(result).join("\n")).toHaveLength(1);
   expect(matching(result, U_SECOND(name))).toHaveLength(1);
-  expect(terminalFailure(result.stdout) ?? "").toMatch(/ action=repair( |$)/u);
+  expect(terminalFailure(result.stdout) ?? "").toMatch(/ state=failed reason=failure action=abort( |$)/u);
+  expect(result.stdout).not.toContain("recovery=command");
   expect(recoveryCommands(result.stdout)).toEqual([]);
   expect(result.stdout.split("\n").filter((entry) => entry.startsWith("update plan "))).toEqual([]);
   expect(changesMade(result)).toEqual([]);
@@ -175,7 +178,7 @@ describe("install.sh --update, no record, an old-layout staging folder (#2010)",
     expect(envImage(dir)).toBe(NEW_IMAGE);
   });
 
-  it("U (one held path differs): the two lines, action=repair, exit 1, the folder and the deployment byte for byte, Repair never named", () => {
+  it("U (one held path differs): the two lines, action=abort, exit 1, the folder and the deployment byte for byte, Repair never named", () => {
     const dir = installed();
     oldCopy(dir, { shape: differing });
     const before = exactFiles(dir);
@@ -246,7 +249,7 @@ describe("install.sh --update, a dead `backed-up` record with no files/, an old-
 describe("install.sh --update, a marked folder with a copy and no sign beside a dead `backed-up` record (#2010)", () => {
   beforeAll(buildInterruptedTemplate);
 
-  it("the does-not-match refusal; nothing moved to files/", () => {
+  it("the staging-folder refusal (#2021); nothing moved to files/", () => {
     const folder = stoppedFolder();
     writeRecord(folder, { state: "backed-up" });
     const staging = stagingFolder(folder, { marker: true, original: true, sign: false });
@@ -255,11 +258,11 @@ describe("install.sh --update, a marked folder with a copy and no sign beside a 
     const recordBefore = recordText(folder);
     const result = update(folder.dir);
     expect(result.status).toBe(1);
-    expect(stderrOrbit(result)).toContain(DOES_NOT_MATCH);
+    expect(stderrOrbit(result)).toContain(refusalLine("staging-folder"));
     expect(existsSync(folder.filesDir), "nothing moved to files/").toBe(false);
     expect(lstatSync(join(staging, "rollback", "original")).isDirectory()).toBe(true);
     expect(changesMade(result)).toEqual([]);
-    expect(exactFiles(folder.dir)).toEqual(before);
+    expectRefusedFolder(folder.dir, [folder.recordPath], "staging-folder", before, exactFiles);
     expect(recordText(folder)).toBe(recordBefore);
   });
 });
@@ -301,13 +304,14 @@ describe("install.sh --update, a dead `committed` record, the resumed apply run 
     expect(envImage(folder.dir)).toBe(NEW_IMAGE);
   });
 
-  it("resume's checks failing first (the live image is not the record's to-image): the does-not-match refusal, the folder still there", () => {
+  it("resume's checks failing first (the live image is not the record's to-image): the live-image refusal (#2021), its marker written, the folder still there", () => {
     const folder = killedFolder();
     lockGoneStale(folder.dir);
     writeRecord(folder, { "to-image": `${NEW_IMAGE.slice(0, NEW_IMAGE.indexOf("@"))}@sha256:${"8".repeat(64)}` });
     const result = update(folder.dir);
     expect(result.status).toBe(1);
-    expect(stderrOrbit(result)).toContain(DOES_NOT_MATCH);
+    expect(stderrOrbit(result)).toContain(refusalLine("live-image"));
+    expectRefusalMarker(folder.recordPath, "live-image");
     expect(stagingOf(folder.dir)).toEqual([folder.staging]);
     expect(matching(result, P_LINE(folder.staging))).toEqual([]);
   });

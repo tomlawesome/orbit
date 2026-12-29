@@ -6,7 +6,7 @@
 # (#2102); each is fetched from the job that publishes it. Used
 # by publish-channel.sh (second-parent path) and promote-stable.sh, so the
 # pipelines?sha= walk lives in one place. A branch-ref artifact URL would not
-# do: a hotfix branch is deleted when it merges, and the newest pipeline on
+# do: a hotfix branch may be deleted when it merges, and the newest pipeline on
 # `preview` has no manifest after an empty back-merge (#2127). The commit's own
 # pipelines are found instead.
 #
@@ -53,7 +53,31 @@ api_curl() {
   curl --silent --show-error --fail --max-time 60 --max-filesize 20000000 --header "@${header_file}" "$@"
 }
 
-pipelines="$(api_curl "${project_api}/pipelines?sha=${commit}&per_page=100")" ||
+pages="$(mktemp -d)" || fail "could not create a temporary folder"
+trap 'rm -rf -- "$pages"' EXIT
+
+# api_list <list url, with its query>: prints every page of a listing as one
+# JSON array, following X-Next-Page until it is empty (#1990; the walk of
+# carry-previous-release.sh). A failed request for any page is a failure. A
+# next page that is not a later one is a failure too, never a loop.
+api_list() {
+  local page=1 next files=()
+  while :; do
+    : > "${pages}/headers" || return 1
+    api_curl --dump-header "${pages}/headers" "${1}&page=${page}" > "${pages}/${page}.json" || return 1
+    files+=("${pages}/${page}.json")
+    next="$(tr -d '\r' < "${pages}/headers" | awk -F': *' 'tolower($1) == "x-next-page" { v = $2 } END { print v }')" || return 1
+    [[ "$next" =~ ^[0-9]{1,9}$ ]] || break
+    if ((10#$next <= page)); then
+      printf 'fetch-tested-manifest: page %s of %s names page %s as the next one\n' "$page" "$1" "$next" >&2
+      return 1
+    fi
+    page="$((10#$next))"
+  done
+  node -e 'const all=[];for(const f of process.argv.slice(1)){try{const p=JSON.parse(require("node:fs").readFileSync(f,"utf8"));if(Array.isArray(p))all.push(...p)}catch{}}process.stdout.write(JSON.stringify(all))' -- "${files[@]}"
+}
+
+pipelines="$(api_list "${project_api}/pipelines?sha=${commit}&per_page=100")" ||
   fail "could not list the pipelines of the tested commit ${commit} (curl's error is above)"
 
 # Prints the id of the pipeline's successful job named $1, if any.
@@ -69,7 +93,7 @@ skipped=()
 unreadable=()
 while IFS= read -r pipeline_id; do
   [[ "$pipeline_id" =~ ^[0-9]+$ ]] || continue
-  jobs="$(api_curl "${project_api}/pipelines/${pipeline_id}/jobs?per_page=100")" || {
+  jobs="$(api_list "${project_api}/pipelines/${pipeline_id}/jobs?per_page=100")" || {
     # Another pipeline may still hold the build; named below if none does.
     unreadable+=("pipeline ${pipeline_id}")
     continue

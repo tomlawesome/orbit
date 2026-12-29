@@ -34,13 +34,14 @@ ${chunks
       paths: []
 ${c.uses ? `    uses: [${c.uses.map((u) => `"${u}"`).join(", ")}]\n` : ""}    tools: [${(c.tools ?? ["node"]).join(", ")}]
     release: ${c.release ?? true}
-${c.always === undefined ? "" : `    always: ${c.always}\n`}`,
+${c.always === undefined ? "" : `    always: ${c.always}\n`}${c.maxAge === undefined ? "" : `    max_record_age_days: ${c.maxAge}\n`}`,
   )
   .join("")}`;
 
 const DEFAULT_CHUNKS = [
-  { name: "test:node:a", tests: ["src/a/**/*.test.ts"] },
-  { name: "test:node:b", tests: ["src/b/*.test.ts", "scripts/tool.test.mjs"] },
+  // The two node chunks hand on coverage files, so each has max_record_age_days (#2181).
+  { name: "test:node:a", tests: ["src/a/**/*.test.ts"], maxAge: 25 },
+  { name: "test:node:b", tests: ["src/b/*.test.ts", "scripts/tool.test.mjs"], maxAge: 25 },
   { name: "test:integration:x", tests: ["tests/integration/**/*.test.ts"], uses: ["test:node:a"] },
 ];
 
@@ -59,7 +60,7 @@ const FILES = {
 };
 
 // The commit of agent-infra's chunks template that .gitlab-ci.yml and the jobs file both include (#2128 step 3).
-const PIN = "7392eef3ae8e613e642aa42b60f7de07bfbb7a74";
+const PIN = "c89ae490e70c1bcece719aefd8714dbdbdfeb9aa";
 const OTHER_PIN = "1111111111111111111111111111111111111111";
 // .gitlab-ci.yml as step 3 has it: the template include, and fast_coverage waiting on chunks:run only (it names no
 // chunk). The list only sets the count of coverage chunks, CHUNK_COVERAGE_BLOBS.
@@ -536,6 +537,85 @@ describe("9. --check", () => {
     writeFileSync(join(root, ".gitlab-ci.yml"), gitlabCi(coverageNeeds(text)));
     const r = run(root, "--check");
     expect(r.code, r.both).toBe(0);
+  });
+
+  // #2181: a chunk that hands on coverage files (the generator's own CHUNK_COVERAGE "true") needs
+  // max_record_age_days, a whole number from 1 to 29: the files are kept 30 days, and a record
+  // older than the key is not trusted, so the chunk runs again before its files are gone.
+  describe("#2181: max_record_age_days on every coverage chunk", () => {
+    // The jobs file is written from a manifest that has every key (the key is in no job), then --check reads the
+    // manifest under test: whatever fails is the key, whether or not the generator itself also refuses it.
+    const checked = (chunks) => {
+      const { root, text } = generate({ chunks: chunks.map((c) => ({ ...c, maxAge: 25 })) });
+      writeFileSync(join(root, "ci/chunks-manifest.yml"), manifestFor(chunks));
+      writeFileSync(join(root, ".gitlab-ci.yml"), gitlabCi(coverageNeeds(text)));
+      return { root, text, r: run(root, "--check") };
+    };
+    const [CA, CB, CX] = DEFAULT_CHUNKS;
+
+    it("a coverage chunk with no max_record_age_days fails --check, naming the chunk and the key", () => {
+      const { r } = checked([{ ...CA, maxAge: undefined }, CB, CX]);
+      expect(r.code, r.both).not.toBe(0);
+      expect(r.both).toContain("test:node:a");
+      expect(r.both).toContain("max_record_age_days");
+    });
+    it("every coverage chunk is named when several lack the key", () => {
+      const { r } = checked([{ ...CA, maxAge: undefined }, { ...CB, maxAge: undefined }, CX]);
+      expect(r.code, r.both).not.toBe(0);
+      expect(r.both).toContain("test:node:a");
+      expect(r.both).toContain("test:node:b");
+    });
+    it("a chunk that hands on no coverage needs no key: the integration chunk and a node:test-only chunk pass without", () => {
+      // chunk b switches to node:test files only, so it writes no coverage and its key may go.
+      const files = { "src/b/three.test.ts": NODE_TEST };
+      const { root, text } = generate({ chunks: [CA, { ...CB, maxAge: undefined }, CX], files, ci: ONLY_A });
+      expect(jobOf(text, "test:node:b").text).toContain('CHUNK_COVERAGE: "false"');
+      expect(jobOf(text, "test:node:a").text).toContain('CHUNK_COVERAGE: "true"');
+      writeFileSync(join(root, ".gitlab-ci.yml"), gitlabCi(["test:node:a"]));
+      const r = run(root, "--check");
+      expect(r.code, r.both).toBe(0);
+      expect(CX.maxAge).toBeUndefined();
+    });
+    it("a chunk that turns into a coverage chunk (a vitest file is added) now needs the key", () => {
+      // Same manifest, no key on chunk b: green while b holds only node:test files, red once it holds a vitest file.
+      const files = { "src/b/three.test.ts": NODE_TEST };
+      const chunks = [CA, { ...CB, maxAge: undefined }, CX];
+      const green = generate({ chunks, files, ci: ONLY_A });
+      writeFileSync(join(green.root, ".gitlab-ci.yml"), gitlabCi(["test:node:a"]));
+      expect(run(green.root, "--check").code).toBe(0);
+      const red = checked(chunks);
+      expect(red.r.code, red.r.both).not.toBe(0);
+      expect(red.r.both).toContain("test:node:b");
+    });
+    for (const ok of [1, 10, 25, 29]) {
+      it(`accepts ${ok}`, () => {
+        const { r } = checked([{ ...CA, maxAge: ok }, CB, CX]);
+        expect(r.code, r.both).toBe(0);
+      });
+    }
+    // Below the files' 30 days, and whole: 0, 30 and more, fractions, text and a negative number are refused.
+    for (const bad of ["0", "30", "31", "3650", "-5", "2.5", "abc", '""', "null", "25d"]) {
+      it(`refuses ${bad}, naming the chunk and the key`, () => {
+        const { r } = checked([{ ...CA, maxAge: bad }, CB, CX]);
+        expect(r.code, r.both).not.toBe(0);
+        expect(r.both).toContain("test:node:a");
+        expect(r.both).toContain("max_record_age_days");
+      });
+    }
+    it("the key changes nothing in the jobs file: it feeds no chunk's record", () => {
+      // Fingerprints hash the manifest entry and the job definition; max_record_age_days is in neither, so
+      // the generated jobs must not carry it, and a new value must not move a byte.
+      const low = generate({ chunks: [{ ...CA, maxAge: 5 }, { ...CB, maxAge: 5 }, CX] }).text;
+      const high = generate({ chunks: [{ ...CA, maxAge: 29 }, { ...CB, maxAge: 29 }, CX] }).text;
+      expect(low).toBe(high);
+      expect(low).not.toContain("max_record_age_days");
+    });
+    it("the key stays below the expire_in the generator writes on the coverage files", () => {
+      const { text } = generate();
+      const days = Number(/expire_in:\s*(\d+) days/.exec(jobOf(text, "test:node:a").text)?.[1]);
+      expect(days).toBe(30);
+      for (const c of [CA, CB]) expect(c.maxAge).toBeLessThan(days);
+    });
   });
 });
 

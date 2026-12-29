@@ -698,3 +698,51 @@ describe("13. rule numbers in the script's comments", () => {
     expect(defText.get(n) ?? "").toContain(word);
   });
 });
+
+// #2181: every coverage chunk carries `max_record_age_days` in the manifest, a hand-kept key like `tools`
+// and `release`. Regenerating the inputs must leave it exactly where it is, wherever the author put it,
+// and `--check` must not call a manifest with it out of date.
+describe("#2181: max_record_age_days survives a regeneration", () => {
+  const KEY = "    max_record_age_days: 25\n";
+  const withKey = (where) => {
+    const root = fixture();
+    const file = join(root, "ci/chunks-manifest.yml");
+    let text = readFileSync(file, "utf8");
+    const chunkA = text.indexOf('  "chunk-a":');
+    const chunkB = text.indexOf('  "chunk-b":');
+    const a = text.slice(chunkA, chunkB);
+    const patched = {
+      "before inputs": a.replace("    inputs:\n", `${KEY}    inputs:\n`),
+      "right after inputs": a.replace("    tools: [node]\n", `${KEY}    tools: [node]\n`),
+      "last in the chunk": a.replace("    release: true\n", `    release: true\n${KEY}`),
+    }[where];
+    expect(patched, where).not.toBe(a);
+    text = text.slice(0, chunkA) + patched + text.slice(chunkB);
+    writeFileSync(file, text);
+    return { root, file };
+  };
+
+  for (const where of ["before inputs", "right after inputs", "last in the chunk"]) {
+    it(`a key ${where} is kept, once, and the inputs are still written`, () => {
+      const { root, file } = withKey(where);
+      const before = readFileSync(file, "utf8");
+      expect(run(root).code).toBe(0);
+      const after = readFileSync(file, "utf8");
+      expect(after.split("max_record_age_days: 25").length - 1).toBe(1);
+      // chunk-a keeps its key; chunk-b never got one
+      const a = after.slice(after.indexOf('  "chunk-a":'), after.indexOf('  "chunk-b":'));
+      expect(a).toContain(KEY);
+      expect(after.slice(after.indexOf('  "chunk-b":'))).not.toContain("max_record_age_days");
+      // everything that is not an inputs block is byte for byte what it was
+      const strip = (t) => t.replace(/ {4}inputs:\n {6}paths:.*\n(?: {8}- .*\n)*/g, "");
+      expect(strip(after)).toBe(strip(before));
+      expect(inputsOf(root, "chunk-a").length).toBeGreaterThan(0);
+    });
+    it(`--check is green on a regenerated manifest with the key ${where}, `, () => {
+      const { root } = withKey(where);
+      expect(run(root).code).toBe(0);
+      const r = run(root, "--check");
+      expect(r.code, r.both).toBe(0);
+    });
+  }
+});

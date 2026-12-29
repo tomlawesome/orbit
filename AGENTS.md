@@ -109,7 +109,7 @@ rig or handing a check to the owner. It lists each script; the rules that matter
   2026-11-01). A change under `web/` runs the rig suite whole locally on its Chromium
   desktop project: today `pnpm --filter orbit-web exec playwright test
   --project=fidelity --grep-invert @quarantine` (the tap-floor measurement is not part of `fidelity`: it is the separate
-  `pocket-measure` project and script, 11 minutes, nightly work, #1616: run
+  `pocket-measure` project and script, 11 minutes by hand, two chunks in CI, nightly work, #1616: run
   one screen of it by the tap-floor trap below instead), and
   the `rig-desktop` project (specs in `web/tests/rig/`)
   (`pnpm --filter orbit-web rig` runs it with the phone project). Add the

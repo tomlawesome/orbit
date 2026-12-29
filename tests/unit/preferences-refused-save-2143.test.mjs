@@ -194,4 +194,54 @@ describe("savePreferences, a refused save is over", () => {
       expect(user).toMatchObject({ themeId: "afterdark", textSize: "large" });
     });
   });
+
+  /* #1990 R2b: a later hide, with an earlier dismissal stored, sends the later of "now" and the stored time plus 1 ms, so the
+     server (which keeps a time only when it is later than the stored one) never ignores it, whatever the browser's clock says. */
+  describe("a hide with a dismissal already stored (#1990 R2b)", () => {
+    const STORED = "2026-12-10T10:00:00.000Z";
+    afterEach(() => vi.useRealTimers());
+    const clockAt = (iso) => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date(iso)); };
+
+    it("a slow browser clock (now before the stored time): sends the stored time plus 1 ms", async () => {
+      const { savePreferences } = await load();
+      user.recoveryBundleWarningDismissedAt = STORED;
+      clockAt("2026-12-01T10:00:00.000Z");
+      await savePreferences({ recoveryBundleWarningDismissedAt: new Date().toISOString() });
+      expect(puts.at(-1).recoveryBundleWarningDismissedAt).toBe("2026-12-10T10:00:00.001Z");
+    });
+
+    it("a clock at exactly the stored time: still the stored time plus 1 ms", async () => {
+      const { savePreferences } = await load();
+      user.recoveryBundleWarningDismissedAt = STORED;
+      clockAt(STORED);
+      await savePreferences({ recoveryBundleWarningDismissedAt: new Date().toISOString() });
+      expect(puts.at(-1).recoveryBundleWarningDismissedAt).toBe("2026-12-10T10:00:00.001Z");
+    });
+
+    it("a clock after the stored time: sends now, as it was", async () => {
+      const { savePreferences } = await load();
+      user.recoveryBundleWarningDismissedAt = STORED;
+      clockAt("2026-12-20T08:30:00.000Z");
+      await savePreferences({ recoveryBundleWarningDismissedAt: new Date().toISOString() });
+      expect(puts.at(-1).recoveryBundleWarningDismissedAt).toBe("2026-12-20T08:30:00.000Z");
+    });
+
+    it("nothing stored: sends the time given, even from a slow clock", async () => {
+      const { savePreferences } = await load();
+      clockAt("2026-12-01T10:00:00.000Z");
+      await savePreferences({ recoveryBundleWarningDismissedAt: new Date().toISOString() });
+      expect(puts.at(-1).recoveryBundleWarningDismissedAt).toBe("2026-12-01T10:00:00.000Z");
+    });
+
+    it("another preference saved leaves the stored dismissal unchanged, whatever the clock", async () => {
+      const { savePreferences } = await load();
+      user.recoveryBundleWarningDismissedAt = STORED;
+      clockAt("2026-12-01T10:00:00.000Z");
+      await savePreferences({ theme: "dawn" });
+      expect(puts.at(-1)).toMatchObject({ theme: "dawn", recoveryBundleWarningDismissedAt: STORED });
+      clockAt("2026-12-30T10:00:00.000Z");
+      await savePreferences({ textSize: "large" });
+      expect(puts.at(-1)).toMatchObject({ textSize: "large", recoveryBundleWarningDismissedAt: STORED });
+    });
+  });
 });

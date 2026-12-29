@@ -523,7 +523,7 @@ export class AdminScreen {
       } catch (error) {
         /* The handover never left, so nothing will come back for the draft. */
         this.#dropStash();
-        on.problem = setupWords(error);
+        on.problem = setupWords(error, this.actorHasPassword);
         if (form && this.form === form && this.cards[form]) {
           this.cards[form].problem = on.problem;
           on.problem = null;
@@ -612,9 +612,11 @@ export class AdminScreen {
   /** Hides the recovery bundle's row until the next key change, once that is kept for this administrator. */
   hideBundle() {
     return this.run("hide", "needs", async (on) => {
-      const at = new Date().toISOString();
+      /* #1990 R2a: the row is judged by the time the server stored, not the browser's clock. */
+      let at = new Date().toISOString();
       try {
-        await dismissRecoveryBundleWarning();
+        const answer = /** @type {any} */ (await dismissRecoveryBundleWarning());
+        at = answer?.preference?.recoveryBundleWarningDismissedAt ?? at;
       } catch (error) {
         on.problem = notSavedWords(error);
         return;

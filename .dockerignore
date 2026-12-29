@@ -22,10 +22,13 @@ coverage
 # The reuse verdict and evidence a pipeline job writes (#898). Both arrive in
 # the checkout as CI artefacts, and neither belongs in an image layer.
 .orbit-reuse
+.orbit-upgrade
 ci-evidence
 .chunks
 docs
-README.md
+# The root Markdown files (#2152): the upgrade cells' reuse key leaves them out, so
+# they must not reach the image (scripts/ci/upgrade-cell-key.mjs).
+/*.md
 scripts/install.sh
 scripts/update-and-start.sh
 **/*.test.ts

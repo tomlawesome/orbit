@@ -106,6 +106,7 @@ function parseManifest(text) {
         inPaths = false;
         if (sub === "tools") chunk.tools = flow(m[2]) ?? [];
         if (sub === "uses") chunk.uses = flow(m[2]) ?? [];
+        if (sub === "max_record_age_days") chunk.maxAge = m[2].replace(/\s+#.*$/, "").trim();
         if (sub === "always" || sub === "release") chunk[sub] = /^\s*true\s*(#.*)?$/.test(m[2]);
       } else if ((m = /^ {6}([a-z_]+):(.*)$/.exec(line))) {
         inPaths = sub === "tests" && m[1] === "paths";
@@ -145,6 +146,7 @@ const plans = chunks.map((c) => {
     uses: c.uses,
     always: c.always,
     release: c.release,
+    maxAge: c.maxAge,
     files,
     nodeTest,
     vitest,
@@ -267,6 +269,9 @@ else {
 }
 for (const p of plans.filter((x) => x.coverage)) {
   const why = "fast_coverage could never find a green run of it";
+  // The coverage files are kept 30 days; a record older than the key is not trusted (#2181).
+  if (!/^[1-9][0-9]*$/.test(p.maxAge ?? "") || Number(p.maxAge) > 29)
+    problems.push(`${p.name}: writes coverage, so max_record_age_days must be a whole number from 1 to 29 (its files are kept 30 days), not ${p.maxAge === undefined ? "missing" : p.maxAge}`);
   if (p.always) problems.push(`${p.name}: writes coverage and is \`always: true\`: ${why}`);
   if (!p.release) problems.push(`${p.name}: writes coverage and is \`release: false\`: ${why}`);
   for (const u of plans.filter((x) => x.always && x.uses.includes(p.name)))

@@ -42,8 +42,6 @@ import { afterEach, describe, expect, it } from "vitest";
  *     current uid, in_target); go must run as that same non-zero uid. The
  *     tests run as a non-root user; if run as root the uid test is skipped.
  *   - Step order: 0-6 as upgrade-cell.sh, 7 = go test, 8 = cell_assert.
- *   - SKIP reason text for ORBIT_UPGRADE_LAUNCHER=false is not specified; only
- *     that it is non-empty and mentions nothing about secrets.
  */
 const cellScript = fileURLToPath(new URL("./upgrade-cell-launcher.sh", import.meta.url));
 
@@ -219,9 +217,7 @@ exec /usr/bin/id "$@"`);
     PATH: `${bin}:${process.env.PATH}`,
     HOME: root,
     CALLS: calls,
-    ORBIT_UPGRADE_MATRIX: "true",
     ORBIT_UPGRADE_SINCE: "v0.3.6",
-    ORBIT_UPGRADE_LAUNCHER: "true",
     ORBIT_UPGRADE_SLOT_LATEST_1: "v0.3.6",
     ORBIT_UPGRADE_SLOT_LATEST_2: "v0.3.5",
     IMAGE_NAME: REPOSITORY,
@@ -401,17 +397,12 @@ describe("upgrade-cell-launcher.sh: the go test invocation", () => {
 });
 
 describe("upgrade-cell-launcher.sh: SKIP", () => {
-  it("skips when ORBIT_UPGRADE_LAUNCHER=false, exit 0, running no go and no install", () => {
+  it.each(["ORBIT_UPGRADE_LAUNCHER", "ORBIT_UPGRADE_MATRIX"])("no longer skips for %s=false: the cell runs and passes (#2152)", (flag) => {
     const w = buildWorld();
-    const r = runCell(w, { ORBIT_UPGRADE_LAUNCHER: "false" });
+    const r = runCell(w, { [flag]: "false" });
     expect(r.status, r.all).toBe(0);
-    expect(r.last).toMatch(/^upgrade-cell SKIP version=(-|v0\.3\.6) shape=launcher reason="[^"\n]+"$/);
-    expect(verdictLines(r)).toHaveLength(1);
-    expect(callLog(w).filter((l) => !l.startsWith("docker"))).toEqual([]);
-    const lineFiles = artefacts(w, "line");
-    expect(lineFiles).toHaveLength(1);
-    expect(readFileSync(lineFiles[0], "utf8").trimEnd()).toBe(r.last);
-    expect(readFileSync(artefacts(w, "xml")[0], "utf8")).not.toContain("<failure");
+    expect(r.last).toMatch(/^upgrade-cell PASS version=v0\.3\.6 shape=launcher /);
+    expect(callLog(w).some((l) => l.startsWith("go "))).toBe(true);
   });
 
   it("skips an empty latest-1, exit 0, running no go and no install", () => {
@@ -428,12 +419,6 @@ describe("upgrade-cell-launcher.sh: SKIP", () => {
     const r = runCell(w, { ORBIT_UPGRADE_SLOT_LATEST_1: undefined });
     expect(r.status).toBe(0);
     expect(r.last).toContain('reason="slot latest-1 is empty"');
-  });
-
-  it("does not skip when ORBIT_UPGRADE_LAUNCHER is true", () => {
-    const w = buildWorld();
-    const r = runCell(w, { ORBIT_UPGRADE_LAUNCHER: "true" });
-    expect(r.last).toMatch(/^upgrade-cell PASS /);
   });
 });
 
@@ -640,5 +625,48 @@ describe("upgrade-cell-launcher.sh: source text", () => {
 
   it("names the go test, not the installer, for the update step", () => {
     expect(code()).toContain("TestLive_UpdateExistingDeployment");
+  });
+});
+
+/*
+ * #2152 part 1: a pass is reused, so in CI the test overrides are refused: a
+ * pipeline started with one could print PASS without testing anything. Chosen
+ * here: FAIL with assertion=test-override-refused, naming the variable, before
+ * any step. curl fails in these worlds so that nothing reaches a real port.
+ */
+describe("upgrade-cell-launcher.sh: test overrides are refused in CI (#2152)", () => {
+  const OVERRIDES = [
+    "UPGRADE_CELL_OLD_INSTALLER", "UPGRADE_CELL_NEW_INSTALLER", "UPGRADE_CELL_SEED", "UPGRADE_CELL_SHAPES_DIR", "UPGRADE_CELL_OLD_TREE",
+    "UPGRADE_CELL_TARGET", "UPGRADE_CELL_STOP_INSTALLER", "UPGRADE_CELL_STOP_TREE", "UPGRADE_CELL_SKIP_REGISTRY",
+  ];
+  // A CI world with only the named override set.
+  const ciRun = (names, extra = {}) => {
+    const w = buildWorld();
+    exe(join(w.root, "bin", "curl"), "exit 1");
+    const none = Object.fromEntries(OVERRIDES.map((name) => [name, undefined]));
+    const some = Object.fromEntries(names.map((name) => [name, w.env[name] ?? join(w.root, "stop")]));
+    return { w, r: runCell(w, { ...none, ...some, CI: "true", CI_PROJECT_DIR: w.work, RUNNER_TEMP: w.root, ...extra }) };
+  };
+
+  it.each(OVERRIDES)("refuses %s, running nothing", (name) => {
+    const { w, r } = ciRun([name]);
+    expect(r.status, r.all).toBe(1);
+    expect(r.last).toMatch(/^upgrade-cell FAIL version=\S+ shape=launcher step=\S+ assertion=test-override-refused detail="[^"\n]*"$/);
+    expect(r.last).toContain(name);
+    expect(callLog(w).filter((l) => !l.startsWith("docker compose"))).toEqual([]);
+  });
+
+  it("does not refuse a CI job that sets none of them", () => {
+    const { r } = ciRun([]);
+    expect(r.last).toMatch(/^upgrade-cell FAIL /); // the stand-in docker cannot load an image
+    expect(r.all).not.toContain("test-override-refused");
+  });
+
+  // The job itself fills the old release's tree as root and names it, so that
+  // one value, and no other, is the job's own input rather than an override.
+  it("accepts UPGRADE_CELL_OLD_TREE at the path the job fills, $CI_PROJECT_DIR/.orbit-upgrade-old", () => {
+    const { r } = ciRun([], { CI_PROJECT_DIR: "/fake/project", UPGRADE_CELL_OLD_TREE: "/fake/project/.orbit-upgrade-old" });
+    expect(r.last).toMatch(/^upgrade-cell FAIL /);
+    expect(r.all).not.toContain("test-override-refused");
   });
 });

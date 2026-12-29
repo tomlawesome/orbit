@@ -27,7 +27,7 @@ const STAGING = ".orbit-install-staging.abc123";
 const HEAD = `A previous update was interrupted and left ${STAGING} behind in this deployment. If it holds a "committed" marker the update finished: remove it once you have confirmed the deployment is working.`;
 const OLD_SENTENCE = `If it does not, run "bash scripts/repair.sh" to put the previous files back, then rerun.`;
 const NEW_SENTENCE =
-  "If it does not, and it holds no rollback/original.whole file, an older release made it and its copy of the previous files may be incomplete: do not run Repair on it. Move it out of this folder and rerun; to get a file back as it was, copy it by hand from its rollback/original.";
+  "If it does not, and it holds no rollback/original.whole file, its copy of the previous files is not marked as whole and may be incomplete (an older release made such copies, and so does a run stopped just before the mark): do not run Repair on it. Move it out of this folder and rerun; to get a file back as it was, copy it by hand from its rollback/original.";
 
 function staging({ original = true, sign = false, marker = false } = {}): string {
   const dir = join(targetDir, STAGING);

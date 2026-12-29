@@ -82,12 +82,19 @@
     target?.focus({ preventScroll: true });
   }
   /* #2084: a card opened while the pair was loading or failed had no chip to
-     focus; once the pair is ready, focus moves to the first enabled chip */
+     focus; once the pair is ready, focus moves to the first enabled chip,
+     unless the person has moved it since (#1990): it is taken only from what
+     held it when the chips were first drawn disabled, or from the page body */
   let wasReady = untrack(() => ready);
+  /** @type {Element | null | undefined} */
+  let heldFocus;
   $effect(() => {
     const now = ready;
+    if (!now && (wasReady || heldFocus === undefined)) heldFocus = document.activeElement;
     if (now && !wasReady) {
       tick().then(() => {
+        const at = document.activeElement;
+        if (at && at !== heldFocus && at !== document.body) return;
         /** @type {HTMLElement | null | undefined} */ (grid?.querySelector(".chip:not(:disabled)"))?.focus({ preventScroll: true });
       });
     }
@@ -136,7 +143,7 @@
               tabindex={day === firstEnabled ? 0 : undefined} onclick={() => press(day)}>{day}d</button>
     {:else}
       <!-- an own 0 is the "on the day" warning: it reads so, and its cross removes it like any typed day -->
-      <button type="button" class="chip" class:nudge={nudged === day} data-extra data-day={day} aria-label={day === 0 ? "on the day, remove" : `${day}d, remove`}
+      <button type="button" class="chip" class:nudge={nudged === day} data-extra data-from={blank ? "" : undefined} data-day={day} aria-label={day === 0 ? "on the day, remove" : `${day}d, remove`}
               tabindex={day === firstEnabled ? 0 : undefined}
               onclick={() => press(day)}>{day === 0 ? "on the day" : `${day}d`}<span class="x" aria-hidden="true">×</span></button>
     {/if}
@@ -184,7 +191,7 @@
         background:color-mix(in srgb,var(--accent) 16%,var(--panel))}
   /* #2084 (X): a day that is on because Settings says so, not because this item
      does: the accent edge without the fill, so it reads on, and not yet its own */
-  .chip[data-from]{background:var(--panel);color:var(--ink);border-color:color-mix(in srgb,var(--accent) 62%,var(--line))}
+  .chip[data-from],.chip[data-extra][data-from]{background:var(--panel);color:var(--ink);border-color:color-mix(in srgb,var(--accent) 62%,var(--line))}
   /* a typed day is lit and carries its cross: turning it off is removing it */
   .chip .x{color:var(--ink-quiet);margin-left:4px}
 /* an own "on the day" takes two columns of the scale, so it reads in full on one line at the row's height (#2102) */

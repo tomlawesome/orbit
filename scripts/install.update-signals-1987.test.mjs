@@ -61,6 +61,9 @@ async function signalled(targetDir, extraEnv, options) {
   return { ...result, logDir: stateDir, mvLog, stateDir };
 }
 const TEST_WAIT_SH = fileURLToPath(new URL("./test-wait.sh", import.meta.url));
+// #1990 (G/L-S1): the hook runs several processes below the installer. Walk up from the hook to the outermost process running install.sh and
+// wait on that pid, so the background wait ends when the installer's run ends instead of going on to its own limit (an inner subshell ends sooner).
+const OUTERMOST_INSTALLER_PID = `installer_pid=''; walk=$$; while [ "$walk" -gt 1 ]; do case "$(tr '\\0' ' ' < /proc/$walk/cmdline 2>/dev/null)" in *install.sh*) installer_pid=$walk ;; esac; walk=$(sed 's/^.*) . //' /proc/$walk/stat 2>/dev/null | cut -d' ' -f1); [ -n "$walk" ] || break; done`;
 const plantLock = (ageSeconds, then = "") =>
   `printf '4242:00000000-0000-4000-8000-000000000000\\n' > ${LOCK_NAME} && chmod 600 ${LOCK_NAME} && touch -d "@$(( $(date +%s) - ${ageSeconds} ))" ${LOCK_NAME}${then}`;
 
@@ -207,7 +210,7 @@ describe("install.sh --update: the rollback's deploy lock (#1987 decision 3)", (
     const targetDir = installed();
     // Planted at the start (the gate fails at once on the stopped new build, #2045), removed once the rollback has found it and is waiting on it: the installer reads a lock's
     // age (stat) only when it could not take it, and the fake stat marks that read.
-    const result = update(targetDir, { ...NEW_BUILD_STOPPED, FAKE_STAT_MARK: LOCK_NAME, FAKE_UP_HOOK: plantLock(STALE_SECONDS - 120, `\n( . '${TEST_WAIT_SH}'; wait_for_path "$FAKE_STATE_DIR/stat-seen"; rm -f ${LOCK_NAME} ) >/dev/null 2>&1 &`) });
+    const result = update(targetDir, { ...NEW_BUILD_STOPPED, FAKE_STAT_MARK: LOCK_NAME, FAKE_UP_HOOK: plantLock(STALE_SECONDS - 120, `\n${OUTERMOST_INSTALLER_PID}\n( . '${TEST_WAIT_SH}'; wait_for_path "$FAKE_STATE_DIR/stat-seen" "$installer_pid"; rm -f ${LOCK_NAME} ) >/dev/null 2>&1 &`) });
     expect(result.status).toBe(1);
     expect(result.stderr.split("\n").filter((line) => line === WAITING_LINE)).toHaveLength(1);
     expectCompleteRollback(result, /^phase=application /u);

@@ -13,6 +13,8 @@ for what each line must say, and keep one `step N:` line per numbered step of
 
 An empty value or a `<...>` placeholder fails the check.
 
+The rules are ai/agent-infra's shared release-record check (`scripts/release-record/`).
+
 ---
 
 version: vX.Y.Z

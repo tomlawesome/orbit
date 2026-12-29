@@ -18,8 +18,8 @@
 //    the engine prints something new, failed/retry on a refusal.
 //  - The engine's lines before a failed measurement come out on stderr as
 //    notes, as the readiness check's do today.
-//  - A measuring one-off that exits 0 with no sizes line at all is "database
-//    not running" (the absent case, as today); that case is in
+//  - A measuring one-off that exits 0 with no sizes line at all is "couldn't
+//    measure" too (#1990; the database had answered); that case is in
 //    install.update-room-1986.test.mjs.
 //  - The terminal wording is checked loosely: every line that says "measur..."
 //    on a terminal also names the database, the documents and the backup.

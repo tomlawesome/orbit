@@ -17,6 +17,8 @@ import {
   probeWords,
   providerHost,
   removalWords,
+  addressWords,
+  adminAccessWords,
   securityWord,
   sendDraftOf,
   sendingOutcomeWords,
@@ -170,6 +172,31 @@ describe("the setup probe and provider check (#1631, #1626)", () => {
     expect(removalWords({ code: "too_many_attempts" })).toBe("too many attempts at once; try again shortly");
     expect(removalWords({ code: "other", message: "the member is the last administrator" })).toBe("the member is the last administrator");
     expect(removalWords(undefined)).toBe("Something went wrong.");
+  });
+
+  /* #1990 (B/W-F3): someone with no password is not told their "current password" was wrong (the #1959 pattern of setupWords). */
+  describe("a wrong proof for someone with no password (#1990 B/W-F3)", () => {
+    const WRONG = { code: "recent_authentication_required", message: "Sign in again to do that" };
+    it.each([
+      ["addressWords", addressWords],
+      ["adminAccessWords", adminAccessWords],
+      ["removalWords", removalWords],
+    ])("%s says nothing of a password when hasPassword is false, and gives the error's own words", (_name, words) => {
+      const said = words(WRONG, false);
+      expect(said).not.toMatch(/password/iu);
+      expect(said).toBe("Sign in again to do that");
+    });
+    it.each([
+      ["addressWords", addressWords, "that isn't your current password — the address was not changed"],
+      ["adminAccessWords", adminAccessWords, "that isn't your current password — nothing was changed"],
+      ["removalWords", removalWords, "that isn't your current password — nothing was removed"],
+    ])("%s keeps today's words with hasPassword true, and by default", (_name, words, today) => {
+      expect(words(WRONG, true)).toBe(today);
+      expect(words(WRONG)).toBe(today);
+    });
+    it.each([addressWords, adminAccessWords, removalWords])("other errors are unchanged with hasPassword false", (words) => {
+      expect(words({ code: "too_many_attempts" }, false)).toBe(words({ code: "too_many_attempts" }, true));
+    });
   });
 });
 

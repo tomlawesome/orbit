@@ -69,6 +69,9 @@ remained supported.
 - Prior-version evidence cannot be gathered until a release after v1.3.0
   (amended below to v0.3.0) exists. The repair-journey harness reports
   `exact-image-prior-version` as `absent` rather than approximating it.
+  (Note, 2026-11-29: that evidence now exists. Since #680 the journey runs
+  live against the newest published release, installed with that release's
+  own installer, and the harness reports nothing absent.)
 
 ## Superseded
 

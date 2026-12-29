@@ -99,11 +99,14 @@ const test: TestUserConfig = {
         // this host's /tmp and started failing runs with ENOSPC.
         // The second gives every file a usable encryption key verdict (#1405);
         // a file about the key sets its own.
-        // The third drops the tour veil's pending fade timer after every test,
+        // The third keeps the machine's git settings, and so its commit hook,
+        // out of the throwaway repositories tests commit in (#1990).
+        // The fourth drops the tour veil's pending fade timer after every test,
         // so none can fire after its file's window is gone (#1994).
         setupFiles: [
           "./tests/support/temp-root.ts",
           "./tests/support/key-usable.ts",
+          "./tests/support/throwaway-git.ts",
           "./tests/support/veil-teardown.mjs",
           "./scripts/vitest-cli-bundle-setup.mjs",
         ],

@@ -188,7 +188,7 @@ describe("D1-D5: the start set is the services not running, and nothing else", (
 });
 
 describe("D6-D7: what is running at execution time, not at diagnosis", () => {
-  it.each(["restarting", "paused"])("D6: a container %s at execution: its service is not in the argv", async (state) => {
+  it.each(["restarting"])("D6: a container %s at execution: its service is not in the argv", async (state) => {
     const targetDir = makeFixture();
     const result = await runChanged(targetDir, { db: "stopped", app: "stopped" }, ({ stateDir }) => setState(stateDir, "orbit-app", state));
 
@@ -198,6 +198,19 @@ describe("D6-D7: what is running at execution time, not at diagnosis", () => {
     expect(namedServices(line)).toEqual(["orbit-db"]);
     noForbiddenFlags(line);
     expect(leftRunningLines(result)).toEqual([leftRunning("orbit-app")]);
+    expectNothingDestructive(result);
+  });
+
+  // #1990: a start leaves a paused container paused, so the action refuses and says so rather than reporting done.
+  it("D6: a container paused at execution: refused before any up, naming it, and nothing is started", async () => {
+    const targetDir = makeFixture();
+    const result = await runChanged(targetDir, { db: "stopped", app: "stopped" }, ({ stateDir }) => setState(stateDir, "orbit-app", "paused"));
+
+    expect(composeUpCalls(result)).toEqual([]);
+    expect(result.stateOf("orbit-app")).toBe("paused");
+    expect(result.stateOf("orbit-db")).toBe("stopped");
+    expect(refusalLines(result)).toEqual([`${FRAME}the orbit-app container is paused; resume it with docker unpause, then re-run repair.`]);
+    expect(result.stdout).toContain("execute action=start-services resolves=services-not-running result=failed");
     expectNothingDestructive(result);
   });
 

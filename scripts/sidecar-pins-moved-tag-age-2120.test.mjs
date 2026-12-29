@@ -11,7 +11,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import * as sidecarPins from "./sidecar-pins.mjs";
 
@@ -300,25 +300,50 @@ describe("#2120 point 4: failing strict, never open", () => {
 });
 
 describe("#2120 point 5: --red switches the age rule off", () => {
+  // #1990 (note 88144): --red builds its own build-time reader and never uses
+  // the injected one, so a young build time can only reach it through the
+  // registry itself. The registry is stubbed to answer a manifest built an hour
+  // ago for any tag; the self-test passes only while --red keeps the age rule
+  // off, because only then is the registry never asked.
+  const registryCalls = [];
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    registryCalls.length = 0;
+  });
+  function stubYoungRegistry() {
+    const created = new Date(Date.now() - HOUR).toISOString();
+    vi.stubGlobal("fetch", async (url) => {
+      registryCalls.push(String(url));
+      const answer = (body) => ({ ok: true, status: 200, headers: new Headers(), json: async () => body });
+      if (String(url).includes("/token")) return answer({ token: "stub-token-not-real" });
+      if (String(url).includes("/blobs/")) return answer({ created });
+      return answer({ config: { digest: `sha256:${"4".repeat(64)}` } });
+    });
+  }
+
   it("still passes the self-test, reporting the made-up stale pin as moved, with a registry that cannot be asked for build times", async () => {
+    stubYoungRegistry();
     const { status, text } = await runCli(["--red"], {
       tagPublishedAt: async () => {
         throw new Error("the self-test must not read real build times");
       },
     });
 
-    expect(status).toBe(0);
+    expect(status, text).toBe(0);
     expect(text).toContain("self-test passed");
+    expect(registryCalls).toEqual([]);
   });
 
   it("still passes the self-test when every build time is one hour old", async () => {
+    stubYoungRegistry();
     const { status, text } = await runCli(["--red"], {
       tagPublishedAt: async () => ago(1 * HOUR).toISOString(),
     });
 
-    expect(status).toBe(0);
+    expect(status, text).toBe(0);
     expect(text).toContain("self-test passed");
     expect(text).toMatch(/\bage\b/iu);
+    expect(registryCalls).toEqual([]);
   });
 });
 

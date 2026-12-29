@@ -27,10 +27,11 @@ const COMMIT = "e".repeat(40);
 const CURL_STUB = [
   "#!/usr/bin/env bash",
   "set -uo pipefail",
-  'out=""; url=""; rec=()',
+  'out=""; url=""; hdr=""; rec=()',
   'while [ "$#" -gt 0 ]; do',
   '  case "$1" in',
   '    --output) out="$2"; rec+=("$1" "$2"); shift 2; continue ;;',
+  '    --dump-header|-D) hdr="$2"; rec+=("$1" "$2"); shift 2; continue ;;',
   '    --header) rec+=("$1"); shift; arg="$1"; if [ "${arg#@}" != "$arg" ] && [ -f "${arg#@}" ]; then rec+=("@<$(cat "${arg#@}")>"); else rec+=("$arg"); fi; shift; continue ;;',
   '    -*) rec+=("$1") ;;',
   '    *) url="$1"; rec+=("$1") ;;',
@@ -39,9 +40,12 @@ const CURL_STUB = [
   "done",
   "printf 'curl\\x1f' >> \"$STUB_LOG\"; printf '%s\\x1f' \"${rec[@]}\" >> \"$STUB_LOG\"; printf '\\x1e' >> \"$STUB_LOG\"",
   'for f in ${STUB_FAIL_URL:-}; do if [[ "$url" == *"$f"* ]]; then echo "curl: (22) STUB-CURL-ERROR for $url" >&2; exit 22; fi; done',
+  'page=1; re="[?&]page=([0-9]+)"; if [[ "$url" =~ $re ]]; then page="${BASH_REMATCH[1]}"; fi',
+  'next=""; if [ "$page" = 1 ]; then case "$url" in *"/pipelines?sha="*) [ -z "${STUB_PIPELINES_P2:-}" ] || next=2 ;; *"/pipelines/7/jobs"*) [ -z "${STUB_JOBS_7_P2:-}" ] || next=2 ;; esac; fi',
+  '[ -z "$hdr" ] || printf \'HTTP/2 200\\r\\nX-Page: %s\\r\\nX-Next-Page: %s\\r\\n\\r\\n\' "$page" "$next" > "$hdr"',
   'case "$url" in',
-  '  *"/pipelines?sha="*) printf \'%s\' "${STUB_PIPELINES:-[]}" ;;',
-  '  *"/pipelines/7/jobs"*) printf \'%s\' "${STUB_JOBS_7:-[]}" ;;',
+  '  *"/pipelines?sha="*) if [ "$page" = 2 ]; then printf \'%s\' "${STUB_PIPELINES_P2:-[]}"; else printf \'%s\' "${STUB_PIPELINES:-[]}"; fi ;;',
+  '  *"/pipelines/7/jobs"*) if [ "$page" = 2 ]; then printf \'%s\' "${STUB_JOBS_7_P2:-[]}"; else printf \'%s\' "${STUB_JOBS_7:-[]}"; fi ;;',
   '  *"/pipelines/8/jobs"*) printf \'%s\' "${STUB_JOBS_8:-[]}" ;;',
   '  *"/artifacts/"*".sig") case "$url" in *"/jobs/9002/"*) [ -z "$out" ] || printf \'%s\' "SIG $url" > "$out" ;; *) echo "curl: (22) STUB-CURL-ERROR for $url" >&2; exit 22 ;; esac ;;',
   '  *"/artifacts/"*) jid="${url#*/jobs/}"; jid="${jid%%/*}"; var="STUB_MANIFEST_$jid"; [ -z "$out" ] || printf \'%s\' "${!var:-ARTIFACT $url}" > "$out" ;;',
@@ -50,7 +54,7 @@ const CURL_STUB = [
   "",
 ].join("\n");
 
-function run({ pipelines = [{ id: 7 }], jobs7 = [{ id: 9001, name: "record_image", status: "success" }, { id: 9002, name: "sign_evidence", status: "success" }], jobs8 = [], failUrl = "", digest = "", manifests = {} } = {}) {
+function run({ pipelines = [{ id: 7 }], jobs7 = [{ id: 9001, name: "record_image", status: "success" }, { id: 9002, name: "sign_evidence", status: "success" }], jobs8 = [], pipelinesP2 = null, jobs7P2 = null, failUrl = "", digest = "", manifests = {} } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "fetch-manifest-"));
   const log = join(dir, "calls.log");
   writeFileSync(log, "");
@@ -72,6 +76,8 @@ function run({ pipelines = [{ id: 7 }], jobs7 = [{ id: 9001, name: "record_image
         STUB_JOBS_7: JSON.stringify(jobs7),
         STUB_JOBS_8: JSON.stringify(jobs8),
         STUB_FAIL_URL: failUrl,
+        ...(pipelinesP2 ? { STUB_PIPELINES_P2: JSON.stringify(pipelinesP2) } : {}),
+        ...(jobs7P2 ? { STUB_JOBS_7_P2: JSON.stringify(jobs7P2) } : {}),
         ...Object.fromEntries(Object.entries(manifests).map(([id, body]) => [`STUB_MANIFEST_${id}`, body])),
       },
       ...processGuard(),
@@ -236,6 +242,38 @@ describe("scripts/ci/fetch-tested-manifest.sh (#2066)", () => {
     expect(result.stderr).toContain(COMMIT);
     expect(result.stderr).not.toContain("could not read");
     expect(result.stderr).not.toContain("could not list");
+  });
+
+  /*
+   * #1990 (note 83484-2): both lists are read page by page (X-Next-Page, as
+   * carry-previous-release.sh does) until the header is empty.
+   */
+  it("finds the successful pipeline on page 2 of the pipeline list", () => {
+    const { result, urls } = run({ pipelines: [{ id: 8 }], pipelinesP2: [{ id: 7 }] });
+    expect(result.status, result.stderr).toBe(0);
+    expect(urls).toContain("https://gitlab.example.test/api/v4/projects/49/jobs/9001/artifacts/.orbit-supply-chain/orbit-release-manifest.json");
+  });
+
+  it("finds record_image and sign_evidence on page 2 of a pipeline's job list", () => {
+    const { result, urls } = run({ jobs7: [{ id: 1, name: "fast", status: "success" }], jobs7P2: [{ id: 9001, name: "record_image", status: "success" }, { id: 9002, name: "sign_evidence", status: "success" }] });
+    expect(result.status, result.stderr).toBe(0);
+    expect(urls).toContain("https://gitlab.example.test/api/v4/projects/49/jobs/9001/artifacts/.orbit-supply-chain/orbit-release-manifest.json");
+    expect(urls).toContain("https://gitlab.example.test/api/v4/projects/49/jobs/9002/artifacts/.orbit-supply-chain/orbit-release-manifest.json.sig");
+  });
+
+  it("fails, as a failed first request does, when page 2 of the pipeline list answers an error", () => {
+    const { result, out } = run({ pipelines: [{ id: 8 }], pipelinesP2: [{ id: 7 }], failUrl: "page=2", jobs8: [] });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain(`could not list the pipelines of the tested commit ${COMMIT}`);
+    expect(existsSync(join(out, "orbit-release-manifest.json"))).toBe(false);
+  });
+
+  it("fails when page 2 of a pipeline's job list answers an error, and does not call the job missing", () => {
+    const { result, out } = run({ jobs7: [{ id: 1, name: "fast", status: "success" }], jobs7P2: [{ id: 9001, name: "record_image", status: "success" }, { id: 9002, name: "sign_evidence", status: "success" }], failUrl: "page=2" });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("could not read the jobs of pipeline 7");
+    expect(result.stderr).not.toContain(MISSING);
+    expect(existsSync(join(out, "orbit-release-manifest.json"))).toBe(false);
   });
 
   it.each([

@@ -295,6 +295,11 @@ function runEngine() {
   // of an install the menu chose (or a canned engine that is not an update), the run that writes, so the knobs apply.
   const planRun = rest.includes("--plan") && rest[rest.indexOf("--action") + 1] !== "auto";
   const writing = planRun ? {} : env;
+  // #2028 review: FAKE_ENGINE_KILL_STAGE=<stage> hands the apply run the engine's own SIGKILL point
+  // (ORBIT_INSTALL_TEST_HARD_INTERRUPT_STAGE: transaction-begun, before the commit; transaction-committed, after it), so
+  // the engine dies there and leaves its staging folder; the fake docker then holds (hung-engine-killed) until the test
+  // kills the run: a power cut inside the apply run, before its clean-up.
+  if (writing.FAKE_ENGINE_KILL_STAGE) engineEnv.ORBIT_INSTALL_TEST_HARD_INTERRUPT_STAGE = writing.FAKE_ENGINE_KILL_STAGE;
   // A file the person saved in the folder while the engine was still running (redesign r2): written once, just before the engine hangs or exits.
   let personWrote = false;
   const personWrites = () => {
@@ -375,6 +380,7 @@ function runEngine() {
     exit(Number(env.FAKE_ENGINE_EXIT));
   }
   const result = spawnSync("node", ["--require", ${JSON.stringify(engineStdio)}, ${JSON.stringify(engineCli)}, ...rest.slice(1).map(translate)], { stdio: "inherit", env: engineEnv });
+  if (writing.FAKE_ENGINE_KILL_STAGE && result.signal === "SIGKILL") hang("engine-killed");
   // FAKE_PLAN_OUTCOME_PATCH: the same, for the plan run only (#1984: a plan that no longer matches the folder).
   const outcomePatch = planRun ? env.FAKE_PLAN_OUTCOME_PATCH : writing.FAKE_OUTCOME_PATCH;
   if (outcomePatch) {
@@ -522,6 +528,18 @@ function compose() {
     exit(0);
   }
   // #1985: install.sh starts Orbit again itself after a failed backup (compose start orbit-app).
+  // #2028 review: kill points in the forward run's start step, the only start of the whole stack (no service named):
+  // FAKE_HANG_START_ALL=before holds before the start does anything (the guard is already gone); =after holds once
+  // the start has been done (hung-start-all), until the test kills the run.
+  if (sub === "start" && !after.some((arg) => arg.startsWith("orbit-")) && env.FAKE_HANG_START_ALL === "before") hang("start-all");
+  if (sub === "start" && !after.some((arg) => arg.startsWith("orbit-")) && env.FAKE_HANG_START_ALL === "after" && env.FAKE_COMPOSE_START_FAIL !== "1") hang("start-all");
+  // #2050: in an update run the only start of the whole stack is the rollback's step 5. Each one writes start-all-called;
+  // FAKE_START_ALL_HOOK, a bash command, runs in the folder at each before it answers; FAKE_COMPOSE_START_ALL_FAIL=1 fails it.
+  if (sub === "start" && !after.some((arg) => arg.startsWith("orbit-"))) {
+    if (env.FAKE_STATE_DIR) fs.writeFileSync(stateFile("start-all-called"), "");
+    if (env.FAKE_START_ALL_HOOK) spawnSync("bash", ["-c", env.FAKE_START_ALL_HOOK], { stdio: "ignore" });
+    if (env.FAKE_COMPOSE_START_ALL_FAIL === "1") exit(1);
+  }
   if (sub === "start") exit(env.FAKE_COMPOSE_START_FAIL === "1" ? 1 : 0);
   if (sub === "logs") {
     // Container logs carry secrets (the claim code, database passwords): the installer must never ask.
@@ -686,6 +704,8 @@ function compose() {
     const failAfterUp = env.FAKE_PROBE_FAIL_AFTER_UP ?? "";
     if ((env.FAKE_PROBE_FAIL ?? "").split(",").includes(probe) && (failAfterUp !== "1" || upCalled)) exit(1);
     if (failAfterUp !== "1" && failAfterUp.split(",").includes(probe) && upCalled) exit(1);
+    // #2050: FAKE_PROBE_FAIL_AFTER_START_ALL: probes (comma-separated) that fail once a start of the whole stack has run.
+    if (probe && (env.FAKE_PROBE_FAIL_AFTER_START_ALL ?? "").split(",").includes(probe) && fs.existsSync(stateFile("start-all-called"))) exit(1);
     const transient = json("FAKE_PROBE_FAIL_TIMES", {})[probe];
     if (transient !== undefined && env.FAKE_STATE_DIR) {
       const counter = env.FAKE_STATE_DIR + "/probe-" + probe;
@@ -1019,6 +1039,21 @@ if [ -n "\${FAKE_MV_HANG_RECORD_WRITE:-}" ] && [ -n "\${FAKE_STATE_DIR:-}" ]; th
       if [ "$n" = "$FAKE_MV_HANG_RECORD_WRITE" ]; then echo "$$" > "$FAKE_STATE_DIR/hung-record-write"; sleep infinity; fi ;;
   esac
 fi
+# #2028: FAKE_MV_HANG_RECORD_STEP=<step> stops the run just after the move that writes a forward record (state=forward)
+# holding step=<step> (the move done), writing hung-record-step (the hang's pid) to FAKE_STATE_DIR, until a signal kills it:
+# a kill point at the start of that step of the forward run.
+if [ -n "\${FAKE_MV_HANG_RECORD_STEP:-}" ] && [ -n "\${FAKE_STATE_DIR:-}" ]; then
+  last=""; prev=""
+  for a in "$@"; do prev="$last"; last="$a"; done
+  case "$last" in
+    update-record | */update-record)
+      if grep -qx "state=forward" "$prev" 2>/dev/null && grep -qx "step=\${FAKE_MV_HANG_RECORD_STEP}" "$prev" 2>/dev/null; then
+        /usr/bin/mv "$@" || exit 1
+        echo "$$" > "$FAKE_STATE_DIR/hung-record-step"
+        exec sleep infinity </dev/null >/dev/null 2>&1
+      fi ;;
+  esac
+fi
 # FAKE_MV_LOG (#1985): just before a move onto an update record, one JSON line: the temporary file and its mode and content, and what the record holds at that moment.
 if [ -n "\${FAKE_MV_LOG:-}" ]; then
   last=""; prev=""
@@ -1034,6 +1069,20 @@ if [ -n "\${FAKE_MV_FAIL_RECORD_STEP:-}" ]; then
   for a in "$@"; do prev="$last"; last="$a"; done
   case "$last" in
     update-record | */update-record) if grep -qx "step=\${FAKE_MV_FAIL_RECORD_STEP}" "$prev" 2>/dev/null; then exit 1; fi ;;
+  esac
+fi
+# #2050: FAKE_MV_FAIL_RECORD_STATE=<state> fails the move that would write a record holding state=<state>.
+if [ -n "\${FAKE_MV_FAIL_RECORD_STATE:-}" ]; then
+  last=""; prev=""
+  for a in "$@"; do prev="$last"; last="$a"; done
+  case "$last" in
+    update-record | */update-record)
+      if grep -qx "state=\${FAKE_MV_FAIL_RECORD_STATE}" "$prev" 2>/dev/null; then
+        # #1990: FAKE_MV_FAIL_RECORD_SKIP=<n> lets the first n such moves through (counted in $FAKE_MV_LOG.skip).
+        seen=0; [ ! -f "\${FAKE_MV_LOG}.skip" ] || seen="$(cat "\${FAKE_MV_LOG}.skip")"
+        seen=$((seen + 1)); echo "$seen" > "\${FAKE_MV_LOG}.skip"
+        [ "$seen" -le "\${FAKE_MV_FAIL_RECORD_SKIP:-0}" ] || exit 1
+      fi ;;
   esac
 fi
 # #1987 (decision C): FAKE_MV_FAIL_ADDED=1 fails a move into the backup's update-added folder (a path the update added, moved aside).
@@ -1120,7 +1169,30 @@ exec /usr/bin/head "$@"
 `,
     // #1988 ruling T: FAKE_RM_GUARD_PARTIAL=1: removing the rollback's "do not start" guard folder fails part-way:
     // its README.txt goes, the folder stays, and rm exits 1.
+    // #2050: FAKE_RM_RECORD_FAIL=1 makes removing a dated folder's update-record fail (rm exits 1, nothing removed).
     rm: `#!/bin/sh
+if [ "\${FAKE_RM_RECORD_FAIL:-}" = 1 ]; then
+  for a in "$@"; do
+    case "$a" in */update-record | update-record)
+      printf "rm: cannot remove '%s': Permission denied\\n" "$a" >&2
+      exit 1 ;;
+    esac
+  done
+fi
+# #1990 (D2): FAKE_RM_STAGING_HOOK, a bash command run once, in the folder, right after an rm that removed a staging
+# entry (not the guard; under its own name or the tombstone's, #2023) has finished: a staging entry that appears the moment the take-over's settle is done.
+if [ -n "\${FAKE_RM_STAGING_HOOK:-}" ] && [ -n "\${FAKE_STATE_DIR:-}" ] && [ ! -e "$FAKE_STATE_DIR/rm-staging-hook-ran" ]; then
+  for a in "$@"; do
+    case "$a" in
+      .orbit-install-staging.rollback | */.orbit-install-staging.rollback) ;;
+      .orbit-install-staging* | */.orbit-install-staging* | .orbit-repair-discard.* | */.orbit-repair-discard.*)
+        /usr/bin/rm "$@"; status=$?
+        : > "$FAKE_STATE_DIR/rm-staging-hook-ran"
+        bash -c "$FAKE_RM_STAGING_HOOK"
+        exit $status ;;
+    esac
+  done
+fi
 if [ "\${FAKE_RM_GUARD_PARTIAL:-}" = 1 ]; then
   for a in "$@"; do
     case "$a" in .orbit-install-staging.rollback | */.orbit-install-staging.rollback)
@@ -1411,6 +1483,9 @@ ${recordSnapshotSource}
 const log = env.FAKE_BACKUP_LOG || env.FAKE_STATE_DIR + "/backup.log";
 fs.appendFileSync(log, JSON.stringify({ argv: args, script, release, scriptMode: (fs.statSync(script).mode & 0o777).toString(8), backupDir: env.ORBIT_BACKUP_DIR ?? null, cwd: process.cwd(), records: recordSnapshot() }) + "\n");
 if (env.FAKE_CALL_LOG) fs.appendFileSync(env.FAKE_CALL_LOG, "backup.sh " + args.join(" ") + "\n");
+// #2028: the "leave Orbit stopped" setting each run was given, in a log of its own: backup-env.jsonl beside the call
+// log (the run's log folder), so a run given its own FAKE_STATE_DIR (a killed run) still logs where its results are read.
+if (env.FAKE_CALL_LOG) fs.appendFileSync(env.FAKE_CALL_LOG.replace(/[^/]*$/, "") + "backup-env.jsonl",JSON.stringify({ argv: args, keepStopped: env.ORBIT_BACKUP_KEEP_STOPPED ?? null }) + "\n");
 if (args[0] === "--verify") {
   const code = Number(env.FAKE_BACKUP_VERIFY_EXIT || 0);
   if (code !== 0) {

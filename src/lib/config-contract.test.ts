@@ -196,3 +196,39 @@ describe("evaluateReadiness and ORBIT_MEMORY_LIMIT (F2)", () => {
     expect(memoryLines).toEqual([]);
   });
 });
+
+// #1990 (G/A-F2): the app works the public key out of the private key (#2055: push-keys.ts resolvePushKeys,
+// startup-config.ts), so VAPID_PUBLIC_KEY is neither required nor reported missing. Start-up already accepts the key
+// absent: startup-config.test.ts "push keys (#2055)", T10 and the absent-key case beside it.
+describe("evaluateReadiness and push (#1990 G/A-F2)", () => {
+  const subject = { VAPID_SUBJECT: "mailto:admin@contract-test.invalid" };
+  const pushLine = (record: EnvOrbitRecord) => evaluateReadiness(record, NO_SECRET_FACTS).lines.filter((line) => /\bpush$/u.test(line));
+
+  it.each([
+    ["the private key as a value, no public key", { VAPID_PRIVATE_KEY: "private-key-placeholder" }],
+    ["the private key as a file, no public key", { VAPID_PRIVATE_KEY_FILE: ".orbit-secrets/vapid-private-key" }],
+    ["the private key as a value, with the record of a public key", { VAPID_PRIVATE_KEY: "private-key-placeholder", VAPID_PUBLIC_KEY: "public-key-placeholder" }],
+    ["the private key as a file, with the record of a public key", { VAPID_PRIVATE_KEY_FILE: ".orbit-secrets/vapid-private-key", VAPID_PUBLIC_KEY: "public-key-placeholder" }],
+  ])("is ready with a subject and %s", (_label, keys) => {
+    const report = evaluateReadiness({ ...completeCore, ...subject, ...keys } as EnvOrbitRecord, NO_SECRET_FACTS);
+    expect(pushLine({ ...completeCore, ...subject, ...keys } as EnvOrbitRecord)).toEqual(["ready push"]);
+    expect(report.lines.join("\n")).not.toContain("public");
+    expect(report.ok).toBe(true);
+  });
+
+  it.each([
+    ["both private forms, no public key", { VAPID_PRIVATE_KEY: "private-key-placeholder", VAPID_PRIVATE_KEY_FILE: ".orbit-secrets/vapid-private-key" }],
+    ["both private forms, with a public key", { VAPID_PRIVATE_KEY: "private-key-placeholder", VAPID_PRIVATE_KEY_FILE: ".orbit-secrets/vapid-private-key", VAPID_PUBLIC_KEY: "public-key-placeholder" }],
+    ["no private key, with a public key", { VAPID_PUBLIC_KEY: "public-key-placeholder" }],
+    ["no key at all", {}],
+  ])("is not ready with a subject and %s", (_label, keys) => {
+    const record = { ...completeCore, ...subject, ...keys } as EnvOrbitRecord;
+    expect(pushLine(record)).toEqual(["missing push"]);
+    expect(evaluateReadiness(record, NO_SECRET_FACTS).ok).toBe(false);
+  });
+
+  it("is not ready without a subject, however the keys are set, and says nothing is configured when nothing is", () => {
+    expect(pushLine({ ...completeCore, VAPID_PRIVATE_KEY: "private-key-placeholder" } as EnvOrbitRecord)).toEqual(["optional push"]);
+    expect(pushLine(completeCore)).toEqual(["optional push"]);
+  });
+});
