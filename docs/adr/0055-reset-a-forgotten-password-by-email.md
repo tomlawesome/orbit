@@ -380,6 +380,18 @@ Three additions:
   the same check since #1869.
 - **A sign-in cannot bring an old password back.** When it stores a stronger
   hash of the password it checked, it does so only over the hash it checked.
+- **What an old password started does not outlive a new one.** A sign-in, a
+  sign-in approval, a reset link or a password change that is already under
+  way carries the time the checked password was set, and it is compared again
+  under the account's lock in the transaction that writes it (optimistic
+  concurrency: a version check at commit). A late sign-in gets the answer of a
+  wrong password, and counts as one. That time strictly increases with every
+  save, so two saves are never taken for one.
+- **Any saved password ends the account's sign-in approvals**, a first one
+  included, and so does removing the password.
+- **Linking a provider belongs to the session that began it.** It is written
+  only while that session is live, so a new password, a sign-out or an
+  administrator's revocation stops a link already on its way.
 
 ### 6. How the flood and lock requirement is met
 
