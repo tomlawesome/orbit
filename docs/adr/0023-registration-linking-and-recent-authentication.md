@@ -234,7 +234,8 @@ payloads carry ids, booleans and counts only. New `operationalReasons`:
   / `open`)**: the owner fixed the policy; a setting with one valid value is
   a trap.
 - **Email-based password reset**: SMTP becomes an authentication dependency
-  and an enumeration surface. Its own issue if ever wanted.
+  and an enumeration surface. Its own issue if ever wanted. Superseded by
+  [ADR-0055](0055-reset-a-forgotten-password-by-email.md) (#2172).
 - **Per-IP rate limiting**: without a trusted-proxy contract every request
   behind a reverse proxy shares one address, so it degrades to a global
   bucket; the per-credential backoff and the verification gate do the work.

@@ -107,7 +107,7 @@ to send. Settings → Sign-in methods says which of the two your instance is.
 the identity and runs its own second factor; Orbit cannot see it and does not
 ask a second time.
 
-**Setup and recovery links are not challenged either — they are the factor.**
+**Setup, recovery and reset links are not challenged either — they are the factor.**
 Opening one sets a password and signs you in with no approval mail, which is
 also the way past a broken mailbox: if approval mail is not reaching somebody,
 an administrator sends them a new setup link (Administration → People → the person's
@@ -121,7 +121,8 @@ marks the password: the next sign-in with it still needs the approval mail,
 and once approved it asks for a new password — different from the old one —
 before it lets you in. Signing in through your identity provider asks the
 same. You have ten minutes on that step. The mark stays until a new password
-is saved, there or through a setup or recovery link; it does not wear off.
+is saved, there or through a setup, recovery or reset link; it does not wear
+off.
 
 If the mail relay has since been turned off, the marked password no longer
 signs in at all, because there is no approval mail left to prove it is you.
@@ -143,6 +144,34 @@ to it; the change is armed and must be confirmed for that reason. The way back
 is another administrator setting the address. The primary administrator's
 address and setup link are theirs alone, so for them it is only the recovery
 link above.
+
+## Resetting a forgotten password
+
+Press **forgot your password?** on the sign-in page and type your email. If
+Orbit can reset that password by email, it sends a link. Opening the link and
+choosing a new password signs you in on that device and signs out every other
+one. Orbit then sends a second mail saying the password was changed.
+
+- **The page never says whether an address is known.** It shows the same
+  message for every address.
+- **A link works once.** The mail says how long it lasts: 20 minutes, or 4
+  hours once an account has been sent three in a day. While one is live,
+  asking again sends nothing, so look for the mail you already have.
+- **It works while your password is locked** after too many wrong tries, and
+  clears the lock.
+- **Outgoing mail must be set up.** Without it the sign-in page says to ask
+  your administrator instead.
+
+Some accounts get no mail, and the page does not say so:
+
+- **Administrators.** Being able to read a mailbox must not be enough to take
+  over an instance. Another administrator can send a new setup link
+  (Administration → People → the person's row → **Send a new setup link**).
+  The primary administrator uses the recovery link made on the server: see
+  [Recovering the primary administrator](administrator-operations.md#recovering-the-primary-administrator).
+  If you are the only person on your Orbit, that is you.
+- **Accounts with no password**, which sign in through an identity provider.
+- **Disabled accounts.**
 
 ## Adding OIDC later
 
@@ -465,8 +494,10 @@ for readers who want to check it, is in
   account.
 - `link_last_method`: refused because it would remove the account's only
   remaining sign-in method.
-- `setup_token_invalid`: the setup or recovery link was already used, has
-  expired, or does not exist — ask the administrator to issue a new one (for the primary administrator, see
+- `setup_token_invalid`: the setup, recovery or reset link was already used,
+  has expired, or no longer applies to the account, for example because its
+  address or password has changed since. Ask for a new one with **forgot your
+  password?** on the sign-in page, or ask the administrator (for the primary administrator, see
   [Recovering the primary administrator](administrator-operations.md#recovering-the-primary-administrator)).
 - `discovery_failed`: compare `OIDC_ISSUER` exactly with the provider discovery document and confirm every advertised endpoint uses HTTPS.
 - `invalid_state`: restart sign-in without reusing a callback URL; also check that the browser host did not change during the flow.

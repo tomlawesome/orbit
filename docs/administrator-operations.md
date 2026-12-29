@@ -299,12 +299,15 @@ created, the account still exists. A red line under the button names the
 person ("Ned wasn't emailed"), says why, and has a **send again** button, so
 nothing needs recreating.
 
-A local user who has forgotten their password gets the same treatment. Open
+A local user who has forgotten their password can reset it from the sign-in
+page while outgoing mail is set up (see [Resetting a forgotten
+password](authentication.md#resetting-a-forgotten-password)). Administrators
+cannot, and you can always send a link yourself. Open
 their row in **People** and press **Send a new setup link**. The form says
 where it goes ("Goes to … Any older link stops working."). Set the days, type
 your password if asked, and press **send the link**. It asks for the same
 proof as any other sensitive action. Sending a new link cancels any earlier one
-for that user. Nobody but the primary administrator can send one for the
+for that user. A disabled account must be enabled first. Nobody but the primary administrator can send one for the
 primary administrator's own account (see [Recovering the primary
 administrator](#recovering-the-primary-administrator)). A setup link also signs the person
 in without waiting for an approval email, so it is the way in for someone
