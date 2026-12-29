@@ -35,7 +35,9 @@
 # `orbit-build` is the project's own docker-executor runner, registered with
 # `privileged = true` for exactly this. Jobs that need no daemon deliberately
 # stay on the shared runner's `big` or `light` lane (#830), so the one
-# privileged runner is not the queue for the whole pipeline.
+# privileged runner is not the queue for the whole pipeline. The exceptions
+# are `classify`, `chunks:plan` and `chunks:kit`: every test waits for them,
+# so they do not queue behind other projects' jobs (#1741).
 
 # The shared check for personal details (ai/agent-infra#32, #1562): one set of
 # rules for every project, kept on the agent host and mounted read-only into
