@@ -74,9 +74,9 @@ function devalue(root) {
 }
 
 /** @param {Page} page */
-async function reachSignInCard(page, path = "/login") {
+async function reachSignInCard(page) {
   await doorAnswers(page);
-  await page.goto(path, { waitUntil: "load" });
+  await page.goto("/login", { waitUntil: "load" });
   await expect(page.getByRole("heading", { name: "Sign in to Orbit" })).toBeVisible();
 }
 
@@ -138,7 +138,7 @@ test("the walk: door, ask, sent, back to sign in, with the address kept and focu
   const sent = page.getByRole("heading", { name: "Check your email" });
   await expect(sent).toBeVisible();
   await expect(sent).toBeFocused();
-  await expect(page.getByRole("status")).toHaveText(`If we can reset the password for ${ADDRESS} by email, a link is on its way. Open it soon, it doesn’t last long.`);
+  await expect(page.locator("#formlayer").getByRole("status")).toHaveText(`If we can reset the password for ${ADDRESS} by email, a link is on its way. Open it soon, it doesn’t last long.`);
   await expect(page.getByText("Nothing yet? Have a look in spam first.")).toBeVisible();
   await expect(page.getByText(/still nothing\?\s*ask your administrator/u)).toBeVisible();
   expect(await page.evaluate(() => document.body.classList.contains("typing")), "the ring closed on Sent").toBe(false);
@@ -178,7 +178,7 @@ test("a 100-character address does not overflow the Ask card or the Sent card", 
 
   await page.getByRole("button", { name: "Send me a link" }).click();
   await expect(page.getByRole("heading", { name: "Check your email" })).toBeVisible();
-  const note = page.getByRole("status");
+  const note = page.locator("#formlayer").getByRole("status");
   await expect(note).toContainText(LONG_ADDRESS);
   await expectNoSidewaysScroll(page, "the Sent card with a 100-character address");
   await expectWithinWidth(page, note, "the sent note");
@@ -222,7 +222,8 @@ test("a dead link: send me a new one lands on the Ask card, and the page address
 });
 
 test("the address bar way in: /login?password=forgot opens the Ask card and cleans the address, keeping returnTo", async ({ page }) => {
-  await reachSignInCard(page, "/login?password=forgot&returnTo=%2Fhome");
+  await doorAnswers(page);
+  await page.goto("/login?password=forgot&returnTo=%2Fhome", { waitUntil: "load" });
   await expect(page.getByRole("heading", { name: "Forgot your password?" })).toBeVisible();
   const search = new URL(page.url()).searchParams;
   expect(search.has("password")).toBe(false);

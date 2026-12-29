@@ -175,6 +175,9 @@
         margin:0 0 14px;text-shadow:0 1px 5px rgba(4,6,14,.9)}
   .ringcard #formlayer .card .note.after{margin:6px 0 0}
   .ringcard #formlayer .card .note.after.said{margin-top:14px}
+  /* plain words this low stand on the sunrise: the pressable line's own backing */
+  .ringcard #formlayer .card .note.said{border-radius:99px;
+        background:radial-gradient(ellipse at center,rgba(4,6,14,.72) 30%,rgba(4,6,14,0) 72%)}
   .ringcard #formlayer .card .hint{font-size:var(--p-type-meta);letter-spacing:.03em;
         text-shadow:0 1px 5px rgba(4,6,14,.9)}
   .ringcard #formlayer .card .quietline{min-height:var(--p-hit);display:inline-flex;align-items:center;
