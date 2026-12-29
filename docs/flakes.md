@@ -957,6 +957,14 @@ timeout on this one case rather than a global raise.
 
 - 2026-11-28 · dev eecb2052e · nightly pipeline 5783 / rig_webkit 3/4 (job 70736, the second retry; green) · flaky: "#1439: the dusk never arrived"; passed on the in-job retry. First sighting. Same spec line as the "every device" test above.
 
+## web/tests/rig/settings-sign-out.spec.js:111 "settings: this device's row plays the goodbye and leaves through the provider" — rig-webkit-desktop
+
+- 2026-12-29 · dev f34520cf9 · nightly pipeline 8901 / rig_webkit 2/4 (job 107635) · flaky: "#1439: the dusk never arrived" (:143), as on rig-webkit-phone (above); passed on the in-job retry, the runner busy. First sighting on this browser.
+
+## web/tests/rig/settings-sign-out.spec.js:111 "settings: sign out of every device plays the goodbye and leaves through the provider" — rig-webkit-desktop
+
+- 2026-12-29 · dev f34520cf9 · nightly pipeline 8901 / rig_webkit 2/4 (job 107635) · flaky: `locator.click` on the armed button (`pressArmed`, :102) timed out at 15 s; passed on the in-job retry, the runner busy. Not the symptom seen on rig-webkit-phone (its own heading). First sighting on this browser.
+
 ## web/tests/rig/v19-about-loading.spec.js:112 "the loading announcement goes into a live region that was already on the page, empty" — rig-webkit-phone
 
 - 2026-11-28 · dev eecb2052e · nightly pipeline 5783 / rig_webkit 3/4 (job 70727, retried as job 70736, green) · flaky: `locator.click` on the About link in the menu sheet timed out after 15 s although the link was visible, enabled and stable; passed on the in-job retry. First sighting.
@@ -992,6 +1000,10 @@ timeout on this one case rather than a global raise.
 
 - 2026-11-28 · dev eecb2052e · nightly pipeline 5783 / rig_webkit 3/4 (job 70562, rig-webkit-phone) · flaky: `locator.click` on `#idbtn` ("Sign in") timed out after 15 s although the button was visible, enabled and stable; passed on the in-job retry. First sighting.
 
+## web/tests/rig/renew-card-1881.spec.js:213 "a setup link whose save is answered with the hold goes to the renew step, not the front door" — rig-webkit-desktop
+
+- 2026-12-29 · dev f34520cf9 · nightly pipeline 8901 / rig_webkit 2/4 (job 107635) · flaky: `locator.click` on `#idbtn` (:222) timed out at 15 s, as in the two other renew-card headings; passed on the in-job retry, the runner busy. First sighting.
+
 ## Rig browser jobs: killed at their job time limit (15 or 20 min) (host) (#2039, agent-infra#170)
 
 - 2026-11-28 · dev eecb2052e · nightly pipeline 5783 / rig_firefox 2/2 (job 70559, retried as job 70728, green) · "execution took longer than 15m0s" (started 12:32, killed 12:47); the last test reported was `v19-sky-names.spec.js:223`, a failed first attempt at 12:47:32. The retry ran 218 passed in 9.4 m. First sighting.
@@ -1001,6 +1013,7 @@ timeout on this one case rather than a global raise.
 - 2026-12-02 · dev fa23c92c9 (v0.3.10) · nightly pipeline 6221 / rig_chromium 1/3 (job 75163, retried, green) · "execution took longer than 15m0s" (killed 02:38); the last test reported was `v19-feedback-recovery.spec.js:538`, a failed first attempt at 02:37:57; the tests ran 2-3x slower than in pipeline 5919. Fourth sighting (this pipeline's three jobs count as one); #2046.
 - 2026-12-02 · dev fa23c92c9 (v0.3.10) · nightly pipeline 6221 / rig_firefox 2/2 (job 75167, retried, green) · "execution took longer than 15m0s" (killed 02:54); the last test reported was `v19-whats-new.spec.js:132`, a failed first attempt at 02:53:55. Same pipeline as the line above.
 - 2026-12-02 · dev fa23c92c9 (v0.3.10) · nightly pipeline 6221 / rig_webkit 1/4 (job 75168, retried, green) · "execution took longer than 20m0s" (killed 02:42) after the shard's report: 208 passed, 6 flaky (each under its own heading, or the headings added below), none failed. Same pipeline as the lines above.
+- 2026-12-29 · dev f34520cf9 · nightly pipeline 8901 / rig_chromium 1/3 (job 107629, retried as job 107751, green) · "execution took longer than 15m0s" (killed 02:43) on a busy runner; the sign-out-descent.spec.js:201 tests took 2 to 4 minutes each.
 
 ## tests/e2e/v19-mail-collection.spec.ts:371 "a message with no readable document lands in a bounded state on the relay" — desktop-chromium
 
@@ -1047,6 +1060,15 @@ timeout on this one case rather than a global raise.
 
 - 2026-11-28 · dev 69afd2fcb · nightly pipeline 5817 / rig_firefox 1/2 (job 70980, retried as job 71165) · flaky: failed its first attempt (35.2 s), passed on the in-job retry (53.6 s); no error text: the job hit its 15-minute limit before the report. First sighting.
 
+## web/tests/rig/sign-out-descent.spec.js:201 "sign out from home's menu reaches the dusk (narrow desk, world forced)" — rig-desktop, rig-webkit-desktop
+
+- 2026-12-27 · dev 0003eedc5 · nightly pipeline 8673 · failed both attempts on an overloaded runner; listed with the rest of that night under "Nightly pipeline 8673" below. First sighting.
+- 2026-12-29 · dev f34520cf9 · nightly pipeline 8901 / rig_webkit 2/4 (job 107635, rig-webkit-desktop, retried as job 107750, green) · failed both attempts: `locator.click` on `button.orb` (`openMenu`, :176) timed out at 15 s, on a busy runner. In the same pipeline rig_chromium 1/3 (job 107629, rig-desktop) failed its first attempt after 4.0 minutes and passed on the in-job retry (2.6 minutes). Second sighting (one pipeline counts once).
+
+## web/tests/rig/sign-out-descent.spec.js:201 "sign out from home's menu reaches the dusk (phone-narrow, world forced)" — rig-webkit-desktop
+
+- 2026-12-29 · dev f34520cf9 · nightly pipeline 8901 / rig_webkit 2/4 (job 107635) · flaky: `locator.click` on "sign out" in the menu sheet (:230) timed out at 15 s; passed on the in-job retry, the runner busy. First sighting.
+
 ## web/tests/rig/v19-duplicate-alert-add.spec.js:128 "the card says the file is already held › the read waits for the answer: nothing is read until the person keeps the file" — rig-firefox
 
 - 2026-11-28 · dev 69afd2fcb · nightly pipeline 5817 / rig_firefox 1/2 (job 70980, retried as job 71165) · flaky: failed its first attempt (2.0 s), passed on the in-job retry (6.5 s); no error text: the job hit its 15-minute limit before the report. First sighting.
@@ -1087,6 +1109,10 @@ timeout on this one case rather than a global raise.
 ## scripts/test-backup-restore.sh test_ordinary_rollback (:1288) "Orbit was not healthy after automatic rollback."
 
 - 2026-11-29 · dev 0305c6512 (the base-image re-pin since the last green drill) · pipeline 5919 / backup_drill (job 72021, retried as job 72047), alongside rig_webkit and smoke · `Orbit was not healthy after automatic rollback.` Cause, by reading: restore.sh:383 already waits for health before it exits after the rollback; the test then makes a single `curl --max-time 2` (`health_check`, :581), which can time out on a loaded runner while Orbit is up. First sighting. At a third, the fix belongs in the test's design; the time it allows is the owner's call.
+
+## scripts/test-backup-restore.sh corrupt-manifest scenario "Orbit was not healthy after the corrupt manifest preflight rejection."
+
+- 2026-12-29 · dev f34520cf9 · nightly pipeline 8901 / backup_drill 1/2 (job 107652, retried as job 107748, green) · the scenario ended after 7 s with that message, on a busy runner; the scenarios before it passed. First sighting.
 
 ## web/tests/rig/v19-axe-sweep.spec.js:209 "the signed-in v19 sweep › /home with an item's drawer open, its preview up, then its chooser up, has no automated WCAG A/AA violations" — rig-desktop (Chromium)
 
