@@ -262,3 +262,40 @@ test("the phone's floors: the new lines are 44px to press and no word on the car
   await expectTall(page, "back to sign in");
   expect(await smallest(), "text under 12px on the Sent card").toBeGreaterThanOrEqual(12);
 });
+
+test("a dead link, send me a new one, Back, Forward: Back is the dead card, Forward is the Ask or sign-in card, never the dead card under /login", async ({ page }) => {
+  await doorAnswers(page);
+  await page.route(`**/setup/${TOKEN}/__data.json*`, (route) => answer(route, 200, {
+    type: "data",
+    nodes: [
+      { type: "data", data: [{ fixtures: 1, isAdmin: 2 }, true, false], uses: {} },
+      { type: "data", uses: {}, data: devalue({ token: TOKEN, live: false, canReset: true }) },
+    ],
+  }));
+  await page.goto("/login", { waitUntil: "load" });
+  await page.waitForFunction(() => document.body.classList.contains("lit"));
+  await page.evaluate((href) => {
+    const link = Object.assign(document.createElement("a"), { href, textContent: "go" });
+    document.body.append(link);
+    link.click();
+    link.remove();
+  }, `/setup/${TOKEN}`);
+  await page.waitForURL(`**/setup/${TOKEN}`);
+  const dead = page.getByRole("heading", { name: "This link doesn’t work any more" });
+  await expect(dead).toBeVisible();
+
+  await page.getByRole("link", { name: "send me a new one" }).click();
+  await expect(page.getByRole("heading", { name: "Forgot your password?" })).toBeVisible();
+  await expect(page).toHaveURL(/\/login$/u);
+
+  await page.goBack();
+  await page.waitForURL(`**/setup/${TOKEN}`);
+  await expect(dead).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Forgot your password?" })).toHaveCount(0);
+
+  await page.goForward();
+  await page.waitForURL("**/login");
+  await expect(page.getByRole("heading", { name: /^(Forgot your password\?|Sign in to Orbit)$/u })).toBeVisible();
+  await expect(dead).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "send me a new one" })).toHaveCount(0);
+});

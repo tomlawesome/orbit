@@ -1,6 +1,8 @@
 // @vitest-environment happy-dom
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
+import { STAGED_PAGE_TIMEOUT_MS } from "../../web/src/lib/data/staged-page.js";
+
 import {
   all, answer, availability, control, deferred, loader, maybe, one, openDoor, press, serve, settle, textOf, type, words,
 } from "../support/sign-in-door-2172.mjs";
@@ -356,5 +358,103 @@ describe("C9: focus goes to the new card's heading", () => {
     await door();
     await toAsk();
     expect(document.activeElement).not.toBe(emailField());
+  });
+});
+
+/** `AbortSignal.timeout` stood in for: each limit asked for, and a handle to run one out without waiting. */
+function limits() {
+  const asked = [];
+  vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+    const controller = new AbortController();
+    asked.push({ ms, run: () => controller.abort(new DOMException("The operation timed out.", "TimeoutError")) });
+    return controller.signal;
+  });
+  return asked;
+}
+/** An answer that never comes, and fails when the request's signal says so. */
+const stalls = (/** @type {{ unsignalled: number }} */ seen) => ({ init }) => new Promise((_resolve, reject) => {
+  if (!init?.signal) { seen.unsignalled += 1; return; }
+  init.signal.addEventListener("abort", () => reject(init.signal.reason));
+});
+
+describe("D1: the reset request gives up after the app's own limit", () => {
+  it("carries a signal of STAGED_PAGE_TIMEOUT_MS; when it runs out Ask says the one line, keeps the address, and both controls work again", async () => {
+    const seen = { unsignalled: 0 };
+    await door({ reset: (request) => stalls(seen)(request) });
+    await toAsk();
+    const timeouts = limits();
+    await send();
+    expect(seen.unsignalled, "the request carries no timeout signal, so a stall spins for ever").toBe(0);
+    expect(timeouts.map(({ ms }) => ms)).toContain(STAGED_PAGE_TIMEOUT_MS);
+    expect(/** @type {HTMLButtonElement} */ (control("back to sign in")).disabled, "busy while waiting").toBe(true);
+    for (const limit of timeouts) limit.run();
+    await settle(20);
+    expect(words()).toContain(FAILED);
+    one("heading", "Forgot your password?");
+    expect(emailField().value).toBe(ADDRESS);
+    expect(/** @type {HTMLButtonElement} */ (one("button", "Send me a link")).disabled).toBe(false);
+    expect(/** @type {HTMLButtonElement} */ (control("back to sign in")).disabled).toBe(false);
+  });
+});
+
+describe("D3 (unit): the entry's own history state survives taking a parameter out of the address", () => {
+  it.each([
+    ["password=forgot", "/login?password=forgot&returnTo=%2Fhome", availability({ oidc: false })],
+    ["password=new", "/login?password=new&refusedAt=2026-11-11T21%3A14%3A00.000Z", availability({ oidc: false })],
+    ["a claim code in the fragment", "/login#claim=ABCD-EFGH", availability({ claimed: false })],
+  ])("%s: replaceState is given history.state, never null", async (_what, url, avail) => {
+    const kept = { "sveltekit:history": 3, "sveltekit:navigation": 7 };
+    history.replaceState(kept, "", "/before");
+    const spy = vi.spyOn(history, "replaceState");
+    serve({ avail });
+    await openDoor(url);
+    const cleaning = spy.mock.calls.filter(([, , to]) => typeof to === "string" && !String(to).includes("password") && !String(to).includes("claim"));
+    expect(cleaning.length, "the parameter was taken out of the address").toBeGreaterThan(0);
+    for (const [state] of cleaning) expect(state, "the entry's own state was thrown away").not.toBeNull();
+  });
+});
+
+describe("D4: cases the review found missing", () => {
+  it("back to sign in is disabled while a send is in flight, and a press then changes nothing", async () => {
+    const held = deferred();
+    await door({ reset: () => held.promise });
+    await toAsk();
+    await send();
+    const back = /** @type {HTMLButtonElement} */ (control("back to sign in"));
+    expect(back.disabled).toBe(true);
+    await press(back);
+    asked();
+    held.resolve(answer(202));
+    await settle(20);
+    one("heading", "Check your email");
+  });
+
+  describe("on an instance that is still waking", () => {
+    afterEach(() => vi.useRealTimers());
+    const flush = async (ms = 0) => { for (let turn = 0; turn < 12; turn += 1) await vi.advanceTimersByTimeAsync(ms); };
+    /** Opens /login?password=forgot with the first read answered by `first`, later reads by `later`. */
+    async function wake(first, later) {
+      vi.useFakeTimers();
+      let reads = 0;
+      serve({ avail: first, answers: { "/api/auth/availability": () => answer(200, ++reads === 1 ? first : later) } });
+      /** @type {any} */ (globalThis).happyDOM.setURL("http://localhost/login?password=forgot");
+      await loader.mount("lib/flight/SignIn.svelte", {}, { url: "http://localhost/login?password=forgot" });
+      await flush();
+    }
+
+    it("opens Ask once it is awake, and nothing of the Ask card is shown before", async () => {
+      await wake(availability({ oidc: false, phase: "starting" }), availability({ oidc: false }));
+      expect(maybe("heading", "Forgot your password?"), "Ask before the instance is awake").toBeNull();
+      await flush(4_000);
+      asked();
+      one("button", "Send me a link");
+    });
+
+    it("on a locked one it goes to /maintenance", async () => {
+      const replace = vi.spyOn(location, "replace").mockImplementation(() => {});
+      await wake(availability({ oidc: false, encryptionKey: "unusable" }), availability({ oidc: false }));
+      expect(replace).toHaveBeenCalledWith("/maintenance");
+      expect(maybe("heading", "Forgot your password?")).toBeNull();
+    });
   });
 });

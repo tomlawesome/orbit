@@ -17,6 +17,8 @@ import { all, answer, availability, control, loader, maybe, one, press, serve, s
  *   B5  The live form is today's, plus `at least 12 characters` under the
  *       first field, tied to it by `aria-describedby`.
  */
+import { STAGED_PAGE_TIMEOUT_MS } from "../../web/src/lib/data/staged-page.js";
+
 const PAGE = "routes/setup/[token]/+page.svelte";
 const TOKEN = "fake-link-token-2172";
 const SETUP = "/api/auth/local/setup";
@@ -197,5 +199,51 @@ describe("B5: the live form, plus the rule line", () => {
     expect(call.body).toEqual({ token: TOKEN, password: PASSWORD });
     expect(maybe("heading", DEAD)).toBeNull();
     expect(served.to(AVAILABILITY)).toEqual([]);
+  });
+});
+
+describe("D2: a link that dies under the page", () => {
+  const typed = () => [...document.body.querySelectorAll("input[type=password]")].map((field) => /** @type {HTMLInputElement} */ (field).value);
+
+  it("both passwords are cleared before the availability read begins", async () => {
+    /** @type {string[][]} */
+    const atTheRead = [];
+    await open({ live: true }, {
+      [SETUP]: refused("setup_token_invalid"),
+      [AVAILABILITY]: async () => { await settle(4); atTheRead.push(typed()); return answer(200, availability({ passwordReset: true })); },
+    });
+    await type(one("password", "Password"), PASSWORD);
+    await type(one("password", "Password again"), PASSWORD);
+    await press(one("button", "Continue"));
+    expect(atTheRead.length).toBe(1);
+    expect(atTheRead[0], "the passwords were still in the fields when the read began").toEqual(["", ""]);
+  });
+
+  it("the availability read gives up after STAGED_PAGE_TIMEOUT_MS, counts as cannot mail, and the dead card names the administrator", async () => {
+    let unsignalled = 0;
+    await open({ live: true }, {
+      [SETUP]: refused("setup_token_invalid"),
+      [AVAILABILITY]: ({ init }) => new Promise((_resolve, reject) => {
+        if (!init?.signal) { unsignalled += 1; return; }
+        init.signal.addEventListener("abort", () => reject(init.signal.reason));
+      }),
+    });
+    await type(one("password", "Password"), PASSWORD);
+    await type(one("password", "Password again"), PASSWORD);
+    const timeouts = [];
+    vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+      const controller = new AbortController();
+      timeouts.push({ ms, run: () => controller.abort(new DOMException("The operation timed out.", "TimeoutError")) });
+      return controller.signal;
+    });
+    await press(one("button", "Continue"));
+    expect(unsignalled, "the read carries no timeout signal, so a stall leaves the card waiting for ever").toBe(0);
+    expect(timeouts.map(({ ms }) => ms)).toContain(STAGED_PAGE_TIMEOUT_MS);
+    for (const limit of timeouts) limit.run();
+    await settle(20);
+    one("heading", DEAD);
+    expect(words()).toContain("Ask your administrator for a new one.");
+    expect(maybe("link", "send me a new one")).toBeNull();
+    expect(all("password")).toEqual([]);
   });
 });
