@@ -1,17 +1,6 @@
 import { isIP } from "node:net";
 import { parseTrustedProxies } from "@/lib/trusted-proxies";
-import { resolveClientAddress } from "@/server/http/client-address";
-
-/** The /64 of an IPv6 address in its short form, as four groups. */
-function slash64(address: string): string {
-  const [head = "", tail] = address.split("::");
-  const groups = head === "" ? [] : head.split(":");
-  if (tail !== undefined) {
-    const after = tail === "" ? 0 : tail.split(":").length;
-    while (groups.length + after < 8) groups.push("0");
-  }
-  return `${groups.slice(0, 4).join(":")}::/64`;
-}
+import { resolveClientAddress, slash64 } from "@/server/http/client-address";
 
 /**
  * Who a forgotten-password request comes from, for its share of the intake

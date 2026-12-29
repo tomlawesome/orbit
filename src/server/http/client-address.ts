@@ -84,6 +84,11 @@ function firstFourGroups(address: string): number[] {
   return groups.slice(0, 4).map((group) => Number.parseInt(group, 16));
 }
 
+/** The /64 of an IPv6 address in its short form, as text to count by. */
+export function slash64(address: string): string {
+  return `${firstFourGroups(address).map((group) => group.toString(16)).join(":")}::/64`;
+}
+
 /**
  * What failed sign-ins from an address are counted under (ADR-0054 section 3,
  * #2173): the whole IPv4 address, or the /64 of an IPv6 one. `null` when the
@@ -95,9 +100,7 @@ export function addressLimitKey(address: string | null): string | null {
   const plain = address === null ? null : asAddress(address);
   if (plain === null) return null;
   if (isIP(plain) === 4) return isPublicIPv4(plain) ? plain : null;
-  const groups = firstFourGroups(plain);
-  if (groups[0] >> 13 !== 1) return null;
-  return `${groups.map((group) => group.toString(16)).join(":")}::/64`;
+  return firstFourGroups(plain)[0] >> 13 === 1 ? slash64(plain) : null;
 }
 
 let readList: { text: string | undefined; trusted: TrustedProxies | null } | undefined;

@@ -1,6 +1,6 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseTrustedProxies, type TrustedProxies } from "@/lib/trusted-proxies";
-import { addressLimitKey, resolveClientAddress } from "./client-address";
+import { addressLimitKey, requestAddress, resolveClientAddress } from "./client-address";
 
 /*
  * ADR-0054 section 2 (#2173): which address is the visitor's. The forwarded
@@ -156,9 +156,44 @@ describe("the visitor's address is the peer unless a named proxy vouches for ano
  * key is the whole IPv4 address, or the /64 of an IPv6 address. `null` is "not
  * usable": the request is neither counted nor refused by address.
  *
- * The private, shared and link-local ranges and their edges are not covered
- * here yet: the private-details check refuses such addresses in this file.
+ * The private, shared, link-local, loopback, unspecified and multicast ranges
+ * are covered at their edges, with the addresses the owner approved (22a).
  */
+
+/* Not counted: the key is null. Each is the first or last address of its range, or one inside it. */
+const IGNORED = [
+  ["10.0.0.0", "the first of 10/8"],
+  ["10.255.255.255", "the last of 10/8"],
+  ["172.16.0.0", "the first of 172.16/12"],
+  ["172.31.255.255", "the last of 172.16/12"],
+  ["192.168.0.0", "the first of 192.168/16"],
+  ["192.168.255.255", "the last of 192.168/16"],
+  ["100.64.0.0", "the first of 100.64/10"],
+  ["100.127.255.255", "the last of 100.64/10"],
+  ["169.254.0.0", "the first of 169.254/16"],
+  ["169.254.255.255", "the last of 169.254/16"],
+  ["127.0.0.1", "loopback"],
+  ["0.0.0.0", "unspecified"],
+  ["224.0.0.0", "the first multicast"],
+  ["fc00::1", "IPv6 unique-local, fc00::/7"],
+  ["fd00::1", "IPv6 unique-local, fd00::/8"],
+  ["fe80::1", "IPv6 link-local"],
+  ["ff02::1", "IPv6 multicast"],
+] as const;
+
+/* Counted: just outside each ignored range, so the key is the address itself. */
+const COUNTED = [
+  ["9.255.255.255", "just below 10/8"],
+  ["11.0.0.0", "just above 10/8"],
+  ["172.15.255.255", "just below 172.16/12"],
+  ["172.32.0.0", "just above 172.16/12"],
+  ["192.167.255.255", "just below 192.168/16"],
+  ["192.169.0.0", "just above 192.168/16"],
+  ["100.63.255.255", "just below 100.64/10"],
+  ["100.128.0.0", "just above 100.64/10"],
+  ["169.253.255.255", "just below 169.254/16"],
+  ["169.255.0.0", "just above 169.254/16"],
+] as const;
 
 describe("which addresses can tell visitors apart, and what they are counted under (#2173)", () => {
   it.each([
@@ -192,5 +227,32 @@ describe("which addresses can tell visitors apart, and what they are counted und
 
   it("an IPv4 key and an IPv6 key are never the same", () => {
     expect(addressLimitKey("203.0.113.9")).not.toBe(addressLimitKey("2001:db8:1:2::1"));
+  });
+});
+
+describe("ignored and counted addresses, one case each (#2173)", () => {
+  it.each(IGNORED)("%s (%s) is ignored", (address) => {
+    expect(addressLimitKey(address)).toBeNull();
+  });
+
+  it.each(COUNTED)("%s (%s) is counted under the address itself", (address) => {
+    expect(addressLimitKey(address)).toBe(address);
+  });
+
+  it("an ignored IPv4 address written IPv4-mapped is ignored too", () => {
+    expect(addressLimitKey("::ffff:10.0.0.0")).toBeNull();
+  });
+});
+
+describe("a forwarded ignored address (#2173)", () => {
+  const saved = process.env.ORBIT_TRUSTED_PROXIES;
+  afterEach(() => {
+    if (saved === undefined) delete process.env.ORBIT_TRUSTED_PROXIES;
+    else process.env.ORBIT_TRUSTED_PROXIES = saved;
+  });
+
+  it.each(IGNORED)("from a named proxy, a header naming %s (%s) is forwarded, that address, and no limit key", (address) => {
+    process.env.ORBIT_TRUSTED_PROXIES = PROXY;
+    expect(requestAddress(PROXY, address)).toEqual({ address, limitKey: null, kind: "forwarded" });
   });
 });

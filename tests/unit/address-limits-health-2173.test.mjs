@@ -18,9 +18,7 @@ import { ask, context, engineHttp } from "../support/engine-http.mjs";
  * takes a fresh copy of every module (`boot`). The proxy is named the way the
  * setting names it: `ORBIT_TRUSTED_PROXIES` in the process environment.
  *
- * Left out, on purpose: every case that needs a private (home network)
- * address, because the privacy check of this repository refuses such
- * addresses in a file; and the words of the screen, which is built later.
+ * Left out, on purpose: the words of the screen, which is built later.
  */
 const COLD_IMPORT_TIMEOUT_MS = 30_000;
 
@@ -84,7 +82,10 @@ const VISITOR = "203.0.113.9";
 const RIGHT = "the right password";
 const WRONG = "a wrong password";
 const HOUR_MS = 60 * 60_000;
-const ADDRESSES = [PROXY, STRANGER, VISITOR];
+/** Private addresses (approved list, owner 22a): a peer on a home network, and one named in a header. */
+const PRIVATE_PEER = "192.168.0.0";
+const PRIVATE_VISITOR = "10.0.0.0";
+const ADDRESSES = [PROXY, STRANGER, VISITOR, PRIVATE_PEER, PRIVATE_VISITOR];
 
 const savedList = process.env.ORBIT_TRUSTED_PROXIES;
 
@@ -209,6 +210,12 @@ describe("what the health answer says of the address limits (ADR-0054 section 7)
     expect(await limits(router, { peer: STRANGER, header: VISITOR })).toEqual({ state: "off", reason: "not_named", banned: 0 });
   }, COLD_IMPORT_TIMEOUT_MS);
 
+  it("with the setting unset, a forwarded header from a private peer still reads off, not_named, 0", async () => {
+    setting(undefined);
+    const router = await boot();
+    expect(await limits(router, { peer: PRIVATE_PEER, header: VISITOR })).toEqual({ state: "off", reason: "not_named", banned: 0 });
+  }, COLD_IMPORT_TIMEOUT_MS);
+
   it("with a value that cannot be read: off, unreadable, 0, and the text of the setting is nowhere in the answer", async () => {
     setting("private");
     const router = await boot();
@@ -228,6 +235,11 @@ describe("what the health answer says of the address limits (ADR-0054 section 7)
   it("just started, right address: the first request of the process is the health request through the proxy, and it says ok, null", async () => {
     const router = await boot();
     expect(await limits(router, { peer: PROXY, header: VISITOR })).toEqual({ state: "ok", reason: null, banned: 0 });
+  }, COLD_IMPORT_TIMEOUT_MS);
+
+  it("just started, a private address in the header: the request through the proxy says ok, null", async () => {
+    const router = await boot();
+    expect(await limits(router, { peer: PROXY, header: PRIVATE_VISITOR })).toEqual({ state: "ok", reason: null, banned: 0 });
   }, COLD_IMPORT_TIMEOUT_MS);
 
   it("the administrator's own request decides: after a headerless request from the proxy, a health request with a header says ok", async () => {
