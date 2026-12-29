@@ -147,7 +147,12 @@ export async function GET(event: ApiEvent): Promise<Response> {
            anything on this request. A provider account that already belongs to
            an Orbit account is `link_exists` and lands on the error screen. */
         const linkUserId = transaction.linkUserId as string;
-        await linkIdentity(linkUserId, identity);
+        /* Sealed before links carried their session: there is nothing to
+           check it against, so it is refused and can be started again. */
+        if (!transaction.linkSessionId) {
+          throw new AuthError("invalid_state", "The sign-in transaction is invalid or has expired", 400);
+        }
+        await linkIdentity(linkUserId, identity, { sessionId: transaction.linkSessionId });
         clearTransactionCookie(event.cookies, config);
         return new Response(null, {
           status: 303,

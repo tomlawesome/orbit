@@ -1,5 +1,5 @@
 import { sessionCookieName, setSessionCookie } from "@/lib/auth/cookies";
-import { AuthError, PasswordChangeRequiredError } from "@/lib/auth/errors";
+import { AuthError, CredentialSupersededError, PasswordChangeRequiredError } from "@/lib/auth/errors";
 import { authErrorResponse } from "@/lib/auth/http";
 import { issuePasswordChangeHold } from "@/lib/auth/password-change-hold";
 import { assertPasswordBounds, hashNewPassword } from "@/lib/auth/password";
@@ -10,6 +10,8 @@ import { announcePasswordChange } from "@/server/local-credentials/password-chan
 import { readLenientJson } from "@/server/http/body";
 import type { ApiEvent } from "@/server/http/types";
 import { api } from "@/server/http/wrap";
+
+const linkInvalid = () => new AuthError("setup_token_invalid", "This setup link is no longer valid", 400);
 
 /**
  * Spends a setup, recovery or reset link and signs the new password's owner in
@@ -43,7 +45,7 @@ export const POST = api(
     const password = field("password");
 
     if (token.length === 0) {
-      throw new AuthError("setup_token_invalid", "This setup link is no longer valid", 400);
+      throw linkInvalid();
     }
     assertPasswordBounds(password);
 
@@ -57,7 +59,7 @@ export const POST = api(
     const consumed = await consumeSetupToken(token, passwordHash);
 
     try {
-      return await signInOwner(event, config, consumed.userId);
+      return await signInOwner(event, config, consumed);
     } finally {
       if (consumed.replaced && consumed.purpose !== "setup") announcePasswordChange(consumed.userId);
     }
@@ -69,7 +71,7 @@ export const POST = api(
 async function signInOwner(
   event: ApiEvent,
   config: ReturnType<typeof getAuthConfig>,
-  userId: string,
+  { userId, credentialVersion }: { userId: string; credentialVersion: Date },
 ): Promise<Response> {
   /* Kills whatever session THIS browser held, which may belong to a
      different account than the one the token names; `consumeSetupToken`
@@ -77,8 +79,11 @@ async function signInOwner(
   await deleteSessionToken(event.cookies.get(sessionCookieName(config)));
   let session;
   try {
-    session = await createSession(userId, config, event.request.headers.get("user-agent"));
+    session = await createSession(userId, config, event.request.headers.get("user-agent"), { credentialVersion });
   } catch (error) {
+    /* Another password has been saved since this link's own: the link no longer
+       decides who gets in, and it is spent. */
+    if (error instanceof CredentialSupersededError) throw linkInvalid();
     /* The password is saved, and the mark it cleared is already back: a
        refusal landed in between (#1881). As every sign-in route does, the
        answer is the change-password hold, never a raw 403 (errors.ts). */

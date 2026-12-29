@@ -11,6 +11,7 @@ import {
   resendSignInApproval,
   startSignInApproval,
 } from "@/server/sign-in-approvals";
+import { credentialVersionOf, storePassword } from "./support/auth";
 import { cleanupIntegrationEnvironment, createIntegrationFixture, type IntegrationFixture } from "./support/fixtures";
 
 /**
@@ -50,6 +51,7 @@ async function account(): Promise<string> {
     { email: `staged-${crypto.randomUUID()}@example.invalid`, displayName: "Staged Person" },
     { mailer: { async sendEmail() {} } },
   );
+  await storePassword(created.user.id);
   return created.user.id;
 }
 
@@ -290,7 +292,10 @@ describe("the sweep removes an expired row and both its digests (#1896 ruling po
       where id = ${approval.id}`);
     expect(await stateOf(staged)).toBe("lapsed");
 
-    await startSignInApproval(userId, { userAgent: null, clientAddress: null }, { mailer: { async sendEmail() {} } });
+    await startSignInApproval(userId, { userAgent: null, clientAddress: null }, {
+      credentialVersion: await credentialVersionOf(userId),
+      mailer: { async sendEmail() {} },
+    });
 
     const left = await getDb().execute(sql`select 1 from sign_in_approvals where id = ${approval.id}`) as unknown as unknown[];
     expect(left).toHaveLength(0);

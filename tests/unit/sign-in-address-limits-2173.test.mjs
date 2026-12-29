@@ -24,7 +24,7 @@ const mocks = vi.hoisted(() => {
   const by = {
     session: ["createSession", "deleteSessionToken"],
     password: ["hashNewPassword"],
-    credentials: ["verifyCredential", "assertNotRefusedPassword", "consumeSetupToken", "setupTokenOwner"],
+    credentials: ["verifyCredential", "assertNotRefusedPassword", "consumeSetupToken", "setupTokenOwner", "recordSupersededSignIn"],
     approvals: ["secondFactorConfigured", "startSignInApproval"],
     maintenance: ["assertOutsideMaintenance"],
     boot: ["getBootPhase"],
@@ -68,7 +68,11 @@ const RIGHT = "the right password";
 const WRONG = "a wrong password";
 const FIVE = 5;
 
+/** What the password check hands out with a right password: the credential's version. */
+const VERSION = new Date("2026-12-01T10:00:00.000Z");
+
 let router;
+let errors;
 let setKeyStateForTests;
 const savedList = process.env.ORBIT_TRUSTED_PROXIES;
 
@@ -76,6 +80,7 @@ beforeAll(async () => {
   const { createRouter } = await engineHttp("router");
   router = createRouter((await engineHttp("routes")).routes);
   ({ setKeyStateForTests } = await import("../../src/server/key-state"));
+  errors = await import("../../src/lib/auth/errors");
 }, COLD_IMPORT_TIMEOUT_MS);
 
 beforeEach(() => {
@@ -90,7 +95,7 @@ beforeEach(() => {
   mocks.consumeSetupToken.mockResolvedValue({ userId: "u1" });
   mocks.createSession.mockResolvedValue({ token: "new-session" });
   mocks.secondFactorConfigured.mockResolvedValue(false);
-  mocks.verifyCredential.mockImplementation(async (_email, password) => (password === RIGHT ? { outcome: "verified", userId: "u1" } : { outcome: "invalid" }));
+  mocks.verifyCredential.mockImplementation(async (_email, password) => (password === RIGHT ? { outcome: "verified", userId: "u1", credentialVersion: VERSION } : { outcome: "invalid" }));
 });
 
 afterEach(() => {
@@ -375,5 +380,60 @@ describe("what the router makes of the setting and the header (ADR-0054 sections
     const sixth = await signIn({ from: otherSubnet, password: RIGHT });
     expect(sixth.status).toBe(200);
     expect(reached()).toBe(FIVE + 1);
+  });
+});
+
+describe("a sign-in whose password was replaced after it was checked", () => {
+  /** The error the mint throws; a missing class fails the test that needs it, not the file. */
+  function superseded() {
+    expect(errors.CredentialSupersededError, "CredentialSupersededError is not exported from the auth errors").toBeTypeOf("function");
+    return new errors.CredentialSupersededError();
+  }
+  const startedAnswer = () => ({ claim: "the-claim", expiresAt: new Date("2030-01-01T00:10:00.000Z"), canResendAt: new Date("2030-01-01T00:01:00.000Z"), limited: false });
+
+  it("with no mail relay, the verified version goes to the session", async () => {
+    const response = await signIn({ from: visitor(), password: RIGHT });
+    expect(response.status).toBe(200);
+    expect(mocks.createSession).toHaveBeenCalledTimes(1);
+    expect(mocks.createSession.mock.calls[0][3]).toMatchObject({ credentialVersion: VERSION });
+  });
+
+  it("with a mail relay, the verified version goes to the approval", async () => {
+    mocks.secondFactorConfigured.mockResolvedValue(true);
+    mocks.startSignInApproval.mockResolvedValue(startedAnswer());
+    const response = await signIn({ from: visitor(), password: RIGHT });
+    expect(response.status).toBe(200);
+    expect(mocks.startSignInApproval).toHaveBeenCalledTimes(1);
+    expect(mocks.startSignInApproval.mock.calls[0][2]).toMatchObject({ credentialVersion: VERSION });
+  });
+
+  describe.each([
+    ["the session", () => { mocks.secondFactorConfigured.mockResolvedValue(false); mocks.createSession.mockRejectedValue(superseded()); }],
+    ["the approval", () => { mocks.secondFactorConfigured.mockResolvedValue(true); mocks.startSignInApproval.mockRejectedValue(superseded()); }],
+  ])("when %s is refused for a password saved meanwhile", (_what, arrange) => {
+    it("answers byte for byte as a wrong password does, with no cookie", async () => {
+      const wrong = await shape(await signIn({ from: visitor() }));
+      arrange();
+
+      const late = await shape(await signIn({ from: visitor(), password: RIGHT }));
+
+      expect(late.status).toBe(401);
+      expect(late).toEqual(wrong);
+      expect(late.headers.map(([name]) => name)).not.toContain("set-cookie");
+    });
+
+    it("counts one failure against the account and one against the address", async () => {
+      const from = visitor();
+      for (let attempt = 0; attempt < 3; attempt += 1) await expectWrong(await signIn({ from }));
+      arrange();
+
+      await expectWrong(await signIn({ from, password: RIGHT }));
+
+      expect(mocks.recordSupersededSignIn).toHaveBeenCalledTimes(1);
+      expect(mocks.recordSupersededSignIn).toHaveBeenCalledWith("u1");
+      // Four are on record: one more is let through, the one after is refused.
+      await expectWrong(await signIn({ from }));
+      await expectRefused(await signIn({ from, password: RIGHT }));
+    });
   });
 });

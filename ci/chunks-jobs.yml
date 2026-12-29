@@ -1333,6 +1333,7 @@ chunks:kit:
       src/server/local-credentials/mail.test.ts
       src/server/local-credentials/reset-mail.test.ts
       src/server/local-credentials/reset-pipeline.test.ts
+      src/server/local-credentials/reset-request.test.ts
       src/server/local-credentials/reset-source.test.ts
       src/server/local-credentials/setup-mail.address-index.test.ts
       src/server/local-credentials/setup-mail.test.ts
@@ -1467,6 +1468,7 @@ chunks:kit:
       tests/integration/administrator-gate.test.ts
       tests/integration/auth-session-contracts.test.ts
       tests/integration/authorization-matrix.test.ts
+      tests/integration/credential-version-2172.test.ts
       tests/integration/forced-reset-after-refusal-1881.test.ts
       tests/integration/local-setup-tokens.test.ts
       tests/integration/local-sign-in.test.ts

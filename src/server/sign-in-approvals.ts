@@ -43,7 +43,7 @@ import { getDb } from "@/db";
 import { auditLog, localCredentials, signInApprovalSends, signInApprovals, users } from "@/db/schema";
 import { userAddressLockKey } from "@/lib/auth/authority-locks";
 import { describeDevice } from "@/lib/auth/device";
-import { AuthError, PasswordChangeRequiredError } from "@/lib/auth/errors";
+import { AuthError, CredentialSupersededError, PasswordChangeRequiredError } from "@/lib/auth/errors";
 import { log } from "@/lib/logger";
 import { PASSWORD_CHANGE_HOLD_TTL_MS } from "@/lib/auth/password-change-hold";
 import { recordLocalCredentialFailure } from "@/server/local-credentials";
@@ -51,7 +51,7 @@ import { absoluteAppLink, sendBoundedMail, type InvitationMailer, type Invitatio
 import { sendingConfigured } from "@/server/mail-in/sending-settings";
 import { openInstanceMetadataReader } from "@/server/metadata/fields";
 import type { MetadataExecutor } from "@/server/metadata/keys";
-import type { SessionTransaction } from "@/lib/auth/session";
+import { assertCredentialCurrent, type SessionTransaction } from "@/lib/auth/session";
 import { renderApprovalMail } from "@/server/sign-in-approvals/mail";
 
 /** Ten minutes (ADR-0027 §6): long enough to reach a phone, short enough that
@@ -218,6 +218,11 @@ export interface SignInApprovalOptions {
   /** Supplied by tests; unset means the instance's configured SMTP transport. */
   mailer?: ApprovalMailer | null;
   now?: Date;
+}
+
+export interface StartSignInApprovalOptions extends SignInApprovalOptions {
+  /** The version of the password that was checked. Required, so no caller can open an approval without it. */
+  credentialVersion: Date;
 }
 
 /** One absolute approval link -- `absoluteAppLink` (#1151 A1-Q4), the one
@@ -493,11 +498,15 @@ async function mailApproval(
  * mail that never reached the mailer (no readable address, or a link that
  * could not be built) gives its slot back (#1915 A-F1). Only a mail that went
  * sets the approval's own count and send time.
+ *
+ * A password saved since the check throws `CredentialSupersededError`, with
+ * nothing written, reserved or mailed. One saved later finds this row and
+ * ends it.
  */
 export async function startSignInApproval(
   userId: string,
   facts: SignInRequestFacts,
-  options: SignInApprovalOptions = {},
+  options: StartSignInApprovalOptions,
 ): Promise<PendingSignIn> {
   const now = options.now ?? new Date();
   const expiresAt = new Date(now.getTime() + SIGN_IN_APPROVAL_TTL_MS);
@@ -516,6 +525,7 @@ export async function startSignInApproval(
      goes: nothing is held open across the network send. */
   const { recipient, row, limited, reservation } = await db.transaction(async (transaction) => {
     await lockUser(transaction, userId);
+    await assertCredentialCurrent(transaction, userId, options.credentialVersion);
     const recipient = await readRecipient(userId, transaction);
     const [row] = await transaction.insert(signInApprovals).values({
       userId,
@@ -788,10 +798,21 @@ export type PendingSignInState =
  * callback that throws has its spend undone, conditioned on the row still
  * carrying the exact mark this call just wrote (never somebody else's), so
  * the next poll finds the approval open again rather than gone.
+ *
+ * The callback is also handed the version of the password the approval was
+ * asked for. The spend reads it under the lock taken by every password save, a
+ * first one included, and by a password's removal. Each expires all of the
+ * account's approvals, spent ones too, so one still alive there was asked for
+ * the password stored now. A save after that is the mint's to refuse, and if
+ * the mint fails another way, undoing the spend finds the approval ended.
  */
 export async function collectSignInApproval(
   claim: string,
-  mintSession?: (userId: string, recordMint: RecordApprovalMint) => Promise<MintedApprovalSession>,
+  mintSession?: (
+    userId: string,
+    recordMint: RecordApprovalMint,
+    credentialVersion: Date,
+  ) => Promise<MintedApprovalSession>,
 ): Promise<PendingSignInState> {
   if (claim.length === 0) return { state: "unknown" };
   const db = getDb();
@@ -820,13 +841,9 @@ export async function collectSignInApproval(
   if (row.expiresAt.getTime() <= Date.now()) return { state: "unknown" };
   if (row.outcome !== "approved") return { state: "waiting" };
 
-  const spentAt = new Date();
-  const [claimed] = await db
-    .update(signInApprovals)
-    .set({ consumedAt: spentAt })
-    .where(and(eq(signInApprovals.id, row.id), isNull(signInApprovals.consumedAt)))
-    .returning({ id: signInApprovals.id });
-  if (!claimed) return { state: "unknown" };
+  const spend = await spendApproval(row.id, row.userId);
+  if (!spend) return { state: "unknown" };
+  const { spentAt, credentialVersion } = spend;
   if (!mintSession) return { state: "approved", userId: row.userId };
 
   /* Written in the mint's own transaction, so the record and the session
@@ -837,7 +854,7 @@ export async function collectSignInApproval(
       .where(and(eq(signInApprovals.id, row.id), eq(signInApprovals.consumedAt, spentAt)));
   };
   try {
-    const session = await mintSession(row.userId, recordMint);
+    const session = await mintSession(row.userId, recordMint, credentialVersion);
     return { state: "approved", userId: row.userId, session };
   } catch (error) {
     // A marked password (#1881) is an answer too: the approval stays spent --
@@ -847,6 +864,9 @@ export async function collectSignInApproval(
     if (error instanceof PasswordChangeRequiredError) {
       return { state: "password_change_required", refusal: error };
     }
+    // Another password was saved after the spend. Answered as an approval that
+    // save itself ended: spent, and nothing counted.
+    if (error instanceof CredentialSupersededError) return { state: "unknown" };
     // A disabled account is an answer, not a hiccup: the approval stays
     // spent, or re-enabling the account within the TTL would let the old
     // emailed link sign in with no new approval asked for.
@@ -877,6 +897,45 @@ export async function collectSignInApproval(
     await db.update(signInApprovals)
       .set({ consumedAt: null })
       .where(and(eq(signInApprovals.id, row.id), eq(signInApprovals.consumedAt, spentAt)));
+    throw error;
+  }
+}
+
+/**
+ * Spends an approval that is still alive, and reads the version of the
+ * password it was asked for. Null when it is spent or has ended, or when the
+ * account has no password left; that last one spends nothing.
+ */
+async function spendApproval(
+  approvalId: string,
+  userId: string,
+): Promise<{ spentAt: Date; credentialVersion: Date } | null> {
+  try {
+    return await getDb().transaction(async (transaction) => {
+      await lockUser(transaction, userId);
+      /* After the lock: a save that was waited for has set the expiry to its own time. */
+      const spentAt = new Date();
+      const [claimed] = await transaction
+        .update(signInApprovals)
+        .set({ consumedAt: spentAt })
+        .where(and(
+          eq(signInApprovals.id, approvalId),
+          isNull(signInApprovals.consumedAt),
+          gt(signInApprovals.expiresAt, spentAt),
+        ))
+        .returning({ id: signInApprovals.id });
+      if (!claimed) return null;
+      const [credential] = await transaction
+        .select({ version: localCredentials.passwordChangedAt })
+        .from(localCredentials)
+        .where(eq(localCredentials.userId, userId))
+        .limit(1);
+      /* Thrown, so that the spend is rolled back with it. */
+      if (!credential) throw new CredentialSupersededError();
+      return { spentAt, credentialVersion: credential.version };
+    });
+  } catch (error) {
+    if (error instanceof CredentialSupersededError) return null;
     throw error;
   }
 }

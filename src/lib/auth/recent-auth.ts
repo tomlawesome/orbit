@@ -98,6 +98,8 @@ export interface RecentAuthentication {
   readonly userId: string;
   readonly intent: StepUpIntent;
   readonly method: "password" | "step_up";
+  /** The version of the password that was confirmed; a step-up proves none. */
+  readonly credentialVersion?: Date;
 }
 
 /** Everything the guard needs from a request: one cookie jar. */
@@ -120,7 +122,7 @@ export interface RecentAuthenticationSubject {
 }
 
 /** The one answer every unproven action gets. */
-function unproven(): AuthError {
+export function unproven(): AuthError {
   return new AuthError(
     "recent_authentication_required",
     "Confirm it is you before making this change",
@@ -280,7 +282,7 @@ async function verifyPasswordChallenge(
     throw new AuthError("too_many_attempts", "Too many attempts at once; try again shortly", 429);
   }
   if (verdict.outcome !== "verified") throw unproven();
-  return { userId: session.user.id, intent, method: "password" };
+  return { userId: session.user.id, intent, method: "password", credentialVersion: verdict.credentialVersion };
 }
 
 async function verifyStepUpProof(

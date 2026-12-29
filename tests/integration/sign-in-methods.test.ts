@@ -24,9 +24,9 @@
 import { and, eq, inArray } from "drizzle-orm";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db";
-import { auditLog, externalIdentities, localCredentials, users } from "@/db/schema";
+import { auditLog, externalIdentities, localCredentials, sessions, users } from "@/db/schema";
 import { sessionCookieName, transactionCookieName } from "@/lib/auth/cookies";
-import { openLoginTransaction } from "@/lib/auth/crypto";
+import { openLoginTransaction, sealLoginTransaction } from "@/lib/auth/crypto";
 import * as oidc from "@/lib/auth/oidc";
 import type { OidcMetadata, VerifiedIdentity } from "@/lib/auth/oidc";
 import { provisionIdentity } from "@/lib/auth/provision";
@@ -188,6 +188,21 @@ async function completeLink(actor: Actor, identity: VerifiedIdentity, challenge:
   });
 }
 
+/** The browser's half of a link, with something happening between the start and the return. */
+async function linkStartedAndReturnedAfter(actor: Actor, identity: VerifiedIdentity, between: () => Promise<void>): Promise<Response> {
+  const config = getAuthConfig();
+  const started = await linkStart(actor, { currentPassword: PASSWORD });
+  expect(started.status).toBe(302);
+  const authorizationUrl = new URL(started.headers.get("location") ?? "");
+  const transactionCookie = readSetCookie(started, transactionCookieName(config))?.value ?? "";
+  await between();
+  vi.spyOn(oidc, "completeAuthorization").mockResolvedValue({ identity, idToken: "header.payload.signature-sentinel" });
+  return callRoute(callback, {
+    url: `${ORIGIN}/api/auth/callback?code=provider-code&state=${authorizationUrl.searchParams.get("state")}`,
+    headers: { cookie: `${transactionCookieName(config)}=${transactionCookie}` },
+  });
+}
+
 async function identityRows(userId: string) {
   return getDb().select({ id: externalIdentities.id, subject: externalIdentities.subject })
     .from(externalIdentities)
@@ -283,6 +298,7 @@ describe("linking a provider identity (ADR-0023 §6)", () => {
     await expect(verifyCredential(actor.email, PASSWORD)).resolves.toEqual({
       outcome: "verified",
       userId: actorId,
+      credentialVersion: expect.any(Date),
     });
     await expect(provisionIdentity(identity)).resolves.toMatchObject({ id: actorId });
   });
@@ -315,6 +331,52 @@ describe("linking a provider identity (ADR-0023 §6)", () => {
     const body = await started.json();
     const authorizationUrl = new URL(body.location);
     expect(authorizationUrl.origin).toBe(new URL(METADATA.authorization_endpoint).origin);
+  });
+
+  it("seals the id of the session that began the link beside the account", async () => {
+    const actorId = await localUser("link-session");
+    const actor = await actorFor(actorId);
+    const config = getAuthConfig();
+
+    const started = await linkStart(actor, { currentPassword: PASSWORD });
+
+    expect(started.status).toBe(302);
+    const sealed = readSetCookie(started, transactionCookieName(config))?.value ?? "";
+    expect(await openLoginTransaction(sealed, config)).toMatchObject({ linkUserId: actorId, linkSessionId: actor.sessionId });
+  });
+
+  it("refuses the return when the session that began the link has ended, and links nothing", async () => {
+    const actorId = await localUser("link-ended");
+    const actor = await actorFor(actorId);
+
+    const started = await linkStartedAndReturnedAfter(actor, identityOf("link-ended"), async () => {
+      await getDb().delete(sessions).where(eq(sessions.id, actor.sessionId));
+    });
+
+    expect(started.status).toBe(303);
+    expect(started.headers.get("location")).toBe(`${ORIGIN}/auth/error?code=invalid_state`);
+    expect(await identityRows(actorId)).toHaveLength(0);
+    expect(await auditActions(actorId)).toEqual([]);
+  });
+
+  it("refuses a link sealed before the update, with no session id, and links nothing", async () => {
+    const actorId = await localUser("link-old");
+    const config = getAuthConfig();
+    const identity = identityOf("link-old");
+    const sealed = await sealLoginTransaction({
+      state: "old-state", nonce: "old-nonce", codeVerifier: "old-verifier", returnTo: "/settings", linkUserId: actorId,
+    }, config);
+    vi.spyOn(oidc, "completeAuthorization").mockResolvedValue({ identity, idToken: "header.payload.signature-sentinel" });
+
+    const returned = await callRoute(callback, {
+      url: `${ORIGIN}/api/auth/callback?code=provider-code&state=old-state`,
+      headers: { cookie: `${transactionCookieName(config)}=${sealed}` },
+    });
+
+    expect(returned.status).toBe(303);
+    expect(returned.headers.get("location")).toBe(`${ORIGIN}/auth/error?code=invalid_state`);
+    expect(await identityRows(actorId)).toHaveLength(0);
+    expect(await auditActions(actorId)).toEqual([]);
   });
 
   it("refuses a provider account that already belongs to somebody else, and moves nothing", async () => {

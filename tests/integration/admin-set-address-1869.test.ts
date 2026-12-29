@@ -15,7 +15,7 @@ import { setPassword } from "@/server/local-credentials";
 import { createLocalUserAndSendSetupLink, sendSetupLink } from "@/server/local-credentials/setup-mail";
 import { collectSignInApproval, startSignInApproval } from "@/server/sign-in-approvals";
 import type { SmtpNotification } from "@/server/notification-worker";
-import { ORIGIN } from "./support/auth";
+import { credentialVersionOf, ORIGIN, storePassword } from "./support/auth";
 import { useCheapPasswordHashing } from "./support/cheap-password-hashing";
 import { deferred } from "./support/concurrency";
 import {
@@ -638,6 +638,8 @@ describe("PUT /api/admin/users/{userId}/email: racing what goes to the address",
   it("finding 2: a sign-in approval opened while the change is in flight is mailed to the new address, never the old", async () => {
     const admin = await adminWithPassword();
     const target = await localTarget("race-approval-old@example.invalid");
+    await storePassword(target.id);
+    const credentialVersion = await credentialVersionOf(target.id);
 
     /* Park the change at its last write (the audit row), after it has
        retired every approval it can see and while it holds its locks. */
@@ -649,6 +651,7 @@ describe("PUT /api/admin/users/{userId}/email: racing what goes to the address",
 
     const mailedTo: string[] = [];
     const approval = startSignInApproval(target.id, { userAgent: null, clientAddress: null }, {
+      credentialVersion,
       mailer: { async sendEmail(notification: SmtpNotification) { mailedTo.push(notification.to); } },
     });
     /* It must wait for the change rather than read the old address and

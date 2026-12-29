@@ -53,6 +53,7 @@ import { AuthError } from "@/lib/auth/errors";
 import type { VerifiedIdentity } from "@/lib/auth/oidc";
 import { hashPassword, verifyAgainstDecoy, verifyPassword } from "@/lib/auth/password";
 import type { RecentAuthentication } from "@/lib/auth/recent-auth";
+import { assertCredentialCurrent } from "@/lib/auth/session";
 import { VerificationGateRefusedError, type VerificationLane } from "@/lib/auth/verification-gate";
 import { getAuthConfig } from "@/lib/env";
 import { AppError } from "@/lib/errors";
@@ -276,9 +277,13 @@ export async function createLocalUser(
  * a sign-in fails, a locked account included. `throttled` is a verification
  * gate that is already saturated (ADR-0021 §4) or, for a signed-in user's
  * confirmation only, the persisted lock.
+ *
+ * `credentialVersion` is `password_changed_at`, read with the hash that was
+ * checked. Whoever acts on the proof passes it on and is refused if another
+ * password has been saved since; the verdict itself does not say so.
  */
 export type CredentialVerdict =
-  | { outcome: "verified"; userId: string }
+  | { outcome: "verified"; userId: string; credentialVersion: Date }
   | { outcome: "rejected" }
   | { outcome: "throttled" };
 
@@ -347,6 +352,7 @@ export interface CredentialAccount {
   disabledAt: Date | null;
   passwordHash: string | null;
   lockedUntil: Date | null;
+  passwordChangedAt: Date | null;
 }
 
 const credentialAccountColumns = {
@@ -354,6 +360,7 @@ const credentialAccountColumns = {
   disabledAt: users.disabledAt,
   passwordHash: localCredentials.passwordHash,
   lockedUntil: localCredentials.lockedUntil,
+  passwordChangedAt: localCredentials.passwordChangedAt,
 };
 
 async function findAccountById(userId: string): Promise<CredentialAccount | undefined> {
@@ -401,7 +408,7 @@ async function attemptVerification(
      yet: all three spend the decoy derivation and answer identically, so the
      three are indistinguishable from a wrong password by body, status or
      clock (ADR-0021 §5). */
-  if (!account || account.disabledAt || !account.passwordHash) {
+  if (!account || account.disabledAt || !account.passwordHash || !account.passwordChangedAt) {
     await verifyAgainstDecoy(password, lane);
     rejected();
     return { outcome: "rejected" };
@@ -451,11 +458,13 @@ async function attemptVerification(
     })
     .where(and(
       eq(localCredentials.userId, account.userId),
-      /* Only over the hash that was checked: a password set meanwhile stays. */
-      upgradedHash ? eq(localCredentials.passwordHash, account.passwordHash) : undefined,
+      /* Only over the hash that was checked: a password set meanwhile stays,
+         and so does its failure count. No row matching is not a refusal: a
+         second sign-in that lost the race to upgrade the hash matches none. */
+      eq(localCredentials.passwordHash, account.passwordHash),
     ));
 
-  return { outcome: "verified", userId: account.userId };
+  return { outcome: "verified", userId: account.userId, credentialVersion: account.passwordChangedAt };
 }
 
 /**
@@ -511,6 +520,16 @@ function rejected(): void {
     action: "none",
     impact: "sign_in_blocked",
   });
+}
+
+/**
+ * Counts and logs a proof whose password was replaced before it was used as
+ * the wrong password it is by now, or whoever holds the old one could try it
+ * for free.
+ */
+export async function recordSupersededSignIn(userId: string): Promise<void> {
+  await recordFailure(userId);
+  rejected();
 }
 
 /*
@@ -900,18 +919,26 @@ export async function issueSetupToken(
   return { token: minted.token, expiresAt: minted.expiresAt };
 }
 
-/** Sets `userId`'s password hash inside whatever transaction the caller holds. */
+/**
+ * Sets `userId`'s password hash inside whatever transaction the caller holds,
+ * under the per-user lock, and hands back the version it stamped.
+ *
+ * Each version of a row is at least a millisecond later than the one before,
+ * even in the same millisecond or after the clock stepped back. A `Date` drops
+ * the column's microseconds, so two closer ones could read as the same.
+ */
 async function writePasswordHash(
   executor: Executor,
   userId: string,
   passwordHash: string,
-): Promise<{ replaced: boolean }> {
+): Promise<{ replaced: boolean; credentialVersion: Date }> {
   const [existing] = await executor
-    .select({ userId: localCredentials.userId })
+    .select({ passwordChangedAt: localCredentials.passwordChangedAt })
     .from(localCredentials)
     .where(eq(localCredentials.userId, userId))
     .limit(1);
 
+  const credentialVersion = new Date(existing ? Math.max(Date.now(), existing.passwordChangedAt.getTime() + 1) : Date.now());
   if (existing) {
     await executor
       .update(localCredentials)
@@ -919,7 +946,7 @@ async function writePasswordHash(
         passwordHash,
         failedAttemptCount: 0,
         lockedUntil: null,
-        passwordChangedAt: new Date(),
+        passwordChangedAt: credentialVersion,
         /* A saved password is the only thing that clears the mark a refused
            sign-in left (#1881), and it does so in this same statement: setup
            and recovery links, a signed-in change and the forced step alike. */
@@ -928,10 +955,10 @@ async function writePasswordHash(
       })
       .where(eq(localCredentials.userId, userId));
   } else {
-    await executor.insert(localCredentials).values({ userId, passwordHash });
+    await executor.insert(localCredentials).values({ userId, passwordHash, passwordChangedAt: credentialVersion });
   }
 
-  return { replaced: Boolean(existing) };
+  return { replaced: Boolean(existing), credentialVersion };
 }
 
 export interface PasswordChangeOutcome {
@@ -939,6 +966,25 @@ export interface PasswordChangeOutcome {
   replaced: boolean;
   /** Only non-zero when `replaced` is true (ADR-0023 §7). */
   sessionsRevoked: number;
+  /** The version this save stored, for the session minted after it. */
+  credentialVersion: Date;
+}
+
+/**
+ * Ends every sign-in approval of an account that has not lapsed (#1898): each
+ * was asked for a password that is being replaced or removed. They are expired
+ * the way an approval lapses by time, so a late Approve is the existing
+ * "expired" answer and the waiting tab polls "unknown". Rows are kept, as
+ * expired ones already are, until the retention sweep.
+ *
+ * Spent ones too: a session that then fails to be made undoes the spend, and
+ * must find the approval ended. The caller holds `userAddressLockKey(userId)`.
+ */
+async function endSignInApprovals(executor: Executor, userId: string, now: Date): Promise<void> {
+  await executor
+    .update(signInApprovals)
+    .set({ expiresAt: now })
+    .where(and(eq(signInApprovals.userId, userId), gt(signInApprovals.expiresAt, now)));
 }
 
 /**
@@ -957,7 +1003,7 @@ async function applyPasswordChange(
   passwordHash: string,
   actorUserId: string,
 ): Promise<PasswordChangeOutcome> {
-  const { replaced } = await writePasswordHash(executor, userId, passwordHash);
+  const { replaced, credentialVersion } = await writePasswordHash(executor, userId, passwordHash);
   const now = new Date();
   /* A first password too: a link sent before it could replace it (ADR-0055
      section 5). The link that brought this password is already consumed. */
@@ -966,20 +1012,10 @@ async function applyPasswordChange(
   if (replaced) {
     const removed = await executor.delete(sessions).where(eq(sessions.userId, userId)).returning({ id: sessions.id });
     sessionsRevoked = removed.length;
-    /* #1898: sign-in approvals still waiting (or approved but not yet
-       collected) were asked for the OLD password; expire them in this same
-       transaction, the way an approval lapses by time, so a late Approve is
-       the existing "expired" answer and the waiting tab polls "unknown".
-       Rows are kept, as expired ones already are, until the retention sweep. */
-    await executor
-      .update(signInApprovals)
-      .set({ expiresAt: now })
-      .where(and(
-        eq(signInApprovals.userId, userId),
-        isNull(signInApprovals.consumedAt),
-        gt(signInApprovals.expiresAt, now),
-      ));
   }
+  /* A first password too: an approval may have been asked for a password
+     that was removed before this one was saved. */
+  await endSignInApprovals(executor, userId, now);
   await executor.insert(auditLog).values({
     householdId: null,
     actorUserId,
@@ -988,7 +1024,7 @@ async function applyPasswordChange(
     action: replaced ? "password_changed" : "password_set",
     changes: replaced ? { sessionsRevoked } : {},
   });
-  return { replaced, sessionsRevoked };
+  return { replaced, sessionsRevoked, credentialVersion };
 }
 
 /**
@@ -997,11 +1033,21 @@ async function applyPasswordChange(
  * responsible for the recent-authentication challenge before calling this —
  * see the `currentPassword` check in `src/server/http/routes/auth/local/password.ts`
  * — and, when `replaced` comes back true, for re-issuing its own session.
+ *
+ * `credentialVersion` is the version that challenge confirmed. Given, a
+ * password saved since then is not overwritten: `CredentialSupersededError`,
+ * and nothing is written or revoked.
  */
-export async function setPassword(userId: string, passwordHash: string, actorUserId: string): Promise<PasswordChangeOutcome> {
+export async function setPassword(
+  userId: string,
+  passwordHash: string,
+  actorUserId: string,
+  options: { credentialVersion?: Date } = {},
+): Promise<PasswordChangeOutcome> {
   return getDb().transaction(async (transaction) => {
     /* Before any of the account's rows, as `userAddressLockKey` states (#2151). */
     await transaction.execute(sql`select pg_advisory_xact_lock(hashtextextended(${userAddressLockKey(userId)}, 0))`);
+    if (options.credentialVersion) await assertCredentialCurrent(transaction, userId, options.credentialVersion);
     return applyPasswordChange(transaction, userId, passwordHash, actorUserId);
   });
 }
@@ -1271,9 +1317,9 @@ export async function consumeSetupToken(token: string, passwordHash: string): Pr
  * each of them is a way somebody could otherwise be locked out or let in:
  *
  *  - **A link binds to the session's user, never to a request parameter.**
- *    `linkIdentity` is called by the callback with the user id that was sealed
- *    into the transaction by the route that checked the session and
- *    re-challenged the person. Nothing a browser writes reaches it.
+ *    `linkIdentity` is called by the callback with the user id and session id
+ *    that were sealed into the transaction by the route that checked the
+ *    session and re-challenged the person. Nothing a browser writes reaches it.
  *  - **A provider account belongs to one Orbit account.** The unique index on
  *    `(issuer, subject)` is the authority; `link_exists` is that index
  *    speaking, and an identity is never moved from one user to another.
@@ -1367,6 +1413,11 @@ export async function listMethods(userId: string): Promise<SignInMethods> {
   };
 }
 
+/** The callback's own answer for a transaction that can no longer be used. */
+function linkTransactionInvalid(): AuthError {
+  return new AuthError("invalid_state", "The sign-in transaction is invalid or has expired", 400);
+}
+
 /**
  * Links a verified provider identity to a user (ADR-0023 §6).
  *
@@ -1376,13 +1427,35 @@ export async function listMethods(userId: string): Promise<SignInMethods> {
  * the sealed transaction IS the carried authorisation, and it is the only
  * thing that says which account the returning identity belongs to.
  *
+ * The session that began the link must still be live. One ended since, by a
+ * password change, a sign-out or a revocation, links nothing.
+ *
  * An identity that already has a row is refused rather than moved or
  * duplicated — including one already on this same account, where the link
  * being asked for simply already exists.
  */
-export async function linkIdentity(userId: string, identity: VerifiedIdentity): Promise<{ identityId: string }> {
+export async function linkIdentity(
+  userId: string,
+  identity: VerifiedIdentity,
+  options: { sessionId: string },
+): Promise<{ identityId: string }> {
+  if (!options.sessionId) throw linkTransactionInvalid();
   return getDb().transaction(async (transaction) => {
     await transaction.execute(sql`select pg_advisory_xact_lock(hashtextextended(${ACCOUNT_LIFECYCLE_LOCK_KEY}, 0))`);
+    /* The lock a password save takes, so one under way has ended the session
+       before it is read here. */
+    await transaction.execute(sql`select pg_advisory_xact_lock(hashtextextended(${userAddressLockKey(userId)}, 0))`);
+
+    const [began] = await transaction
+      .select({ id: sessions.id })
+      .from(sessions)
+      .where(and(
+        eq(sessions.id, options.sessionId),
+        eq(sessions.userId, userId),
+        gt(sessions.expiresAt, new Date()),
+      ))
+      .limit(1);
+    if (!began) throw linkTransactionInvalid();
 
     const [existing] = await transaction
       .select({ id: externalIdentities.id })
@@ -1442,6 +1515,8 @@ export async function unlinkLocal(
 
   return getDb().transaction(async (transaction) => {
     await transaction.execute(sql`select pg_advisory_xact_lock(hashtextextended(${ACCOUNT_LIFECYCLE_LOCK_KEY}, 0))`);
+    /* Second, and before any of the account's rows (`userAddressLockKey`). */
+    await transaction.execute(sql`select pg_advisory_xact_lock(hashtextextended(${userAddressLockKey(userId)}, 0))`);
 
     const [credential] = await transaction
       .select({ userId: localCredentials.userId })
@@ -1457,6 +1532,7 @@ export async function unlinkLocal(
     if (!identities.some((identity) => identity.issuer === issuer)) throw lastMethod();
 
     await transaction.delete(localCredentials).where(eq(localCredentials.userId, userId));
+    await endSignInApprovals(transaction, userId, new Date());
     await transaction.insert(auditLog).values({
       householdId: null,
       actorUserId: userId,

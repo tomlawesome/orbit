@@ -59,6 +59,8 @@ const config = { appUrl: "https://orbit.example" };
 const REQUIRED_AT = new Date("2026-11-19T09:00:00.000Z");
 const REMARKED_AT = new Date("2026-11-19T09:05:00.000Z");
 const PASSWORD = "a-brand-new-password-1901";
+/** The version the renewal's own save stored. */
+const SAVED_VERSION = new Date("2026-12-01T10:05:00.000Z");
 
 function event() {
   return {
@@ -147,6 +149,30 @@ describe("POST /api/auth/local/login/new-password when the mint fails after the 
 
   it("answers sign_in_again and clears the hold on any other throw", async () => {
     mocks.createSession.mockRejectedValue(new Error("database unavailable"));
+    const response = await post();
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ saved: true, state: "sign_in_again" });
+    expect(mocks.clearPasswordChangeCookie).toHaveBeenCalledTimes(1);
+    expect(mocks.issuePasswordChangeHold).not.toHaveBeenCalled();
+    expect(mocks.setSessionCookie).not.toHaveBeenCalled();
+  });
+});
+
+describe("POST /api/auth/local/login/new-password and a password saved by somebody else after this save", () => {
+  it("hands the version its own save returned to the session", async () => {
+    mocks.completePasswordRenewal.mockResolvedValue({ replaced: true, sessionsRevoked: 0, credentialVersion: SAVED_VERSION });
+    expect((await post()).status).toBe(200);
+    expect(mocks.createSession).toHaveBeenCalledTimes(1);
+    expect(mocks.createSession.mock.calls[0][3]).toMatchObject({ credentialVersion: SAVED_VERSION });
+  });
+
+  it("answers sign_in_again, clears the hold and sets no session when the mint is refused for it", async () => {
+    const errors = await import("orbit/lib/auth/errors");
+    expect(errors.CredentialSupersededError, "CredentialSupersededError is not exported from the auth errors").toBeTypeOf("function");
+    mocks.completePasswordRenewal.mockResolvedValue({ replaced: true, sessionsRevoked: 0, credentialVersion: SAVED_VERSION });
+    mocks.createSession.mockRejectedValue(new errors.CredentialSupersededError());
+
     const response = await post();
 
     expect(response.status).toBe(200);

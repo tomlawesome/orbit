@@ -165,6 +165,6 @@ describe("the notice that a password was changed", () => {
     expect(answer.cookie).not.toBeNull();
     /* The notice was tried, and its failure changed nothing. */
     await until("the notice was tried", () => sendMail.mock.calls.length >= 1);
-    expect(await verifyCredential(who.email, NEW_PASSWORD)).toEqual({ outcome: "verified", userId: who.id });
+    expect(await verifyCredential(who.email, NEW_PASSWORD)).toEqual({ outcome: "verified", userId: who.id, credentialVersion: expect.any(Date) });
   }, 20_000);
 });

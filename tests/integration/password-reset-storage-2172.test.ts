@@ -713,6 +713,8 @@ describe("verifyCredential's re-hash is a compare-and-set", () => {
       const member = await fixture.session("member");
       await seedLegacy(member.userId);
       const replacement = await hashPassword(NEW_PASSWORD);
+      /* The version the check read, before the change lands. */
+      const versionRead = (await credential(member.userId)).changedAt;
       let afterChange: Awaited<ReturnType<typeof credential>> | undefined;
       vi.mocked(hashPassword).mockImplementationOnce(async (password, lane) => {
         /* The change lands here: after the sign-in read the old hash, before it writes. */
@@ -724,7 +726,7 @@ describe("verifyCredential's re-hash is a compare-and-set", () => {
 
       const verdict = await verifyCredentialForUser(member.userId, SIGN_IN_PASSWORD);
 
-      expect(verdict).toEqual({ outcome: "verified", userId: member.userId });
+      expect(verdict).toEqual({ outcome: "verified", userId: member.userId, credentialVersion: versionRead });
       const row = await credential(member.userId);
       expect(row.hash).toBe(replacement);
       expect(row.changedAt).toEqual(afterChange!.changedAt);

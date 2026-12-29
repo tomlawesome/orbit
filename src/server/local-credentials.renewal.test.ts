@@ -104,10 +104,10 @@ describe("completePasswordRenewal", () => {
   });
 
   it("saves the hash with the mark cleared, revokes sessions, expires pending approvals and audits the change", async () => {
-    state.answers = [[{ requiredAt: new Date(MARK.getTime()), disabledAt: null }], [{ userId: USER }]];
+    state.answers = [[{ requiredAt: new Date(MARK.getTime()), disabledAt: null }], [{ userId: USER, passwordChangedAt: new Date(MARK.getTime() - 1000) }]];
     state.deleted = [{ id: "s1" }, { id: "s2" }];
 
-    await expect(completePasswordRenewal(USER, MARK, "new-hash", "typed-password")).resolves.toEqual({ replaced: true, sessionsRevoked: 2 });
+    await expect(completePasswordRenewal(USER, MARK, "new-hash", "typed-password")).resolves.toEqual({ replaced: true, sessionsRevoked: 2, credentialVersion: expect.any(Date) });
 
     const credential = state.writes.find((w) => w.op === "update" && w.table === localCredentials);
     expect(credential?.values).toMatchObject({ passwordHash: "new-hash", passwordChangeRequiredAt: null, failedAttemptCount: 0 });

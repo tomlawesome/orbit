@@ -228,9 +228,10 @@ export function recordPasswordReset(word: PasswordResetWord): void {
   }
 }
 
-/** Whether the account went, or took another address, while its request was being dealt with. */
+/** Whether the account went, or took another address or password, while its request was being dealt with. */
 function accountMoved(error: unknown): boolean {
-  return error instanceof AppError && (error.code === "address_changed" || error.code === "user_not_found");
+  return error instanceof AppError
+    && (error.code === "address_changed" || error.code === "password_changed" || error.code === "user_not_found");
 }
 
 /**
@@ -289,6 +290,7 @@ export function createPasswordResetSender(options: PasswordResetSenderOptions = 
     const written = await databaseStep(clock, persistSetupToken(recipient.id, unconfirmed, null, {
       onlyIfNoLiveLink: true,
       sentToAddressIndex: recipient.emailIndex,
+      passwordChangedAt: recipient.passwordChangedAt,
       sendConfirmed: false,
     }));
     if (!written) return "link_live";
@@ -317,7 +319,7 @@ export function createPasswordResetSender(options: PasswordResetSenderOptions = 
   }
 
   function outcomeOf(error: unknown): PasswordResetOutcome {
-    /* Nobody is left to mail at that address. */
+    /* Nobody is left to mail at that address, or no link is needed any more. */
     if (accountMoved(error)) return "not_eligible";
     return error instanceof DatabaseSlowError ? "database_slow" : "send_failed";
   }

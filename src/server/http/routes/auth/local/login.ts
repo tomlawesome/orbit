@@ -4,11 +4,11 @@ import {
   setPendingSignInCookie,
   setSessionCookie,
 } from "@/lib/auth/cookies";
-import { AuthError, PasswordChangeRequiredError } from "@/lib/auth/errors";
+import { AuthError, CredentialSupersededError, PasswordChangeRequiredError } from "@/lib/auth/errors";
 import { authErrorResponse } from "@/lib/auth/http";
 import { assertSameOrigin, createSession, deleteSessionToken } from "@/lib/auth/session";
 import { getAuthConfig } from "@/lib/env";
-import { verifyCredential } from "@/server/local-credentials";
+import { recordSupersededSignIn, verifyCredential } from "@/server/local-credentials";
 import {
   SIGN_IN_APPROVAL_TTL_MS,
   secondFactorConfigured,
@@ -51,6 +51,8 @@ import { api } from "@/server/http/wrap";
  */
 const INVALID_MESSAGE = "That email address and password do not match an Orbit account";
 
+const invalidCredentials = () => new AuthError("credentials_invalid", INVALID_MESSAGE, 401);
+
 const tooManyAttempts = () => new AuthError("too_many_attempts", "Too many sign-in attempts; try again shortly", 429);
 
 /**
@@ -67,12 +69,28 @@ async function checkPassword(limitKey: string | null, email: string, password: s
     if (verdict.outcome === "throttled") throw tooManyAttempts();
     if (verdict.outcome !== "verified") {
       place.failed();
-      throw new AuthError("credentials_invalid", INVALID_MESSAGE, 401);
+      throw invalidCredentials();
     }
     return verdict;
   } finally {
     /* Does nothing after `failed()`: the first call settles the place. */
     place.release();
+  }
+}
+
+/**
+ * Runs the half of a sign-in that follows the password check. A password saved
+ * since then makes the one that was checked wrong, so it is answered and
+ * counted exactly like one.
+ */
+async function withCheckedPassword<T>(limitKey: string | null, userId: string, mint: () => Promise<T>): Promise<T> {
+  try {
+    return await mint();
+  } catch (error) {
+    if (!(error instanceof CredentialSupersededError)) throw error;
+    signInAttempts.begin(limitKey)?.failed();
+    await recordSupersededSignIn(userId);
+    throw invalidCredentials();
   }
 }
 
@@ -87,7 +105,8 @@ export const POST = api(
     const body = await readLenientJson(event.request);
     const field = (name: string) => (typeof body[name] === "string" ? String(body[name]) : "");
 
-    const verdict = await checkPassword(event.addressLimitKey(), field("email"), field("password"));
+    const limitKey = event.addressLimitKey();
+    const verdict = await checkPassword(limitKey, field("email"), field("password"));
 
     await deleteSessionToken(event.cookies.get(sessionCookieName(config)));
 
@@ -103,10 +122,11 @@ export const POST = api(
            an address it could not read, never by a guess. */
         clientAddress = null;
       }
-      const pending = await startSignInApproval(verdict.userId, {
-        userAgent: event.request.headers.get("user-agent"),
-        clientAddress,
-      });
+      const pending = await withCheckedPassword(limitKey, verdict.userId, () => startSignInApproval(
+        verdict.userId,
+        { userAgent: event.request.headers.get("user-agent"), clientAddress },
+        { credentialVersion: verdict.credentialVersion },
+      ));
       setPendingSignInCookie(event.cookies, pending.claim, config, Math.floor(SIGN_IN_APPROVAL_TTL_MS / 1000));
 
       /* Deliberately bounded: whether a link is waiting, when it lapses, and
@@ -128,16 +148,20 @@ export const POST = api(
 
     /* No relay, so no factor: the password is the whole of the sign-in, and
        this is the route as it stood before #1033. */
-    clearPendingSignInCookie(event.cookies, config);
     let session;
     try {
-      session = await createSession(verdict.userId, config, event.request.headers.get("user-agent"));
+      session = await withCheckedPassword(limitKey, verdict.userId, () => createSession(
+        verdict.userId,
+        config,
+        event.request.headers.get("user-agent"),
+        { credentialVersion: verdict.credentialVersion },
+      ));
     } catch (error) {
       /* The account was disabled between the verification and this insert.
          `verifyCredential` already answers a disabled account generically, so
          the race must answer the same way rather than reveal what happened. */
       if (error instanceof AuthError && error.code === "account_disabled") {
-        throw new AuthError("credentials_invalid", INVALID_MESSAGE, 401);
+        throw invalidCredentials();
       }
       /* A refused sign-in marked this password (#1881): somebody else knows
          it. With no relay there is no second factor (ADR-0027 §2), so the
@@ -157,6 +181,8 @@ export const POST = api(
       }
       throw error;
     }
+    /* Only now: a refused sign-in writes no cookie, whatever refused it. */
+    clearPendingSignInCookie(event.cookies, config);
     setSessionCookie(event.cookies, session.token, config);
 
     return new Response(

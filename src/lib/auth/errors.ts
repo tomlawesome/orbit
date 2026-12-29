@@ -122,6 +122,19 @@ export class PasswordChangeRequiredError extends AuthError {
   }
 }
 
+/**
+ * The password that was proven is no longer the account's: another was saved,
+ * or it was removed, before the proof was used. Not an `AuthError` on purpose:
+ * each route says what it means there, and one that forgets to catch it must
+ * not answer with wording of its own.
+ */
+export class CredentialSupersededError extends Error {
+  constructor() {
+    super("The password changed after it was checked");
+    this.name = "CredentialSupersededError";
+  }
+}
+
 export function asAuthError(error: unknown): AuthError {
   if (error instanceof AuthError) return error;
   return new AuthError("provider_error", "Authentication could not be completed", 502, { cause: error });
