@@ -65,7 +65,9 @@ export const floors = {
   // statements raised to 66 on the API move's first slice 65c5506cd (#1326):
   // measured 66.16, src/ and tests/unit/ locally in ten merged parts, Docker
   // off (2026-12-23; the HEADROOM check)
-  "src/server": { statements: 66, branches: 56, functions: 68, lines: 67 },
+  // branches raised to 61 from feat/v0315-api-findings-2 314b35d15's 61.16
+  // (pipeline 8943, job `fast_coverage` 108463, 2026-12-29; the HEADROOM check)
+  "src/server": { statements: 66, branches: 61, functions: 68, lines: 67 },
   // measured on `dev` 230e6396, pipeline 3049, job `fast` 39963, 2026-10-27
   // kept as a sub-floor because it already had its own 75% statements
   // floor; floors only go up
