@@ -23,6 +23,7 @@ const SIGN_IN_ROUTES = new Set([
   "/api/auth/local/login/pending",
   "/api/auth/local/reset",
   "/api/auth/local/setup",
+  "/api/auth/local/setup/view",
   "/api/auth/bootstrap/claim",
   "/api/auth/bootstrap/local",
   "/api/auth/approve",

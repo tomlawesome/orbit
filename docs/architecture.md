@@ -278,6 +278,7 @@ are for people working on Orbit, not for running it.
 | `POST` | `/api/auth/local/password` | Sets or changes the caller's password, behind recent authentication. |
 | `POST` | `/api/auth/local/reset` | Signed out: takes an address whose owner forgot their password and answers 202 for every address, whether or not it has an account. The request then waits in memory: addresses are looked up one at a time, with a limited number of places for each network address, and mail goes out to two accounts at once, each send cut off after a minute. A link is stored before its mail is sent, so one that arrives after a restart works. Administrators are not mailed. |
 | `POST` | `/api/auth/local/setup` | Consumes a setup, recovery or reset token, sets a password, and signs the user in. A reset token is refused for an administrator. When a recovery or reset token replaced a password, the account is told by mail after the answer: tried once, and lost if Orbit stops first. |
+| `POST` | `/api/auth/local/setup/view` | Whether a setup, recovery or reset link still works, with one answer for every reason it may not. Signed out; the token travels in the body, and nothing is written. |
 | `POST` | `/api/auth/link/oidc/start` | Starts linking an OIDC identity to the signed-in account, behind recent authentication. |
 | `POST` | `/api/auth/step-up/start` | Starts a step-up re-challenge with the provider for an OIDC-only user. |
 | `DELETE` | `/api/auth/methods/local`, `/api/auth/methods/oidc/:identityId` | Removes a sign-in method, refused if it is the last one. |

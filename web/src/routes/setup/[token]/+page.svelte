@@ -1,12 +1,14 @@
 <script>
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import Grain from "$lib/Grain.svelte";
   import Dawn from "$lib/flight/Dawn.svelte";
   import { showForm } from "$lib/flight/show-form.js";
+  import DeadLink from "$lib/flight/DeadLink.svelte";
   import Identity from "$lib/flight/Identity.svelte";
   import { markLaunch } from "$lib/flight/arrival.js";
   import RingCard from "$lib/flight/RingCard.svelte";
-  import { cardMessageFor, renewStepAddress } from "$lib/flight/door-state.js";
+  import { cardMessageFor, passwordHelpOf, renewStepAddress } from "$lib/flight/door-state.js";
+  import { headingTakesFocus } from "$lib/flight/ring-closes.js";
   import "$lib/ringcard.css";
   import "$lib/flight/flight.css";
   import "$lib/flight/door-phone.css";
@@ -24,24 +26,39 @@
    * address, not whether the account already had a password. A setup link
    * that reaches the wrong hands must tell them nothing they did not already
    * have — the same rule `/invite/[token]` follows, for the same reason. And
-   * not which of unknown, spent or expired a refused token was: the route
-   * answers one generic `setup_token_invalid` and this card repeats it.
+   * not why a link no longer works: the engine gives one answer for every
+   * reason, and one card shows it, whether the link was dead on opening (the
+   * page's load asked) or died under an open form (#2172).
    *
    * The chrome is off from the first frame (`showform`, set before the paint
    * that lights the sky), because there is no gate on this screen to hide
    * later: nobody arrives here to press Sign in.
    */
-  /** @type {{ data: { token: string } }} */
+  /** @type {{ data: { token: string, live?: boolean, canReset?: boolean } }} */
   let { data } = $props();
 
   let password = $state("");
   let again = $state("");
   let busy = $state(false);
   let message = $state("");
-  /* the link itself was refused: the way on is to sign in (proposal §2.14) */
-  let spent = $state(false);
+  /* The link died after the page was opened, and whether a new one can be
+     mailed, read at that moment. */
+  let died = $state(false);
+  let canResetNow = $state(false);
+  const dead = $derived(died || data.live === false);
+  const canReset = $derived(died ? canResetNow : data.canReset === true);
 
   onMount(showForm);
+
+  /** Whether this Orbit can mail a new link. No readable answer is a no. */
+  async function canMailALink() {
+    try {
+      const response = await fetch("/api/auth/availability", { cache: "no-store", credentials: "same-origin" });
+      return response.ok && passwordHelpOf(await response.json()) === "mail";
+    } catch {
+      return false;
+    }
+  }
 
   /**
    * Spends the link. Same-origin with no CSRF token, because there is no
@@ -95,8 +112,16 @@
       } catch {
         code = undefined;
       }
+      if (code === "setup_token_invalid") {
+        canResetNow = await canMailALink();
+        password = "";
+        again = "";
+        died = true;
+        await tick();
+        headingTakesFocus();
+        return;
+      }
       message = cardMessageFor(code);
-      spent = code === "setup_token_invalid";
     } catch {
       message = cardMessageFor(undefined);
     } finally {
@@ -106,19 +131,24 @@
 </script>
 
 <svelte:head>
-  <title>Orbit — choose a password</title>
+  <title>{dead ? "Orbit — this link doesn’t work any more" : "Orbit — choose a password"}</title>
 </svelte:head>
 
 <main class="ringcard">
   <!-- One landmark, one heading. The visible title is carried by the card's
        own labels, so the heading names the screen for a reader who cannot see
-       it rather than repeating text already on it — the arrival's own rule. -->
-  <h1 class="sr-only">Choose a password for your Orbit account</h1>
+       it rather than repeating text already on it — the arrival's own rule.
+       The dead card's own heading is seen, so there it is the h1. -->
+  {#if !dead}<h1 class="sr-only">Choose a password for your Orbit account</h1>{/if}
 
   <div class="signin-stage" aria-hidden="true"></div>
   <Dawn shown={true} heading={false} />
   <Grain slope={0.08} />
 
   <RingCard />
-  <Identity mode="setup" bind:password bind:again {busy} {message} signInLine={spent} onsubmit={submit} />
+  {#if dead}
+    <DeadLink {canReset} />
+  {:else}
+    <Identity mode="setup" bind:password bind:again {busy} {message} onsubmit={submit} />
+  {/if}
 </main>

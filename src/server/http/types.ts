@@ -86,6 +86,11 @@ export interface InvitationAnswer {
   inviterName: string | null;
 }
 
+/** `POST /api/auth/local/setup/view`. One word for every reason a link is dead. */
+export interface SetupLinkView {
+  live: boolean;
+}
+
 /** `POST /api/auth/approve/view`. Both moments are worded, as the mail words them. */
 export interface ApprovalView {
   request: {

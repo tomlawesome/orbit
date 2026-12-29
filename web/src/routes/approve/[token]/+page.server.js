@@ -10,14 +10,13 @@ const VIEW = "/api/auth/approve/view";
  * the whole design is that the person deciding is NOT signed in, and is not
  * signed in by deciding (`web/src/hooks.server.js`'s OPEN_ROUTES).
  *
- * IT READS THE REQUEST, AND ONLY READS IT. The setup screen deliberately
- * validates nothing before asking for a password, because a screen that
- * refused a spent link would be a free oracle. This screen cannot make that
- * choice: ADR-0027 §4 requires it to show WHAT is being approved -- instance,
- * browser, address, time -- and a reader cannot judge a request they are not
- * shown. So the read happens here, and the answer for an unknown token is the
- * same single word the setup card uses for its three: `null` data, and one
- * line saying the link is no longer any good.
+ * IT READS THE REQUEST, AND ONLY READS IT. The setup screen's load learns one
+ * bit, whether its link still works (#2172). This one learns more: ADR-0027 §4
+ * requires the screen to show WHAT is being approved -- instance, browser,
+ * address, time -- and a reader cannot judge a request they are not shown. So
+ * the read happens here, and an unknown token gets one answer whatever the
+ * reason, as a dead setup link does: `null` data, and one line saying the link
+ * is no longer any good.
  *
  * NOTHING HERE DECIDES ANYTHING. Mail scanners follow links (build ruling,
  * 2026-09-18), so a GET must leave the pending sign-in exactly as it found
