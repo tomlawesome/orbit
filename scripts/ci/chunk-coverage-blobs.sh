@@ -13,11 +13,11 @@
 # The coverage chunks are the jobs in ci/chunks-jobs.yml (generated from the
 # manifest, so there is no list here to drift) with CHUNK_COVERAGE "true";
 # each writes .vitest/blob/<CHUNK_SLUG>.json. A coverage chunk, or any other
-# chunk that extends .chunk_node, that is not green is a failure: merging what
-# is there would measure the floors on part of the suite. The rest (docker,
-# integration) are printed with their decision; `chunks:run` answers for them,
-# except that a `revoked` record is a failure for every chunk: a run of it failed
-# after the pass this pipeline skipped it on.
+# chunk that extends .chunk_node or .chunk_node_light, that is not green is a
+# failure: merging what is there would measure the floors on part of the suite.
+# The rest (docker, integration) are printed with their decision; `chunks:run`
+# answers for them, except that a `revoked` record is a failure for every
+# chunk: a run of it failed after the pass this pipeline skipped it on.
 # A file already in the folder fails too: `--merge-reports` merges every file.
 #
 # All faults are reported, then it exits 1 and takes back what it fetched, so
@@ -81,7 +81,7 @@ verdicts="$(node -e '
     }
     const reason = typeof row.reason === "string" ? row.reason : "no reason given";
     const text = `${name}: ${row.decision} (${reason})`.replace(/[\r\n]+/g, " ");
-    const held = coverage === "true" || base === ".chunk_node";
+    const held = coverage === "true" || [".chunk_node", ".chunk_node_light"].includes(base);
     const jobId = row.job_id;
     const usable = Number.isSafeInteger(jobId) && jobId >= 1;
     if (held && row.decision === "SKIP" && !usable) console.log(`fault ${name}: its plan row has no usable job_id (a JSON whole number of at least 1) to take the coverage from: ${JSON.stringify(jobId) ?? "missing"}`);
