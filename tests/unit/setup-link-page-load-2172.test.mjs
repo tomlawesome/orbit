@@ -149,10 +149,11 @@ describe("B2: canReset, for a dead link only", () => {
     }
   });
 
-  it("the availability read carries no token and no cookie of the link", async () => {
+  it("the availability read carries the token nowhere: not the address, a header or the body", async () => {
     const { event } = await dead(says(methods({ passwordReset: true })));
     const read = asked(event).find((one) => one.line === `GET ${AVAILABILITY}`);
     expect(read.request.url).not.toContain(TOKEN);
+    expect(JSON.stringify([...read.request.headers])).not.toContain(TOKEN);
     expect(read.body ?? "").not.toContain(TOKEN);
   });
 });

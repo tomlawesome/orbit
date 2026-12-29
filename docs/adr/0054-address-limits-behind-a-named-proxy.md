@@ -94,7 +94,7 @@ How it travels:
   off". The value itself is never printed. This is the form the small
   `ORBIT_MEMORY_LIMIT` warning already uses, not the `session-ttl` form.
   The reason: a `missing` line clears `ok`, and `install-orchestrator.ts`
-  refuses an install or re-run on that (lines 1183, 1374, 1402). That is right
+  refuses an install or re-run on that (each `if (!readiness.ok)`). That is right
   for `session-ttl` and `memory-limit`, where a bad value stops Orbit or
   compose from starting. Here a bad value starts safely with the feature off,
   so stopping an update, which may carry security fixes, over a mistyped
@@ -404,11 +404,12 @@ from an unnamed peer change nothing on the screen.
 `configure.sh --check` warns about an invalid value without failing (§1), and
 the Off state then says the setting has a value Orbit cannot read. The sign-in
 wiring turns the
-store's two events (§4) into log lines, event `auth.address_limit` with state
-`ban_started` or `store_full`; `store_full` is written at most once an hour.
+store's two events (§4) into log lines, event `auth.address_limit`, state
+`degraded`, with `ban_started` or `store_full` in the detail; `store_full` is
+written at most once an hour.
 Neither holds an address. The two never silence each other: the logger drops
 a repeat of the same line within a minute, so they differ in a field it
-compares, not in the detail alone. That same minute applies to bans: several
+compares, the setting they name, not in the detail alone. That same minute applies to bans: several
 that start within it write one line, which keeps an attack from filling the
 log, and the health answer's count has them all. "100 within an hour" means
 any hour: the 100 latest drops lie within 60 minutes of each other.
