@@ -223,6 +223,12 @@ chunks:kit:
 .chunk_node:
   extends: .orbit_chunk
 
+# A node chunk measured to fit the light lane: only the runner differs (#1741).
+# LIGHT_NODE_CHUNKS in scripts/ci/chunks-jobs.mjs says which chunks these are.
+.chunk_node_light:
+  extends: .chunk_node
+  tags: [light]
+
 .chunk_docker:
   extends: .orbit_chunk
   image:
@@ -490,7 +496,7 @@ chunks:kit:
     when: on_success
 
 "test:node:whole-tree":
-  extends: .chunk_node
+  extends: .chunk_node_light
   variables:
     CHUNK_SLUG: "test-node-whole-tree"
     CHUNK_COVERAGE: "true"
@@ -539,7 +545,7 @@ chunks:kit:
     - *chunk_docker_run
 
 "test:node:ci":
-  extends: .chunk_node
+  extends: .chunk_node_light
   variables:
     CHUNK_SLUG: "test-node-ci"
     CHUNK_COVERAGE: "true"
@@ -566,6 +572,7 @@ chunks:kit:
       scripts/ci/chunks-inputs.test.mjs
       scripts/ci/chunks-jobs-unclaimed-2128.test.mjs
       scripts/ci/chunks-jobs.test.mjs
+      scripts/ci/chunks-lanes-1741.test.mjs
       scripts/ci/chunks-step3-2128.test.mjs
       scripts/ci/classify-release-tag.test.mjs
       scripts/ci/code-quality-scanners.test.mjs
@@ -638,7 +645,7 @@ chunks:kit:
     when: on_success
 
 "test:node:install-setup":
-  extends: .chunk_node
+  extends: .chunk_node_light
   variables:
     CHUNK_SLUG: "test-node-install-setup"
     CHUNK_COVERAGE: "true"
@@ -668,7 +675,7 @@ chunks:kit:
     when: on_success
 
 "test:node:install-undo":
-  extends: .chunk_node
+  extends: .chunk_node_light
   variables:
     CHUNK_SLUG: "test-node-install-undo"
     CHUNK_COVERAGE: "true"
@@ -696,7 +703,7 @@ chunks:kit:
     when: on_success
 
 "test:node:install-update-prepare":
-  extends: .chunk_node
+  extends: .chunk_node_light
   variables:
     CHUNK_SLUG: "test-node-install-update-prepare"
     CHUNK_COVERAGE: "true"
@@ -837,7 +844,7 @@ chunks:kit:
     when: on_success
 
 "test:node:install-update-forward":
-  extends: .chunk_node
+  extends: .chunk_node_light
   variables:
     CHUNK_SLUG: "test-node-install-update-forward"
     CHUNK_COVERAGE: "true"
@@ -899,7 +906,7 @@ chunks:kit:
     when: on_success
 
 "test:node:repair-steps":
-  extends: .chunk_node
+  extends: .chunk_node_light
   variables:
     CHUNK_SLUG: "test-node-repair-steps"
     CHUNK_COVERAGE: "true"
@@ -953,7 +960,7 @@ chunks:kit:
     when: on_success
 
 "test:node:repair-update":
-  extends: .chunk_node
+  extends: .chunk_node_light
   variables:
     CHUNK_SLUG: "test-node-repair-update"
     CHUNK_COVERAGE: "true"
@@ -983,7 +990,7 @@ chunks:kit:
     when: on_success
 
 "test:node:repair-owner":
-  extends: .chunk_node
+  extends: .chunk_node_light
   variables:
     CHUNK_SLUG: "test-node-repair-owner"
     CHUNK_COVERAGE: "true"
@@ -1010,7 +1017,7 @@ chunks:kit:
     when: on_success
 
 "test:node:repair-retire":
-  extends: .chunk_node
+  extends: .chunk_node_light
   variables:
     CHUNK_SLUG: "test-node-repair-retire"
     CHUNK_COVERAGE: "true"
@@ -1033,7 +1040,7 @@ chunks:kit:
     when: on_success
 
 "test:node:repair-main":
-  extends: .chunk_node
+  extends: .chunk_node_light
   variables:
     CHUNK_SLUG: "test-node-repair-main"
     CHUNK_COVERAGE: "true"
@@ -1052,7 +1059,7 @@ chunks:kit:
     when: on_success
 
 "test:node:lib-cli":
-  extends: .chunk_node
+  extends: .chunk_node_light
   variables:
     CHUNK_SLUG: "test-node-lib-cli"
     CHUNK_COVERAGE: "true"

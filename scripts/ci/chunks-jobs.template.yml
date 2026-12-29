@@ -223,6 +223,12 @@ chunks:kit:
 .chunk_node:
   extends: .orbit_chunk
 
+# A node chunk measured to fit the light lane: only the runner differs (#1741).
+# LIGHT_NODE_CHUNKS in scripts/ci/chunks-jobs.mjs says which chunks these are.
+.chunk_node_light:
+  extends: .chunk_node
+  tags: [light]
+
 .chunk_docker:
   extends: .orbit_chunk
   image:
