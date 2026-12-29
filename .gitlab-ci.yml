@@ -1832,9 +1832,11 @@ classify:
 
 # In `classify`, not the template's `.pre`: on a promotion it waits, by stage,
 # for release_readiness, so no chunk starts before that has passed (#1860).
+# On orbit's own runner, as `classify` is: every chunk waits for this one-minute
+# job, which queued up to 151 minutes on the shared `light` lane (#1741).
 chunks:plan:
   stage: classify
-  tags: [light]
+  tags: [orbit-build]
   rules: *chunks_rules
 
 # In `fast`, not the template's `test`: `classify` and the other jobs with no

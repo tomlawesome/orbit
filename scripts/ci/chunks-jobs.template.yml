@@ -59,9 +59,10 @@ default:
     max: 2
     when: [runner_system_failure, stale_schedule, scheduler_failure]
 
-# The template's job, on the light runner rather than this file's default.
+# The template's job, on orbit's own runner rather than this file's default:
+# every chunk waits for it, so it must not queue behind other projects (#1741).
 chunks:kit:
-  tags: [light]
+  tags: [orbit-build]
 
 .chunk_scripts:
   # The main pipeline sets CHUNKS_PARENT_MARKER for all its jobs. Seen here, its
