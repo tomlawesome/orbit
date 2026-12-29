@@ -655,7 +655,8 @@ The tests run as chunk jobs (#2128; `ci/chunks-jobs.yml`, generated from
 `ci/chunks-manifest.yml`), one named job per chunk of test files, each running
 exactly its own files with no shards:
 
-- the node chunks (`test:node:*`) run on the unprivileged `big` lane, and each
+- the node chunks (`test:node:*`) run on the unprivileged `big` and `light`
+  lanes (`scripts/ci/chunks-jobs.mjs` names the ones on `light`), and each
   writes a Vitest coverage blob that `fast_coverage` merges, publishing
   `coverage/` and running the floor check (#1933);
 - `test:node:docker` runs on the privileged `orbit-build` lane the suites

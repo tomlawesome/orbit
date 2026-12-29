@@ -25,9 +25,11 @@ const chunksCi = readFileSync(new URL("../ci/chunks-jobs.yml", import.meta.url),
 const blocks = jobBlocks(`${gitlabCi}\n${chunksCi}`);
 const fast = blocks.get(".orbit_chunk");
 const chunkVariables = blocks.get("variables");
-// The two chunk kinds that run Vitest workers, and their runner-script anchors.
+// The chunk kinds that run Vitest workers, and their runner-script anchors. A node
+// chunk on the light lane (#1741) has fewer CPUs under the same worker cap.
 const capped = [
   { kind: ".chunk_node", runner: "node_run" },
+  { kind: ".chunk_node_light", runner: "node_run" },
   { kind: ".chunk_docker", runner: "docker_run" },
 ];
 // The lines of a chunk script anchor (`  node_run: &chunk_node_run`) as written.
