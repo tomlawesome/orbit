@@ -185,12 +185,12 @@ function claimOf(response: Response): string {
   return claim;
 }
 
+/** The newest approval mail's token. The notice that a link replaced the password (#2172) goes out on its own time and may land after it. */
 function mailedToken(): string {
-  const message = mail.sent.at(-1);
-  if (!message) throw new Error("no approval mail was sent");
-  const match = /\/approve\/([^\s"'<>]+)/u.exec(message.text);
-  if (!match) throw new Error("the mail carries no approval link");
-  return decodeURIComponent(match[1]);
+  const tokens = mail.sent.flatMap(({ text }) => /\/approve\/([^\s"'<>]+)/u.exec(text)?.[1] ?? []);
+  const newest = tokens.at(-1);
+  if (!newest) throw new Error("no approval mail was sent");
+  return decodeURIComponent(newest);
 }
 
 function sessionCookieOf(response: Response): string | undefined {
