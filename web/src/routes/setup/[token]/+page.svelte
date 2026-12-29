@@ -9,6 +9,7 @@
   import RingCard from "$lib/flight/RingCard.svelte";
   import { cardMessageFor, passwordHelpOf, renewStepAddress } from "$lib/flight/door-state.js";
   import { headingTakesFocus } from "$lib/flight/ring-closes.js";
+  import { STAGED_PAGE_TIMEOUT_MS } from "$lib/data/staged-page.js";
   import "$lib/ringcard.css";
   import "$lib/flight/flight.css";
   import "$lib/flight/door-phone.css";
@@ -50,10 +51,12 @@
 
   onMount(showForm);
 
-  /** Whether this Orbit can mail a new link. No readable answer is a no. */
+  /** Whether this Orbit can mail a new link. No readable answer in time is a no. */
   async function canMailALink() {
     try {
-      const response = await fetch("/api/auth/availability", { cache: "no-store", credentials: "same-origin" });
+      const response = await fetch("/api/auth/availability", {
+        cache: "no-store", credentials: "same-origin", signal: AbortSignal.timeout(STAGED_PAGE_TIMEOUT_MS),
+      });
       return response.ok && passwordHelpOf(await response.json()) === "mail";
     } catch {
       return false;
@@ -113,9 +116,9 @@
         code = undefined;
       }
       if (code === "setup_token_invalid") {
-        canResetNow = await canMailALink();
         password = "";
         again = "";
+        canResetNow = await canMailALink();
         died = true;
         await tick();
         headingTakesFocus();

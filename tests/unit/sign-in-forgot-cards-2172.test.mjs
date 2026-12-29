@@ -402,7 +402,7 @@ describe("D3 (unit): the entry's own history state survives taking a parameter o
     ["password=forgot", "/login?password=forgot&returnTo=%2Fhome", availability({ oidc: false })],
     ["password=new", "/login?password=new&refusedAt=2026-11-11T21%3A14%3A00.000Z", availability({ oidc: false })],
     ["a claim code in the fragment", "/login#claim=ABCD-EFGH", availability({ claimed: false })],
-  ])("%s: replaceState is given history.state, never null", async (_what, url, avail) => {
+  ])("%s: replaceState is given the entry's own state", async (_what, url, avail) => {
     const kept = { "sveltekit:history": 3, "sveltekit:navigation": 7 };
     history.replaceState(kept, "", "/before");
     const spy = vi.spyOn(history, "replaceState");
@@ -410,7 +410,7 @@ describe("D3 (unit): the entry's own history state survives taking a parameter o
     await openDoor(url);
     const cleaning = spy.mock.calls.filter(([, , to]) => typeof to === "string" && !String(to).includes("password") && !String(to).includes("claim"));
     expect(cleaning.length, "the parameter was taken out of the address").toBeGreaterThan(0);
-    for (const [state] of cleaning) expect(state, "the entry's own state was thrown away").not.toBeNull();
+    for (const [state] of cleaning) expect(state, "the entry's own state was thrown away").toEqual(kept);
   });
 });
 

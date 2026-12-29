@@ -17,6 +17,7 @@
     doorModeOf, nextDoorState, passwordHelpOf, phaseOf, readinessOf,
   } from "./door-state.js";
   import { headingTakesFocus } from "./ring-closes.js";
+  import { STAGED_PAGE_TIMEOUT_MS } from "$lib/data/staged-page.js";
   import RingCard from "./RingCard.svelte";
   import "$lib/ringcard.css";
   import { prefersReducedMotion } from "$lib/motion.js";
@@ -282,9 +283,10 @@
    *
    * @param {string} url
    * @param {Record<string, string>} body
+   * @param {AbortSignal} [signal] when to give up; a request without one waits
    * @returns {Promise<Record<string, any> | null>} the answer, or null if it did not work
    */
-  async function present(url, body) {
+  async function present(url, body, signal) {
     busy = true;
     message = "";
     try {
@@ -294,6 +296,7 @@
         cache: "no-store",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(body),
+        signal,
       });
       if (response.ok) {
         try {
@@ -555,7 +558,7 @@
   async function submitForgot() {
     const address = email.trim();
     if (busy || !address) return;
-    if (await present("/api/auth/local/reset", { email: address })) {
+    if (await present("/api/auth/local/reset", { email: address }, AbortSignal.timeout(STAGED_PAGE_TIMEOUT_MS))) {
       sentTo = address;
       await turnTo("sent");
     } else message = cardMessageFor(undefined);
@@ -629,13 +632,15 @@
      * rewrites the entry in place, so there is no history step carrying it
      * either — and the fragment never reached a server to begin with, which
      * is why the notice puts the code there rather than in a query string.
+     * The entry keeps its own state: SvelteKit finds its place in it, and
+     * Back and Forward break without it (#2172).
      *
      * The code is held in a local, not in `claimCode`, until the door knows
      * the instance is actually unclaimed: filling a field on a claimed
      * instance would put a secret back on a screen it has no business on.
      */
     const linkClaim = claimFromHash(location.hash);
-    if (linkClaim) history.replaceState(null, "", location.pathname + location.search);
+    if (linkClaim) history.replaceState(history.state, "", location.pathname + location.search);
 
     /* A provider sign-in for a marked account comes back here with the hold
        already in its cookie (#1881): `password=new`, and the refusal's moment
@@ -650,7 +655,7 @@
       asked.delete("password");
       asked.delete("refusedAt");
       const rest = asked.toString();
-      history.replaceState(null, "", location.pathname + (rest ? `?${rest}` : ""));
+      history.replaceState(history.state, "", location.pathname + (rest ? `?${rest}` : ""));
     }
 
     /** @type {ReturnType<typeof setTimeout>[]} */
