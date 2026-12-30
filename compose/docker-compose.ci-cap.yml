@@ -14,3 +14,7 @@ services:
   orbit-db:
     cpus: "0.4"
     mem_limit: 384m
+    # This database is deleted with its stack, so it does not wait for the disk
+    # (#2193): on a busy runner a single save could take 30 s. Never in a file
+    # Orbit ships: a power cut would damage the database.
+    command: ["postgres", "-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off"]
