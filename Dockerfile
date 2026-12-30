@@ -14,7 +14,7 @@
 # Default is GHCR so anyone can build from source with no credentials; CI passes
 # this GitLab's own registry (same digest, #1101). The digest pins the content.
 ARG BASE_IMAGE_REGISTRY=ghcr.io/tomlawesome
-FROM ${BASE_IMAGE_REGISTRY}/orbit-base-image:latest@sha256:f1079ec005c1fa99ab31243ce6ec413e3f51175aa5b2106ab9ddb76f70e0ef8c AS base
+FROM ${BASE_IMAGE_REGISTRY}/orbit-base-image:latest@sha256:8d364de0bd7222a96fae195d294de37149a1996adb456b65926c5e01195938d3 AS base
 
 ENV PNPM_HOME="/pnpm"
 ENV PATH="$PNPM_HOME:$PATH"
@@ -84,7 +84,7 @@ RUN pnpm run build:cli
 
 # The runtime stage starts from the base image again rather than from `base`,
 # so it pins the same digest for the same reasons (see the base stage).
-FROM ${BASE_IMAGE_REGISTRY}/orbit-base-image:latest@sha256:f1079ec005c1fa99ab31243ce6ec413e3f51175aa5b2106ab9ddb76f70e0ef8c AS runner
+FROM ${BASE_IMAGE_REGISTRY}/orbit-base-image:latest@sha256:8d364de0bd7222a96fae195d294de37149a1996adb456b65926c5e01195938d3 AS runner
 
 # The three release-metadata patterns, copied in early because this layer's
 # content never varies between builds; the values themselves are declared,

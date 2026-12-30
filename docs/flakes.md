@@ -1292,6 +1292,7 @@ timeout on this one case rather than a global raise.
 ## scripts/install.update-interrupts.test.mjs "install.sh: the bound on `compose up` (#1518) > ORBIT_INSTALLER_COMPOSE_UP_TIMEOUT_SECONDS=2: an update whose start never ends fails as a failed start, the start is stopped, and the update is rolled back"
 
 - 2026-12-12 · !1599 fix/2107-audit-h b756d8a99 · pipeline 7341 / fast 2/5 (job 87118) · `a rollback completed event: expected -1 to be greater than 24` (no rollback-completed event) on a loaded runner (the shard took 933 s); the change touches neither install.sh nor this test. The file passed on this host on the same tree (exit 0). First sighting.
+- 2026-12-30 · !1679 605467d16 · pipeline 8990 / test:node:install-update-recover (job 109151, retried as job 109172) · the same line: the update failed as it should, but no rollback-completed event followed. The change touches neither install.sh nor this test. Second sighting.
 
 ## tests/integration/document-upload-stream.test.ts "one upload in a warmed process raises its peak memory by less than the document's base64 size (#1567) > holds under ceil(size / 3) * 4 bytes for a warm upload": the PDF, the progressive 40 Mpx JPEG padded to the size limit, and "holds the unpadded progressive 40 Mpx JPEG's first and warm growth"
 
@@ -1459,3 +1460,23 @@ timeout on this one case rather than a global raise.
 ## tests/integration/provider-link-removal-mail.test.ts "mail mode: stranded members get the existing setup mail (#1676) > mails exactly the members left with no way in, once each, and leaves the others unmailed"
 
 - 2026-12-28 · !1676 ebae283b (no product code) · pipeline 8834 / test:integration:mail-in (job 106325, retried as job 106405) · `Test timed out in 15000ms`; passed in the next pipeline (job 106470). First sighting.
+
+## tests/e2e/v19-create.spec.ts:287 "the card and the lane show the nothing-extracted sentence, and the save attaches the photo" — mobile-chromium
+
+- 2026-12-30 · dev 1fc3cfea5 · pipeline 8966 / smoke 1/2 (job 108898) · the sentence not shown within 20 s; on the retry the item not saved within 30 s. !1679's smoke 1/2, same product code, passed. Cause not known: no disk wait was measured in this job. First sighting.
+
+## tests/e2e/v19-mail-sender-check.spec.ts:125 "a member sends the check email from the settings mail screen, opens the link, and the relay starts listening" — mobile-chromium
+
+- 2026-12-30 · dev 1fc3cfea5 · pipeline 8966 / smoke 2/2 (job 108899) · `send it again` not shown within 5 s; the retry then met the half-done state. !1679's retried smoke 2/2, same product code, passed. The test database waited up to 55 s for the runner's disk in this job (#2193); possibly the cause. First sighting.
+
+## tests/e2e/archive-slot.spec.ts:302 "two uploads from different accounts both arrive at once; a second from the same account is 429" — desktop-chromium
+
+- 2026-12-30 · dev 1fc3cfea5 · pipeline 8966 / smoke 2/2 (job 108899) · no landing within 20 s of signing in; passed on retry. The test database waited up to 55 s for the runner's disk in this job (#2193); possibly the cause. First sighting.
+
+## tests/e2e/v19-arrival.spec.ts:147 "the newcomer's arrival: the climb, the labelled sky, the real count, the question" — desktop-chromium
+
+- 2026-12-30 · dev 1fc3cfea5 · pipeline 8966 / smoke 2/2 (job 108899) · still counting after 5 s; passed on retry. The test database waited up to 55 s for the runner's disk in this job (#2193); possibly the cause. First sighting.
+
+## tests/e2e/v19-document-preview.spec.ts:208 "the preview's pager turns a multi-page document in place, and the reader opens on its page" — mobile-chromium
+
+- 2026-12-30 · dev 1fc3cfea5 · pipeline 8966 / smoke 2/2 (job 108899) · page 2 not shown within 20 s; passed on retry. The test database waited up to 55 s for the runner's disk in this job (#2193); possibly the cause. First sighting.
