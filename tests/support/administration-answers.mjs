@@ -274,6 +274,7 @@ export function administrationOrbit(over = {}) {
         build: { version: "1.3.0", channel: "preview", revision: "fd6a7e6" },
         services: ["document-parser", "virus-scanner", "database", "mailbox-ingestion", "notification-worker"]
           .map((id) => ({ id, state: "ok", checkedAt: at(1), lastSuccessAt: at(1), lastErrorAt: null, signaturesAt: at(300), ...state.unwell[id] })),
+        addressLimits: { state: "off", reason: "not_named", banned: 0 },
       } };
       default: {
         const household = /^\/api\/households\/([^/]+)\/members$/.exec(path)?.[1];

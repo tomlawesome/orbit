@@ -146,14 +146,13 @@ afterEach(() => {
 });
 
 // The script only needs a HEAD to name (`git rev-parse HEAD`), so the one commit
-// is empty (Minimal Fixture) and the host's commit gates run on it as they do
-// everywhere else: no empty git config, no --no-verify (#1526, the #1523
-// pattern). The gates take about ten seconds a commit on a busy host, so the
-// repository is made once per file and each fixture gets a copy of its .git.
-let gatedGitTemplate;
+// is empty (Minimal Fixture). The host's git settings are kept out of it by
+// tests/support/throwaway-git.ts (#1990). The repository is made once per file
+// and each fixture gets a copy of its .git.
+let gitTemplate;
 beforeAll(() => {
   const repo = mkdtempSync(join(tmpdir(), "e2e-local-head-"));
-  gatedGitTemplate = join(repo, ".git");
+  gitTemplate = join(repo, ".git");
   for (const args of [
     ["init", "--quiet"],
     ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "--quiet", "--allow-empty", "-m", "x"],
@@ -163,7 +162,7 @@ beforeAll(() => {
   }
 }, 120_000);
 afterAll(() => {
-  if (gatedGitTemplate !== undefined) rmSync(dirname(gatedGitTemplate), { recursive: true, force: true });
+  if (gitTemplate !== undefined) rmSync(dirname(gitTemplate), { recursive: true, force: true });
 });
 
 function makeReuseFixture() {
@@ -200,7 +199,7 @@ function makeReuseFixture() {
     join(dir, "node_modules/@playwright/test/cli.js"),
     `require("fs").writeFileSync(${JSON.stringify(playwrightRan)}, "ran");\n`,
   );
-  cpSync(gatedGitTemplate, join(dir, ".git"), { recursive: true });
+  cpSync(gitTemplate, join(dir, ".git"), { recursive: true });
   return { dir, bin, playwrightRan };
 }
 

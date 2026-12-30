@@ -109,3 +109,70 @@ describe("resumeReviewText: the screen for resuming an interrupted update (#1988
     expect(other).not.toContain("27 November 2026");
   });
 });
+
+// #1990 (C/A-F1, engine half): install.sh passes the backup's host zone as an optional ORBIT_INSTALL_RESUME_BACKUP_ZONE
+// (`+HHMM` / `-HHMM`). The spec does not name how the review function receives it; this test's choice, as above: the
+// `backup` argument gains an optional `zone` string, `{ path, takenAt, zone: "+0530" }`. With it the time is the host's
+// wall time (the instant shifted by the offset, read as UTC), whatever zone the engine runs in; without it, today's
+// local-zone form.
+describe("resumeReviewText: the backup's time in the host's zone (#1990 C/A-F1)", () => {
+  const EPOCH = 1767225600; // 2026-01-01T00:00:00Z
+  const flat = (text: string) => text.replace(/\s+/gu, " ");
+  const withZone = (zone: string | undefined, takenAt = new Date(EPOCH * 1000)) => resumeReview(undefined, { path: backup.path, takenAt, zone } as typeof backup);
+
+  function underZone<T>(zone: string, body: () => T): T {
+    const before = process.env.TZ;
+    process.env.TZ = zone;
+    try {
+      return body();
+    } finally {
+      if (before === undefined) delete process.env.TZ;
+      else process.env.TZ = before;
+    }
+  }
+
+  it.each(["America/Los_Angeles", "Pacific/Auckland"])("shows 1 January 2026, 05:30 for epoch 1767225600 with +0530, whatever the engine's zone (%s)", (zone) => {
+    const text = underZone(zone, () => flat(withZone("+0530")));
+    expect(text).toContain("(taken 1 January 2026, 05:30)");
+    expect(text).toContain("anything Orbit stored after 1 January 2026, 05:30 would be lost");
+  });
+
+  it.each([
+    ["-0800", "31 December 2025, 16:00"],
+    ["+0000", "1 January 2026, 00:00"],
+    ["+1400", "1 January 2026, 14:00"],
+  ])("shifts by %s to %s", (zone, expected) => {
+    expect(flat(underZone("Asia/Tokyo", () => withZone(zone)))).toContain(`(taken ${expected})`);
+  });
+
+  it("without a zone it is today's local-zone form (control)", () => {
+    const text = flat(underZone("America/Los_Angeles", () => withZone(undefined, new Date(2026, 10, 27, 10, 15, 0))));
+    expect(text).toContain("(taken 27 November 2026, 10:15)");
+  });
+});
+
+// #1990 (C/A-F3): install.sh passes 0 when it could not read the backup's time; the review says so instead of 1 January 1970.
+describe("resumeReviewText: a backup with an unknown time (#1990 C/A-F3)", () => {
+  const flat = (text: string) => text.replace(/\s+/gu, " ");
+  const unknown = () => flat(resumeReview(undefined, { path: backup.path, takenAt: new Date(0) }));
+
+  it("says the time is unknown where the time would be, and shows no 1970", () => {
+    const text = unknown();
+    expect(text).toContain("(taken at an unknown time)");
+    expect(text).toContain("unknown time");
+    expect(text).not.toContain("1970");
+  });
+
+  it("closes with the sentence that does not name a time", () => {
+    const text = unknown();
+    expect(text).toContain("anything Orbit stored after that backup was taken would be lost");
+    expect(text).not.toMatch(/stored after \d/u);
+  });
+
+  it("a real time still shows the time in both places (control)", () => {
+    const text = flat(resumeReview());
+    expect(text).toContain("(taken 27 November 2026, 10:15)");
+    expect(text).toContain("anything Orbit stored after 27 November 2026, 10:15 would be lost");
+    expect(text).not.toContain("unknown time");
+  });
+});

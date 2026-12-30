@@ -148,7 +148,7 @@ test("the local login line stays off when no local credential exists", async ({ 
   await expect(page.locator("#localopen")).toHaveCount(0);
 });
 
-test("the setup screen asks for the password twice and refuses a spent link", async ({ page }) => {
+test("the setup screen asks for the password twice and turns a spent link into the dead card", async ({ page }) => {
   /* An obviously fake token: an unknown, spent and expired token are one
      generic answer, so a token that never existed exercises exactly the path
      a spent one takes. */
@@ -176,9 +176,15 @@ test("the setup screen asks for the password twice and refuses a spent link", as
     route.fulfill({ status: 400, contentType: "application/json", body: JSON.stringify({ error: { code: "setup_token_invalid" } }) }));
   await page.locator("#idbtn").click();
 
-  /* Orbit's own words, and the same ones for all three ways a token can be
-     no good: nothing here tells whoever is holding it which it was. */
-  await expect(page.locator(".err.shown"))
-    .toHaveText("This link has been used already, or it has expired.");
+  /* #2172 B4: the link that died under the page turns it into the dead card,
+     the same one the page load draws for a dead link: nothing here tells
+     whoever is holding it which of the three it was. The door's availability
+     says no mail can be sent, so the card sends the reader to the
+     administrator, and the old refusal line is gone. */
+  await expect(page.getByRole("heading", { name: "This link doesn’t work any more" })).toBeVisible();
+  await expect(page.getByText("Ask your administrator for a new one.")).toBeVisible();
+  await expect(page.getByRole("link", { name: "sign in" })).toHaveAttribute("href", "/login");
+  await expect(page.locator("#idpassword")).toHaveCount(0);
+  await expect(page.getByText("This link has been used already, or it has expired.")).toHaveCount(0);
   await expect(page).toHaveURL(/\/setup\//);
 });

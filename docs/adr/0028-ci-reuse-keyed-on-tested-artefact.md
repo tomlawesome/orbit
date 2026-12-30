@@ -298,3 +298,13 @@ untouched: publication still binds to the pushed digest.
 5. **Docs** -- `docs/quality-strategy.md` and the pipelines section of
    `AGENTS.md` (since #1374 that section is a pointer to
    `docs/quality-strategy.md`).
+
+## Note, 2026-12-24 (#2152)
+
+The 18 upgrade cell jobs are the exception to the seven-day limit in section
+3: a pass counts for as long as its key matches and GitLab holds its proof, and
+the proof is kept without expiry. They are also keyed on their source inputs,
+not on the image content ID, because two commits with the same tree built
+images with different content IDs, so that key never matched across commits.
+See [ADR-0053](0053-upgrade-cells-stand-on-earlier-pass.md). Seven days stands
+for every other job.

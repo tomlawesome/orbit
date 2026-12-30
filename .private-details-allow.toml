@@ -19,6 +19,11 @@ paths = [
   '''^src/server/notification-worker\.ts$''',
   '''^src/server/sign-in-approvals\.test\.ts$''',
   '''^src/server/sign-in-approvals\.ts$''',
+  # the edges of the published private, shared and link-local ranges (#2173, owner 22a, 2026-12-28)
+  '''^src/server/http/client-address\.test\.ts$''',
+  '''^tests/unit/address-limits-health-2173\.test\.mjs$''',
+  # the second documentation range for IPv6, RFC 9637 (#2172, owner 22a, 2026-12-28)
+  '''^src/server/local-credentials/reset-source\.test\.ts$''',
   # the retired guard's own fixture map, still in the commits the scan covers
   '''^tests/unit/no-real-names\.test\.mjs$''',
 ]

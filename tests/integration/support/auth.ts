@@ -8,12 +8,12 @@ import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { expect } from "vitest";
 import { getDb } from "@/db";
-import { externalIdentities, userPreferences, users } from "@/db/schema";
+import { externalIdentities, localCredentials, sessions, userPreferences, users } from "@/db/schema";
 import { sessionCookieName } from "@/lib/auth/cookies";
 import { hashPassword } from "@/lib/auth/password";
 import { createSession, csrfTokenForSession, readSession } from "@/lib/auth/session";
 import { getAuthConfig } from "@/lib/env";
-import { createLocalUser } from "@/server/local-credentials";
+import { createLocalUser, linkIdentity } from "@/server/local-credentials";
 import { accountAddressColumns } from "./fixtures";
 
 export const ORIGIN = "http://127.0.0.1:3000";
@@ -87,6 +87,35 @@ export async function oidcUser(
     subject: `${naming.subjectPrefix}${label}`,
   });
   return user.id;
+}
+
+/** Stores a password nobody types, for an account that must have one to open a sign-in approval. */
+export async function storePassword(userId: string): Promise<void> {
+  await getDb().insert(localCredentials).values({ userId, passwordHash: "a-hash-no-test-verifies" });
+}
+
+/** The version of the stored password, as a sign-in that has just checked it holds it. */
+export async function credentialVersionOf(userId: string): Promise<Date> {
+  const [row] = await getDb().select({ version: localCredentials.passwordChangedAt })
+    .from(localCredentials).where(eq(localCredentials.userId, userId));
+  if (!row) throw new Error("The account has no password");
+  return row.version;
+}
+
+/**
+ * Links a provider identity the way the callback does: with the live session
+ * that began the link. The row exists only for the call, so a test that counts
+ * sessions afterwards sees what it did before.
+ */
+export async function linkWithLiveSession(userId: string, identity: Parameters<typeof linkIdentity>[1]): Promise<void> {
+  const [row] = await getDb().insert(sessions)
+    .values({ userId, tokenHash: `test-${randomUUID()}`, expiresAt: new Date(Date.now() + 3_600_000) })
+    .returning({ id: sessions.id });
+  try {
+    await linkIdentity(userId, identity, { sessionId: row.id });
+  } finally {
+    await getDb().delete(sessions).where(eq(sessions.id, row.id));
+  }
 }
 
 export async function actorFor(userId: string): Promise<Actor> {

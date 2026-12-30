@@ -7,6 +7,7 @@ import { hashPassword } from "@/lib/auth/password";
 import { createLocalUser } from "@/server/local-credentials";
 import { APPROVAL_RESEND_INTERVAL_MS, APPROVAL_SENDS_PER_HOUR, startSignInApproval, resendSignInApproval } from "@/server/sign-in-approvals";
 import { applyWorkspaceCommand } from "@/server/workspace-repository";
+import { credentialVersionOf } from "./support/auth";
 import { cleanupIntegrationEnvironment, createIntegrationFixture } from "./support/fixtures";
 import { callRouteForSession, loadRoute } from "./support/request-event";
 
@@ -172,20 +173,22 @@ describe("sign-in approvals", () => {
     const t0 = new Date("2030-01-01T09:00:00.000Z");
     const at = (minutes: number) => new Date(t0.getTime() + minutes * minute);
 
+    const credentialVersion = await credentialVersionOf(userId);
+
     /* Four sends inside the first four minutes (one sign-in, three resends). */
-    const first = await startSignInApproval(userId, facts, { mailer, now: at(0) });
+    const first = await startSignInApproval(userId, facts, { credentialVersion, mailer, now: at(0) });
     for (const m of [1, 2, 3]) {
       expect((await resendSignInApproval(first.claim, { mailer, now: at(m) })).state).toBe("sent");
     }
     /* A fifth, an hour on from the first, on a new sign-in: 4 sends are in its hour, so it goes out. */
-    const second = await startSignInApproval(userId, facts, { mailer, now: at(59) });
+    const second = await startSignInApproval(userId, facts, { credentialVersion, mailer, now: at(59) });
     expect(second.limited).toBe(false);
     expect(posted).toHaveLength(5);
 
     /* At minute 61 the send at minute 0 is over an hour old: 4 sends are inside the hour, one under the limit. */
     expect(APPROVAL_SENDS_PER_HOUR).toBe(5);
     expect(APPROVAL_RESEND_INTERVAL_MS).toBe(minute);
-    const third = await startSignInApproval(userId, facts, { mailer, now: at(61) });
+    const third = await startSignInApproval(userId, facts, { credentialVersion, mailer, now: at(61) });
     expect(third.limited, "only four mails went out in the last hour").toBe(false);
     expect(posted).toHaveLength(6);
   });
@@ -210,7 +213,7 @@ describe("sign-in approvals", () => {
       row(days(91)),
     ]).returning({ id: signInApprovals.id });
 
-    await startSignInApproval(userId, facts, { mailer });
+    await startSignInApproval(userId, facts, { credentialVersion: await credentialVersionOf(userId), mailer });
 
     const left = await db.select({ id: signInApprovals.id }).from(signInApprovals)
       .where(inArray(signInApprovals.id, [oldPending.id, oldConsumed.id, recent.id, at89.id, at91.id]));

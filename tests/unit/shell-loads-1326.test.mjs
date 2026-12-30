@@ -235,13 +235,14 @@ describe("the layout, where the hook read no state", () => {
 
 describe("every load under web/src/routes", () => {
   const files = readdirSync(ROUTES, { recursive: true }).filter((file) => /(^|\/)\+(page|layout)(\.server)?\.[jt]s$/u.test(file)).sort();
-  /* The two that may send a POST: the invitation, and the approval's view, which writes nothing. */
-  const MAY_POST = ["approve/[token]/+page.server.js", "invite/[token]/+page.server.js"];
+  /* The three that may send a POST: the invitation, and the views of an approval and of a setup link (#2172), which write nothing. */
+  const MAY_POST = ["approve/[token]/+page.server.js", "invite/[token]/+page.server.js", "setup/[token]/+page.server.js"];
   const engine = (session) => ({
     [SESSION]: session,
     [REDEEM]: says({ state: "unknown", inviterName: null }),
     [BEGIN]: says({ state: "unknown", inviterName: null }),
     [VIEW]: says({ request: null }),
+    "/api/auth/local/setup/view": says({ live: true }),
     [NOTICE]: says({ kind: "key", contactAddress: null }),
     [SENDERS]: says({ senders: [] }),
     "/api/release-notes": says({ version: null, releases: [] }),
@@ -263,7 +264,7 @@ describe("every load under web/src/routes", () => {
 
   it("is found", () => expect(files.length).toBeGreaterThan(15));
 
-  it.each(files)("%s sends a POST only if it is one of the two, and gives no page the CSRF token", async (file) => {
+  it.each(files)("%s sends a POST only if it is one of the three, and gives no page the CSRF token", async (file) => {
     const { methods, data } = await watch(await loadOf(file));
     expect(methods.filter((method) => method !== "GET")).toEqual(MAY_POST.includes(file) ? ["POST"] : []);
     expect(inspect(data, { depth: 10 })).not.toContain(CSRF);

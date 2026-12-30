@@ -16,15 +16,16 @@
  * which now has a readable address to go to.
  */
 
-import { and, eq, gt, isNull, ne, sql } from "drizzle-orm";
+import { and, eq, ne, sql } from "drizzle-orm";
 import { getDb } from "@/db";
-import { auditLog, credentialSetupTokens, externalIdentities, instanceAuthority, signInApprovals, users } from "@/db/schema";
+import { auditLog, externalIdentities, instanceAuthority, users } from "@/db/schema";
 import { AppError } from "@/lib/app-error";
 import { ACCOUNT_LIFECYCLE_LOCK_KEY, userAddressLockKey } from "@/lib/auth/authority-locks";
 import { AuthError } from "@/lib/auth/errors";
 import { sendBoundedMail, type InvitationMailer, type InvitationSendError } from "@/server/invitations/send";
 import { emailSchema } from "@/server/local-credentials";
 import { renderAddressChangedMail } from "@/server/local-credentials/mail";
+import { retireMailedToOldAddress } from "@/server/local-credentials/retire-mailed";
 import { openInstanceMetadataReader, requireInstanceMetadataWriter } from "@/server/metadata/fields";
 
 export interface SetUserAddressOptions {
@@ -83,8 +84,8 @@ export async function setUserAddress(
   const committed = await getDb().transaction(async (transaction) => {
     /* The account-lifecycle lock first, as `linkIdentity` and provider
        sign-in take it, so a provider identity cannot be linked between the
-       provider check below and the commit. Then the per-user address lock
-       (lifecycle before per-user, never the reverse): it orders this change
+       provider check below and the commit. Then the per-user address lock, in
+       the order `userAddressLockKey` states: it orders this change
        against `persistSetupToken` and `startSignInApproval`. Neither of those
        holds it across the mail it sends, so this lock alone does not stop a
        link or approval mailed to the old address; each re-checks the address
@@ -159,30 +160,7 @@ export async function setUserAddress(
       throw error;
     }
 
-    /* Links tied to the old address, retired the way `persistSetupToken`
-       supersedes them: expired, never marked consumed. */
-    await transaction
-      .update(credentialSetupTokens)
-      .set({ expiresAt: now })
-      .where(and(
-        eq(credentialSetupTokens.userId, userId),
-        isNull(credentialSetupTokens.consumedAt),
-        gt(credentialSetupTokens.expiresAt, now),
-      ));
-    /* Unspent sign-in approvals, open or approved but not yet collected:
-       expired (consumed, no new outcome). Not `denied`, so no backoff count
-       and no "wasn't me" notice; the waiting tab sees it lapse, and an
-       approval pressed from the old mailbox cannot be collected into a
-       session. An approved row keeps the outcome it was given: that press
-       happened. */
-    await transaction
-      .update(signInApprovals)
-      .set({ consumedAt: now, expiresAt: now })
-      .where(and(
-        eq(signInApprovals.userId, userId),
-        isNull(signInApprovals.consumedAt),
-        gt(signInApprovals.expiresAt, now),
-      ));
+    await retireMailedToOldAddress(transaction, userId, now);
 
     await transaction.insert(auditLog).values({
       householdId: null,

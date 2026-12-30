@@ -3,26 +3,29 @@ import { basename, join } from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
-import { copyInstalledFolder, makePreprovisionedDeployment, makeTarget, repositoryRoot, runInstall, runInstallOnStderr, runInstallSignalled, scratchDir } from "./install-test-support.mjs";
+import { copyInstalledFolder, makePreprovisionedDeployment, makeTarget, repositoryRoot, runInstall, runInstallOnStderr, runInstallSignalled, scratchDir, terminalFailure } from "./install-test-support.mjs";
 import { runOwner } from "./repair-owner-fixtures.mjs";
 import { privShims } from "./repair-priv-shims.mjs";
 import { WAITING_LINE, envImage, installed, update, updateEnv } from "./install-update-1987-fixture.mjs";
 import {
-  DOES_NOT_MATCH,
   NEW_IMAGE,
   RESUME_LINE,
   backupRuns,
   buildInterruptedTemplate,
+  expectRefusedFolder,
   planFields,
   readRecord,
   recordText,
+  refusalLine,
   stderrOrbit,
   stoppedFolder,
   stoppedRecords,
+  recoveryCommands,
   updateRecords,
   writeRecord,
 } from "./install-update-1988-fixture.mjs";
 import { TO } from "./install-update-1987-fixture.mjs";
+import { F1, F1_COMMAND, FORWARD_COMMAND } from "./update-forward-2028-fixture.mjs";
 
 // #1988 rulings Q (a copy of the originals stopped part way is never restored
 // from) and R (leftovers in a set-aside folder are offered, never removed
@@ -181,7 +184,7 @@ describe("a stopped copy of the originals under a committed or started record (#
     expect(stagingOf(folder.dir)).toEqual([]);
   });
 
-  describe("anything near the shape but not it: the does-not-match refusal, the folder byte for byte as it was", () => {
+  describe("anything near the shape but not it: the staging-folder refusal (#2021), the folder byte for byte as it was but for the marker", () => {
     const near = {
       "original.partial beside rollback/original": (staging) => mkdirSync(join(staging, "rollback", "original")),
       "another entry inside the staging folder": (staging) => writeFileSync(join(staging, "extra"), "x"),
@@ -203,24 +206,42 @@ describe("a stopped copy of the originals under a committed or started record (#
       },
       "more than one staging folder": (staging) => cpSync(staging, `${staging}2`, { recursive: true }),
     };
+    // #2028 (section 4, `staging-unknown`): a staging shape with no step of its own gets F1 and the forward command in
+    // place of #2021's line (action=retry); the marker below is still written first. Only the committed marker beside
+    // original.partial is a shape with a step of its own (#2021's), so its refusal is today's.
+    const ownStep = new Set(["a committed marker beside original.partial"]);
     it.each(Object.keys(near))("%s", (name) => {
       const folder = killedFolder();
       near[name](folder.staging);
       const before = exactTree(folder.dir);
       const result = update(folder.dir);
       expect(result.status).toBe(1);
-      expect(stderrOrbit(result)).toContain(DOES_NOT_MATCH);
-      expect(exactTree(folder.dir)).toEqual(before);
+      if (ownStep.has(name)) {
+        expect(stderrOrbit(result)).toContain(refusalLine("staging-folder"));
+      } else {
+        const lines = stderrOrbit(result);
+        const at = lines.findIndex((line) => F1(["staging-unknown"]).test(line));
+        expect(at, `F1 (staging-unknown) in\n${lines.join("\n")}`).toBeGreaterThanOrEqual(0);
+        expect(lines[at + 1], "the command, on the line after").toBe(F1_COMMAND);
+        expect(recoveryCommands(result.stdout)).toEqual([`recovery-command: ${FORWARD_COMMAND}`]);
+        expect(terminalFailure(result.stdout) ?? "", "the outcome action (F1: retry)").toMatch(/ action=retry( |$)/u);
+      }
+      expectRefusedFolder(folder.dir, [folder.recordPath], "staging-folder", before, exactTree);
     });
   });
 
-  it("resume's checks failing (the backup file gone): a refusal, the staging folder still there", () => {
+  // #2028 (case 5 widened, design call on #2028): a `committed` record beside Q's copy whose backup is gone is put
+  // back (the copy removed as the take-over does), no longer refused.
+  it("the backup file gone: the copy removed, the previous version put back, no backup restored, the record gone", () => {
     const folder = killedFolder();
+    lockGoneStale(folder.dir);
     rmSync(folder.backup);
     const result = update(folder.dir);
-    expect(result.status).toBe(1);
-    expect(stagingOf(folder.dir)).toHaveLength(1);
-    expect(stderrOrbit(result).filter((line) => REMOVED_LINE.test(line))).toEqual([]);
+    expect(stagingOf(folder.dir)).toEqual([]);
+    expect(stderrOrbit(result).some((line) => line.includes("The new version was never started") && line.includes(folder.backup)), stderrOrbit(result).join("\n")).toBe(true);
+    expect(envImage(folder.dir)).not.toBe(NEW_IMAGE);
+    expect(result.calls).not.toMatch(/^restore\.sh/mu);
+    expect(updateRecords(folder.dir)).toEqual([]);
   });
 
   it("resume's checks failing (the live image is not the record's to-image): the does-not-match refusal, the staging folder still there", () => {
@@ -343,7 +364,7 @@ describe("an installed folder with no update record, stopped inside the copy (#1
 });
 
 describe("a whole copy whose .env-orbit names another image than the record's to-image (#1988, Q with M b)", () => {
-  it("install.sh gives the does-not-match refusal, not the stopped-again line", () => {
+  it("install.sh gives the staging-unknown refusal with the forward command (#2170), not the stopped-again line", () => {
     const folder = killedFolder();
     const original = join(folder.staging, "rollback", "original");
     rmSync(join(original, "..", "original.partial"), { recursive: true, force: true });
@@ -353,9 +374,14 @@ describe("a whole copy whose .env-orbit names another image than the record's to
     const before = exactTree(folder.dir);
     const result = update(folder.dir);
     expect(result.status).toBe(1);
-    expect(stderrOrbit(result)).toContain(DOES_NOT_MATCH);
-    expect(stderrOrbit(result).join("\n")).not.toContain("stopped again");
-    expect(exactTree(folder.dir)).toEqual(before);
+    const lines = stderrOrbit(result);
+    const at = lines.findIndex((line) => F1(["staging-unknown"]).test(line));
+    expect(at, `F1 (staging-unknown) in\n${lines.join("\n")}`).toBeGreaterThanOrEqual(0);
+    expect(lines[at + 1], "the command, on the line after").toBe(F1_COMMAND);
+    expect(recoveryCommands(result.stdout)).toEqual([`recovery-command: ${FORWARD_COMMAND}`]);
+    expect(terminalFailure(result.stdout) ?? "", "the outcome action (F1: retry)").toMatch(/ action=retry( |$)/u);
+    expect(lines.join("\n")).not.toContain("stopped again");
+    expectRefusedFolder(folder.dir, [folder.recordPath], "staging-folder", before, exactTree);
   });
 });
 

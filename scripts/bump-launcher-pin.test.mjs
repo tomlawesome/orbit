@@ -18,6 +18,12 @@ import { afterEach, describe, it } from "node:test";
 
 import { failOnProcessDeadline, processGuard } from "./process-budget.mjs";
 
+// Commits here are in throwaway repositories: keep this machine's git settings,
+// and so its commit hook, out of them (#1990; vitest files get this from
+// tests/support/throwaway-git.ts, which node's own runner does not load).
+process.env.GIT_CONFIG_GLOBAL = "/dev/null";
+process.env.GIT_CONFIG_NOSYSTEM = "1";
+
 const scriptSource = readFileSync(join(import.meta.dirname, "bump-launcher-pin.sh"), "utf8");
 
 const scratchDirs = [];
@@ -87,6 +93,8 @@ function runBump(consumerDir, { tag, remote } = {}) {
   const env = {
     PATH: process.env.PATH,
     HOME: process.env.HOME ?? tmpdir(),
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_CONFIG_NOSYSTEM: "1",
     ORBIT_LAUNCHER_REMOTE: remote,
   };
   return failOnProcessDeadline(

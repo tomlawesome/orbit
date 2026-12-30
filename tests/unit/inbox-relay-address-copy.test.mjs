@@ -257,3 +257,171 @@ describe("#1670 G-W2: with no address the inbox copy button does not offer to co
     expect(button?.getAttribute("aria-label")).toBe("No relay address yet");
   });
 });
+
+/*
+ * #1990 (H/W-R2): the relay line on the Inbox is drawn from the relay's own
+ * shape (Settings → Relay's tones), not green "connected" whatever the state.
+ * The tone is read from `data-tone` on the line's state element ("on", "warm"
+ * or "quiet"), the words from its text. `on` keeps the green `.live` words
+ * with "connected · " stripped; `warm` and `quiet` carry the shape's own
+ * status in no `.live` words; "last caught" shows in every tone.
+ */
+describe("#1990 H/W-R2: the relay line says the relay's real state", () => {
+  const CAUGHT = "2026-10-31T11:00:00Z";
+  /** @param {Record<string, unknown>} relay */
+  async function mountWith(relay) {
+    /** @type {any} */ (globalThis).__readInbox = async () => ({ ...emptyScreen({ address: ADDRESS, status: "connected · listening" }), relay, lastCaught: CAUGHT });
+    /** @type {any} */ (globalThis).__dismissReceipt = async () => {};
+    const target = document.body.appendChild(document.createElement("div"));
+    const mounted = mount(Page, { target, props: {} });
+    cleanups.push(() => unmount(mounted));
+    await settle();
+    /* the queue is empty, so the drawer starts open: close it to see the line */
+    /** @type {HTMLElement} */ (document.querySelector(".relayhandle")).click();
+    await settle();
+  }
+  const closedState = () => /** @type {HTMLElement | null} */ (document.querySelector(".relay .closedline .state"));
+  const drawerLine = () => /** @type {HTMLElement | null} */ (document.querySelector(".relay .relaybar .alias [data-tone]"));
+
+  const STATES = /** @type {const} */ ([
+    ["connected and listening", { address: ADDRESS, status: "connected · listening", ingest: "on" }, "on", "listening"],
+    ["paused", { address: ADDRESS, status: "connected · listening", ingest: "paused" }, "warm", "paused · not collecting"],
+    ["no checked sending address", { address: ADDRESS, status: "no checked sending address", ingest: "on" }, "warm", "no checked sending address"],
+    ["no mailbox", { address: "no address yet", status: "not listening", ingest: "on" }, "quiet", "not listening"],
+    ["could not be read", { address: "no address yet", status: "relay not read", ingest: "on", unavailable: true }, "quiet", "Orbit couldn't read your relay"],
+  ]);
+
+  it.each(STATES)("%s: the closed line has tone %s and says its words, with last caught", async (_label, relay, tone, words) => {
+    await mountWith(relay);
+    const state = closedState();
+    expect(state, "the closed line's state").not.toBeNull();
+    expect(state?.getAttribute("data-tone")).toBe(tone);
+    expect(text(state)).toContain(words);
+    expect(text(state)).toContain("last caught");
+    expect(text(state)).not.toContain("connected ·");
+    expect(state?.querySelector(".live") !== null, "the green words are the connected state's alone").toBe(tone === "on");
+  });
+
+  it.each(STATES)("%s: the drawer's line has the same tone and words", async (_label, relay, tone, words) => {
+    await mountWith(relay);
+    const line = drawerLine();
+    expect(line, "the drawer's state line").not.toBeNull();
+    expect(line?.getAttribute("data-tone")).toBe(tone);
+    expect(text(line)).toContain(words);
+    expect(text(line)).toContain("last caught");
+    expect(line?.querySelector(".live") !== null).toBe(tone === "on");
+  });
+
+  it("the connected line is as it was: green words, dot, 'listening', 'connected · ' stripped", async () => {
+    await mountWith({ address: ADDRESS, status: "connected · listening", ingest: "on" });
+    const state = closedState();
+    expect(text(state?.querySelector(".live"))).toBe("listening");
+    expect(state?.querySelector("i")).not.toBeNull();
+  });
+});
+
+/* #1990 R5: the empty queue's slot says the dish is listening only when the relay's tone is `on`; in every other tone it says
+   "nothing waiting". The phone's dish takes the desk's still / off look from the same relay line; while the page loads it stays `quiet`. */
+describe("#1990 R5: the empty slot and the phone's dish follow the relay's tone", () => {
+  const LISTENING = "the dish is listening — nothing waiting · forward a document to your relay address and it lands here";
+  /** @type {Array<[string, any, string, string]>} name, relay, tone, dish class on the phone */
+  const STATES = [
+    ["connected (tone on)", { address: ADDRESS, status: "connected · listening", ingest: "enabled" }, "on", ""],
+    ["paused (tone warm)", { address: ADDRESS, status: "connected · listening", ingest: "paused" }, "warm", "still"],
+    ["address with no checked sending address (tone warm)", { address: ADDRESS, status: "no checked sending address", ingest: "enabled" }, "warm", "still"],
+    ["no mailbox yet (tone quiet)", { address: "no address yet", status: "not listening", ingest: "enabled" }, "quiet", "off"],
+    ["unavailable (tone quiet)", { address: "no address yet", status: "relay not read", ingest: "enabled", unavailable: true }, "quiet", "off"],
+  ];
+  const deskSlot = () => document.querySelector(".g-review .slot");
+  const phoneSlot = () => document.querySelector(".pki-empty-slot");
+  const phoneDish = () => document.querySelector(".pki-dish");
+
+  it("on: both slots say the dish is listening", async () => {
+    await mountEmpty(STATES[0][1]);
+    expect(text(deskSlot())).toBe(LISTENING);
+    expect(text(phoneSlot())).toBe(LISTENING);
+  });
+
+  it.each(STATES.slice(1))("%s: both slots say only that nothing is waiting", async (_name, relay) => {
+    await mountEmpty(relay);
+    for (const slot of [deskSlot(), phoneSlot()]) {
+      expect(slot, "the slot is drawn").not.toBeNull();
+      expect(text(slot)).toContain("nothing waiting");
+      expect(text(slot)).not.toMatch(/dish is listening/iu);
+      expect(text(slot)).not.toMatch(/\blistening\b/iu);
+    }
+  });
+
+  it.each(STATES)("%s: the phone's dish has the class the desk's dish has", async (_name, relay, _tone, dish) => {
+    await mountEmpty(relay);
+    const desk = /** @type {Element} */ (document.querySelector(".dish"));
+    const phone = /** @type {Element} */ (phoneDish());
+    expect(desk, "the desk's dish").not.toBeNull();
+    expect(phone, "the phone's dish").not.toBeNull();
+    for (const word of ["still", "off"]) {
+      expect(phone.classList.contains(word), `phone dish ${word}`).toBe(desk.classList.contains(word));
+      expect(phone.classList.contains(word)).toBe(word === dish);
+    }
+    expect(phone.classList.contains("quiet")).toBe(false);
+  });
+
+  it("while the page loads the phone's dish is `quiet`, as it is today", async () => {
+    /** @type {any} */ (globalThis).__readInbox = () => new Promise(() => {});
+    /** @type {any} */ (globalThis).__dismissReceipt = async () => {};
+    const target = document.body.appendChild(document.createElement("div"));
+    const mounted = mount(Page, { target, props: {} });
+    cleanups.push(() => unmount(mounted));
+    await settle();
+    expect(phoneDish()?.classList.contains("quiet")).toBe(true);
+    expect(phoneDish()?.classList.contains("still")).toBe(false);
+    expect(phoneDish()?.classList.contains("off")).toBe(false);
+  });
+
+  /* The look itself, read from the phone's own style block: still = a steady warm dot and no rings; off = a hollow dim dot and no rings. */
+  describe("the phone's still and off look, in its stylesheet", () => {
+    const style = (readFileSync(path.join(SRC, "routes/inbox/pocket.svelte"), "utf8").match(/<style[^>]*>([\s\S]*?)<\/style>/u)?.[1] ?? "").replace(/\/\*[\s\S]*?\*\//gu, "");
+    /** Declarations, in order, of every top-level rule whose selector matches `el`. @param {Element} el */
+    const declarationsFor = (el) => {
+      /** @type {string[]} */
+      const found = [];
+      let depth = 0; let start = 0; let head = "";
+      for (let i = 0; i < style.length; i += 1) {
+        if (style[i] === "{") { if (depth === 0) { head = style.slice(start, i).trim(); start = i + 1; } depth += 1; }
+        else if (style[i] === "}") {
+          depth -= 1;
+          if (depth === 0) {
+            if (!head.startsWith("@") && head.split(",").some((sel) => { try { return el.matches(sel.trim().replace(/:global\(([^)]*)\)/gu, "$1")); } catch { return false; } })) found.push(style.slice(start, i));
+            start = i + 1;
+          }
+        }
+      }
+      return found;
+    };
+    const has = (/** @type {Element} */ el, /** @type {RegExp} */ pattern) => declarationsFor(el).some((body) => pattern.test(body));
+    /** @param {string} cls */
+    const dish = (cls) => {
+      document.body.innerHTML = `<div class="pki-dish ${cls}"><span></span><span></span><span></span><i></i></div>`;
+      const root = /** @type {Element} */ (document.querySelector(".pki-dish"));
+      return { root, ring: /** @type {Element} */ (root.querySelector("span")), dot: /** @type {Element} */ (root.querySelector("i")) };
+    };
+
+    it("still: the dot is warm and the rings are gone", () => {
+      const { ring, dot } = dish("still");
+      expect(has(dot, /background:\s*var\(--warm\)/u)).toBe(true);
+      expect(has(ring, /display:\s*none|animation:\s*none/u)).toBe(true);
+    });
+
+    it("off: the dot is hollow and dim and the rings are gone", () => {
+      const { ring, dot } = dish("off");
+      expect(has(dot, /background:\s*none/u)).toBe(true);
+      expect(has(dot, /border:[^;]*var\(--ink-quiet\)/u)).toBe(true);
+      expect(has(ring, /display:\s*none|animation:\s*none/u)).toBe(true);
+    });
+
+    it("on (no class): the dot stays the live green with rings", () => {
+      const { ring, dot } = dish("");
+      expect(has(dot, /background:\s*var\(--ok\)/u)).toBe(true);
+      expect(has(ring, /animation:\s*pki-signal/u)).toBe(true);
+    });
+  });
+});

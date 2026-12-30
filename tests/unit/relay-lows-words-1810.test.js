@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /*
@@ -50,7 +52,23 @@ describe("W-R1: relayShape knows a relay that could not be read", () => {
 
   it("holds the one line both layouts say", async () => {
     const mod = await import("../../web/src/routes/settings/relay-shape.js");
-    expect(mod.RELAY_NOT_READ).toBe("Orbit couldn't read your relay — reload to try again");
+    expect(mod.RELAY_NOT_READ).toBe("Orbit couldn't read your relay");
+  });
+
+  /* #1990 (B/W-R1): the sentence sits beside a "try again" button, so it does not say "try again" itself, and has no second copy. */
+  it("no other copy of the old sentence is left under web/src", () => {
+    /** @type {string[]} */
+    const found = [];
+    /** @param {string} dir */
+    const walk = (dir) => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const path = join(dir, entry.name);
+        if (entry.isDirectory()) walk(path);
+        else if (/\.(js|ts|svelte|css)$/u.test(entry.name) && /read your relay\s*[—-]\s*(reload to )?try again/u.test(readFileSync(path, "utf8"))) found.push(path);
+      }
+    };
+    walk(join(import.meta.dirname, "../../web/src"));
+    expect(found).toEqual([]);
   });
 });
 

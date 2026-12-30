@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   hasAnyLocalCredential: vi.fn(),
   secondFactorConfigured: vi.fn(),
   getKeyState: vi.fn(),
+  outgoingMailReady: vi.fn(),
 }));
 
 vi.mock("orbit/lib/env", () => ({ getAuthConfig: mocks.getAuthConfig }));
@@ -28,6 +29,7 @@ vi.mock("orbit/server/boot", () => ({ getBootPhase: mocks.getBootPhase }));
 vi.mock("orbit/server/local-credentials", () => ({ hasAnyLocalCredential: mocks.hasAnyLocalCredential }));
 vi.mock("orbit/server/key-state", () => ({ getKeyState: mocks.getKeyState }));
 vi.mock("orbit/server/sign-in-approvals", () => ({ secondFactorConfigured: mocks.secondFactorConfigured }));
+vi.mock("orbit/server/invitations/send", () => ({ outgoingMailReady: mocks.outgoingMailReady }));
 
 describe("GET /api/auth/availability", () => {
   beforeEach(() => {
@@ -39,6 +41,8 @@ describe("GET /api/auth/availability", () => {
     mocks.hasAnyLocalCredential.mockResolvedValue(false);
     mocks.secondFactorConfigured.mockReset();
     mocks.secondFactorConfigured.mockReturnValue(false);
+    mocks.outgoingMailReady.mockReset();
+    mocks.outgoingMailReady.mockResolvedValue(false);
     mocks.getAuthConfig.mockReturnValue({ oidc: null });
     mocks.readPublicContactAddress.mockResolvedValue(null);
     mocks.getKeyState.mockReset();
@@ -81,7 +85,7 @@ describe("GET /api/auth/availability", () => {
     expect(body).toEqual({
       configured: false,
       claimed: true,
-      methods: { local: true, oidc: false, localAccounts: false, secondFactor: false },
+      methods: { local: true, oidc: false, localAccounts: false, secondFactor: false, passwordReset: false },
       phase: "running",
       encryptionKey: "usable",
       contactAddress: "ops@example.com",
@@ -96,7 +100,7 @@ describe("GET /api/auth/availability", () => {
     const response = await GET();
     const body = await response.json();
 
-    expect(body.methods).toEqual({ local: true, oidc: true, localAccounts: false, secondFactor: false });
+    expect(body.methods).toEqual({ local: true, oidc: true, localAccounts: false, secondFactor: false, passwordReset: false });
     expect(body.claimed).toBe(true);
   });
 
@@ -118,7 +122,7 @@ describe("GET /api/auth/availability", () => {
     const body = await (await GET()).json();
 
     expect(Object.keys(body).sort()).toEqual(["claimed", "configured", "contactAddress", "encryptionKey", "methods", "phase"]);
-    expect(Object.keys(body.methods).sort()).toEqual(["local", "localAccounts", "oidc", "secondFactor"]);
+    expect(Object.keys(body.methods).sort()).toEqual(["local", "localAccounts", "oidc", "passwordReset", "secondFactor"]);
     expect(body.methods.oidc).toBe(true);
     const text = JSON.stringify(body);
     for (const leak of ["idp.example", "orbit-client-id", "placeholder-secret", "://"]) {
@@ -192,5 +196,129 @@ describe("GET /api/auth/availability", () => {
     expect(text).not.toContain("a".repeat(24));
     expect(text).not.toContain("b".repeat(24));
     expect(text).not.toContain("mismatch");
+  });
+});
+
+
+/*
+ * #2172, ADR-0055 section 7 ("No outgoing mail") and build step 7. The door
+ * offers "forgot your password?" only when `methods.passwordReset` is true:
+ * mail is configured and local accounts are on. It is its own field, apart
+ * from `secondFactor`, because #1675 will let the two differ. It describes the
+ * instance, never the caller, and a read that fails answers false, in the
+ * direction every other field here fails in.
+ *
+ * "Local accounts are on" means `methods.localAccounts` is true: some account
+ * has a password (ADR-0055 section 7). So passwordReset is mail ready AND
+ * localAccounts, and false if either read fails.
+ */
+describe("GET /api/auth/availability: methods.passwordReset (#2172)", () => {
+  beforeEach(() => {
+    vi.resetModules();
+    mocks.getAuthConfig.mockReset();
+    mocks.getAuthConfig.mockReturnValue({ oidc: null });
+    mocks.readPublicContactAddress.mockReset();
+    mocks.readPublicContactAddress.mockResolvedValue(null);
+    mocks.getBootPhase.mockReset();
+    mocks.getBootPhase.mockReturnValue("running");
+    mocks.hasAnyLocalCredential.mockReset();
+    mocks.hasAnyLocalCredential.mockResolvedValue(true);
+    mocks.secondFactorConfigured.mockReset();
+    mocks.secondFactorConfigured.mockReturnValue(false);
+    mocks.outgoingMailReady.mockReset();
+    mocks.outgoingMailReady.mockResolvedValue(true);
+    mocks.getKeyState.mockReset();
+    mocks.getKeyState.mockReturnValue({ verdict: "usable", heldKeyId: "a".repeat(24) });
+  });
+
+  async function answer(...asks) {
+    const { GET } = await import("../../src/server/http/routes/auth/availability.ts");
+    const response = await GET(...asks);
+    return { status: response.status, body: await response.json() };
+  }
+
+  it("is true when mail is configured and there are local accounts", async () => {
+    expect((await answer()).body.methods.passwordReset).toBe(true);
+  });
+
+  it("is false when mail is not configured", async () => {
+    mocks.outgoingMailReady.mockResolvedValue(false);
+
+    expect((await answer()).body.methods.passwordReset).toBe(false);
+  });
+
+  it("is false, and nothing else changes, when the check behind it throws", async () => {
+    const working = (await answer()).body;
+    mocks.outgoingMailReady.mockRejectedValue(new Error("database away"));
+
+    const failing = await answer();
+
+    expect(failing.status).toBe(200);
+    expect(failing.body.methods.passwordReset).toBe(false);
+    expect(working.methods.passwordReset).toBe(true);
+    expect({ ...failing.body, methods: { ...failing.body.methods, passwordReset: true } }).toEqual(working);
+  });
+
+  it("is false when mail is ready but no account has a password", async () => {
+    mocks.hasAnyLocalCredential.mockResolvedValue(false);
+
+    const { status, body } = await answer();
+
+    expect(status).toBe(200);
+    expect(body.methods).toMatchObject({ localAccounts: false, passwordReset: false });
+  });
+
+  it("is false, and nothing else changes, when the localAccounts read throws while mail is ready", async () => {
+    const working = (await answer()).body;
+    mocks.hasAnyLocalCredential.mockRejectedValue(new Error("database away"));
+
+    const failing = await answer();
+
+    expect(failing.status).toBe(200);
+    expect(failing.body.methods).toMatchObject({ localAccounts: false, passwordReset: false });
+    expect({ ...failing.body, methods: { ...failing.body.methods, localAccounts: true, passwordReset: true } }).toEqual(working);
+  });
+
+  it("is false when the check throws without a promise too", async () => {
+    mocks.outgoingMailReady.mockImplementation(() => { throw new Error("unreadable"); });
+
+    const failing = await answer();
+
+    expect(failing.status).toBe(200);
+    expect(failing.body.methods.passwordReset).toBe(false);
+  });
+
+  it("keeps secondFactor's own meaning: the two fields move apart", async () => {
+    mocks.secondFactorConfigured.mockReturnValue(true);
+    mocks.outgoingMailReady.mockResolvedValue(false);
+    expect((await answer()).body.methods).toMatchObject({ secondFactor: true, passwordReset: false });
+
+    mocks.secondFactorConfigured.mockReturnValue(false);
+    mocks.outgoingMailReady.mockResolvedValue(true);
+    expect((await answer()).body.methods).toMatchObject({ secondFactor: false, passwordReset: true });
+
+    mocks.secondFactorConfigured.mockReturnValue(true);
+    expect((await answer()).body.methods).toMatchObject({ secondFactor: true, passwordReset: true });
+  });
+
+  it("does not change when secondFactor's own read throws, and the other way round", async () => {
+    mocks.secondFactorConfigured.mockImplementation(() => { throw new Error("unreadable"); });
+    expect((await answer()).body.methods).toMatchObject({ secondFactor: false, passwordReset: true });
+  });
+
+  it("describes the instance, never the caller: any address, cookie or query gives the same answer", async () => {
+    const plain = await answer();
+    const asked = await answer({
+      request: new Request("https://orbit.example/api/auth/availability?email=someone%40example.org&userId=1", {
+        headers: { cookie: "orbit_session=a-session-of-somebody; other=1", "x-forwarded-for": "192.0.2.7" },
+      }),
+      url: new URL("https://orbit.example/api/auth/availability?email=someone%40example.org"),
+      cookies: { get: () => "a-session-of-somebody" },
+      locals: { user: { id: "somebody" } },
+    });
+
+    expect(asked).toEqual(plain);
+    /* Nothing the caller sent reached the check: it is asked with no argument at all. */
+    for (const call of mocks.outgoingMailReady.mock.calls) expect(call.filter((argument) => argument !== undefined)).toEqual([]);
   });
 });

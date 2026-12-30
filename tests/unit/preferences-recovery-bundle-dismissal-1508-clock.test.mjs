@@ -219,28 +219,47 @@ describe("PUT /api/preferences: the server's clock bounds a dismissal (#1508)", 
     expect(await answered(response)).toBe(STORED);
   });
 
-  it("stores the incoming time as sent when it is later than the stored one and not in the future", async () => {
+  /* #1990 (W-S1): the server decides by comparison. A time later than the stored one, or any time with none stored, is a new
+     dismissal and is stored as the server's time at the request, not the browser's; an equal or older time leaves the stored value. */
+  it("stores the server's time, not the browser's, when the incoming time is later than the stored one", async () => {
     const db = stubDatabase(STORED);
     const response = await put(whole({ recoveryBundleWarningDismissedAt: NEWER }));
     expect(response.status).toBe(200);
-    expect(db.storedAt()).toBe(NEWER);
-    expect(await answered(response)).toBe(NEWER);
+    expect(db.storedAt()).toBe(NOW);
+    expect(await answered(response)).toBe(NOW);
   });
 
-  it("stores a past time as sent when nothing is stored yet", async () => {
+  it("nothing stored, a body time five minutes in the past: stored at the server's time, at or after the request's start", async () => {
     const db = stubDatabase();
-    const response = await put(whole({ recoveryBundleWarningDismissedAt: OLDER }));
-    expect(db.storedAt()).toBe(OLDER);
-    expect(await answered(response)).toBe(OLDER);
+    const fiveMinutesBefore = new Date(Date.parse(NOW) - 5 * 60_000).toISOString();
+    const response = await put(whole({ recoveryBundleWarningDismissedAt: fiveMinutesBefore }));
+    expect(Date.parse(/** @type {string} */ (db.storedAt()))).toBeGreaterThanOrEqual(Date.parse(NOW));
+    expect(db.storedAt()).toBe(NOW);
+    expect(await answered(response)).toBe(NOW);
   });
 
-  it("keeps the newest of two devices' dismissals whichever arrives last", async () => {
+  it("a theme change that echoes the stored time leaves the stored time where it was, with the clock later", async () => {
+    const db = stubDatabase(STORED);
+    const response = await put(whole({ theme: "dawn", recoveryBundleWarningDismissedAt: STORED }));
+    expect(response.status).toBe(200);
+    expect(db.storedAt()).toBe(STORED);
+    expect(await answered(response)).toBe(STORED);
+  });
+
+  it("a body time older than the stored one leaves the stored time, whatever else changes", async () => {
+    const db = stubDatabase(STORED);
+    const response = await put(whole({ theme: "dawn", recoveryBundleWarningDismissedAt: OLDER }));
+    expect(db.storedAt()).toBe(STORED);
+    expect(await answered(response)).toBe(STORED);
+  });
+
+  it("two devices: the later dismissal is stored as the server's time, and an older one arriving after does not move it", async () => {
     const db = stubDatabase();
     const first = await put(whole({ recoveryBundleWarningDismissedAt: NEWER }));
-    expect(await answered(first)).toBe(NEWER);
+    expect(await answered(first)).toBe(NOW);
     const second = await put(whole({ recoveryBundleWarningDismissedAt: OLDER }));
-    expect(db.storedAt()).toBe(NEWER);
-    expect(await answered(second)).toBe(NEWER);
+    expect(db.storedAt()).toBe(NOW);
+    expect(await answered(second)).toBe(NOW);
   });
 
   it("never lets a later save with a wild clock outlast the moment the server received it", async () => {
@@ -256,7 +275,7 @@ describe("PUT /api/preferences: the server's clock bounds a dismissal (#1508)", 
     /* the stand-in throws if the conflict update carries a bare Date in an SQL expression, as the driver does */
     const response = await put(whole({ recoveryBundleWarningDismissedAt: NEWER }));
     expect(response.status, "the write the driver would refuse is a 500 here").toBe(200);
-    expect(db.storedAt()).toBe(NEWER);
+    expect(db.storedAt()).toBe(NOW);
   });
 
   it("leaves the stored time as it is when the request leaves the field out, and does not empty it", async () => {

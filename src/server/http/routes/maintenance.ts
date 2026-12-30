@@ -40,11 +40,13 @@ async function contactAddressOrNull(): Promise<string | null> {
  * field named, so nothing else of the administrator's state can cross
  * (ADR-0013 decision 8). The engine stores entries oldest first.
  */
-function publicWindow({ openWindow, expectedEndAt }: MaintenanceState) {
+function publicWindow({ active, openWindow, expectedEndAt, scheduledWindows }: MaintenanceState) {
+  /* In effect but not active means a due window nothing has opened yet: the first listed, the one the page gates read. */
+  const end = openWindow?.expectedEndAt ?? (active ? expectedEndAt : scheduledWindows[0]?.expectedEndAt);
   return {
     entries: (openWindow?.updates ?? [])
       .map(({ id, kind, body, publishedAt }) => ({ id, kind, body, publishedAt: publishedAt.toISOString() }))
       .reverse(),
-    expectedEndAt: (openWindow?.expectedEndAt ?? expectedEndAt)?.toISOString() ?? null,
+    expectedEndAt: end?.toISOString() ?? null,
   };
 }

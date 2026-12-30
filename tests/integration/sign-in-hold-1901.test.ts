@@ -510,30 +510,33 @@ describe("a lost pending answer is re-issued from the spent approval (#1901 ruli
   });
 });
 
-/* #1943 SEC-H1: a spent approval that minted a session never becomes a hold on
-   replay. The race: a "This wasn't me" press on another pending sign-in of the
-   same account takes its moment, then waits (here, on the credential's row
-   lock, which a test transaction holds); meanwhile the approved tab collects
-   and is minted a session, because the mark is not committed yet; then the
-   mark commits, stamped BEFORE the spend. A replay of the approved claim must
-   still answer `unknown`, never the change-password hold. Written from the
-   finding alone, against the real routes and a real row lock. */
+/* #1943 SEC-H1. A spent approval that minted a session never becomes a hold on
+   replay. Collecting an approval and minting its session both take the
+   account's lock, and a refusal holds that same lock from before it stamps the
+   mark until it commits. So a collect can no longer be minted a session while a
+   refusal of another sign-in is under way: it waits, and then finds the mark.
+   (a) holds that overlap, against a real row lock and the real routes. (b) keeps
+   the replay rule on its own: a spend that minted a session answers `unknown`,
+   even when the mark is stamped before the spend (a clock stepped back). */
 describe("a spent approval that minted a session never turns into a hold on replay (#1943 SEC-H1)", () => {
-  async function waitForALockWait(): Promise<void> {
-    await until("the refusal waits on the credential's row lock", async () => {
-      const rows = await getDb().execute<{ n: number }>(sql`select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`);
-      return Number(rows[0]!.n) > 0;
-    });
+  /** Waiters of this database, by kind: a lock on a row, and an advisory lock. */
+  async function lockWaiters(): Promise<{ onRow: number; advisory: number }> {
+    const rows = await getDb().execute<{ on_row: number; advisory: number }>(sql`
+      select
+        (count(*) filter (where wait_event in ('transactionid', 'tuple')))::int as on_row,
+        (count(*) filter (where wait_event = 'advisory'))::int as advisory
+      from pg_stat_activity
+      where datname = current_database() and wait_event_type = 'Lock'`);
+    return { onRow: Number(rows[0]!.on_row), advisory: Number(rows[0]!.advisory) };
   }
 
-  it("a mark stamped before the mint and committed after it: the replay is unknown, with no hold", async () => {
-    const account = await seedAccount("mark-straddles-mint");
+  it("a collect that meets a refusal under way waits for it, and is held to change the password", async () => {
+    const account = await seedAccount("collect-meets-refusal");
 
-    // The tab that will be approved and minted.
+    // Two pending sign-ins of the account: the first is approved, the second is refused.
     const approvedTab = await typePassword(account.email);
     expect(approvedTab.status).toBe(200);
     const approvedToken = mailedToken();
-    // A second pending sign-in for the same account, which somebody refuses.
     const refusedTab = await typePassword(account.email);
     expect(refusedTab.status).toBe(200);
     const refusedToken = mailedToken();
@@ -552,28 +555,47 @@ describe("a spent approval that minted a session never turns into a hold on repl
     await lockTaken;
 
     let refusal: Promise<Response> | undefined;
+    let collecting: Promise<Response> | undefined;
     try {
       refusal = press(refusedToken, "denied");
-      await waitForALockWait();
-      // The refusal has taken its moment and is waiting; the approved tab collects now.
-      const collected = await collectWith(claimOf(approvedTab));
-      expect(await collected.clone().json(), "the approved tab was not minted, so the race was not staged").toEqual({ state: "approved", authenticated: true });
-      expect(sessionCookieOf(collected)).toBeDefined();
+      await until("the refusal waits on the credential's row", async () => (await lockWaiters()).onRow >= 1);
+      collecting = collectWith(claimOf(approvedTab));
+      await until("the collect waits on the account's advisory lock", async () => (await lockWaiters()).advisory >= 1);
     } finally {
       release();
       await holder;
+      await Promise.allSettled([refusal, collecting]);
     }
+
     expect(await (await refusal!).json()).toEqual({ recorded: true, decision: "denied" });
+    expect(await markOf(account.id), "the refusal did not mark the account").not.toBeNull();
+    // A marked password's answer: the hold, never a session.
+    await expectForced(await collecting!, account.id);
+  });
+
+  it("a mark stamped before the spend still leaves the replay unknown, with no hold", async () => {
+    const account = await seedAccount("mark-before-the-spend");
+    const typed = await typePassword(account.email);
+    expect(typed.status).toBe(200);
+    expect((await press(mailedToken(), "approved")).status).toBe(200);
+    const claim = claimOf(typed);
+
+    const collected = await collectWith(claim);
+    expect(await collected.clone().json(), "the approved tab was not minted").toEqual({ state: "approved", authenticated: true });
+    expect(sessionCookieOf(collected)).toBeDefined();
 
     const [spent] = await getDb().select({ consumedAt: signInApprovals.consumedAt })
       .from(signInApprovals).where(eq(signInApprovals.outcome, "approved"));
-    const mark = await markOf(account.id);
-    expect(mark, "the refusal did not mark the account").not.toBeNull();
     expect(spent?.consumedAt, "the approved sign-in is not spent").toBeTruthy();
-    expect(mark!.getTime(), "the mark was not stamped before the spend, so this is not the SEC-H1 race")
-      .toBeLessThanOrEqual(spent!.consumedAt!.getTime());
+    // A clock stepped back is how a mark could still end up at or before a spend.
+    await getDb().update(localCredentials)
+      .set({ passwordChangeRequiredAt: new Date(spent!.consumedAt!.getTime() - 1) })
+      .where(eq(localCredentials.userId, account.id));
+    const mark = await markOf(account.id);
+    expect(mark, "the account is not marked").not.toBeNull();
+    expect(mark!.getTime(), "the mark is not at or before the spend").toBeLessThanOrEqual(spent!.consumedAt!.getTime());
 
-    const replay = await collectWith(claimOf(approvedTab));
+    const replay = await collectWith(claim);
     expect(await replay.clone().json(), "a spent approval that minted a session became a change-password hold").toEqual({ state: "unknown" });
     expect(readSetCookie(replay, passwordChangeCookieName(getAuthConfig()))?.value ?? "").toBe("");
   });

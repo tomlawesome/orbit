@@ -58,7 +58,7 @@ export const POST = api(
 
     const passwordHash = await hashNewPassword(password);
 
-    await completePasswordRenewal(hold.userId, hold.requiredAt, passwordHash, password);
+    const { credentialVersion } = await completePasswordRenewal(hold.userId, hold.requiredAt, passwordHash, password);
 
     /* Saved. The hold stays until a session exists (#1901 ruling 1): a mint
        that fails leaves this browser either a fresh hold or a plain "sign in
@@ -67,7 +67,7 @@ export const POST = api(
     await deleteSessionToken(event.cookies.get(sessionCookieName(config)));
     let session;
     try {
-      session = await createSession(hold.userId, config, event.request.headers.get("user-agent"));
+      session = await createSession(hold.userId, config, event.request.headers.get("user-agent"), { credentialVersion });
     } catch (error) {
       if (error instanceof PasswordChangeRequiredError) {
         /* A refusal re-marked the account between the save and the mint.
@@ -76,7 +76,8 @@ export const POST = api(
         const fresh = await issuePasswordChangeHold(event.cookies, error, config, hold.lapsesAt);
         return answer({ saved: true, state: "password_change_required", refusedAt: fresh.refusedAt });
       }
-      /* Anything else: the password is saved, the reader signs in with it.
+      /* Anything else, another password saved since included: the reader
+         signs in with the password the account has.
          Nothing about the failure is told. */
       clearPasswordChangeCookie(event.cookies, config);
       return answer({ saved: true, state: "sign_in_again" });

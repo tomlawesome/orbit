@@ -12,10 +12,14 @@ import { read } from "@/server/http/wrap";
  * check runs first inside the handler, and `getAdministratorHealth()` never
  * throws — a down sidecar is a row, not a failed request. The administrator
  * check can throw on a database fault, which `read()` answers as an error.
+ *
+ * The administrator's own request is looked at before the answer is built, so
+ * `addressLimits` tells of the way this very request took (ADR-0054 section 7).
  */
 export const GET = read(
-  async (_event, session) => {
+  async (event, session) => {
     await requireInstanceAdministrator(session.user.id);
+    event.addressLimitKey();
     return json(
       { health: await getAdministratorHealth() },
       { headers: { "cache-control": "no-store" } },

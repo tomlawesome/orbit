@@ -5,12 +5,13 @@ import { auditLog, externalIdentities, memberships, sessions, users } from "@/db
 import { AuthError } from "@/lib/auth/errors";
 import { getAuthConfig } from "@/lib/env";
 import { createSession } from "@/lib/auth/session";
+import { ACCOUNT_LIFECYCLE_LOCK_KEY } from "@/lib/auth/authority-locks";
 import { provisionIdentity } from "@/lib/auth/provision";
 import { setInstanceAdministrator, setInstanceUserDisabled } from "@/server/admin-repository";
 import { transferHouseholdOwnership } from "@/server/workspace-repository";
 import { expectApiError } from "./support/auth";
 import { until } from "../../scripts/test-wait.mjs";
-import { deferred } from "./support/concurrency";
+import { deferred, waitForAdvisoryLockWaiters } from "./support/concurrency";
 import {
   cleanupIntegrationEnvironment,
   createIntegrationFixture,
@@ -252,4 +253,73 @@ describe("account disable, session and ownership invariants", () => {
       await lock;
     }
   });
+});
+
+describe("a provider sign-in that waits for the account lock (#2151 API-R9)", () => {
+  /** Holds the account lock in a transaction of the test's own, runs `whileHeld` in it, and lets go. */
+  async function signInBehindTheLock(
+    memberId: string,
+    sameIdentity: { issuer: string; subject: string },
+    whileHeld: (transaction: Parameters<Parameters<ReturnType<typeof getDb>["transaction"]>[0]>[0]) => Promise<void>,
+  ) {
+    const locked = deferred<void>();
+    const gate = deferred<void>();
+    const holder = getDb().transaction(async (transaction) => {
+      await transaction.execute(sql`select pg_advisory_xact_lock(hashtextextended(${ACCOUNT_LIFECYCLE_LOCK_KEY}, 0))`);
+      locked.resolve();
+      await gate.promise;
+      await whileHeld(transaction);
+    });
+    holder.catch(() => locked.resolve());
+    await locked.promise;
+    const signIn = provisionIdentity({
+      ...sameIdentity,
+      email: "changed-by-sign-in@example.test",
+      emailVerified: false,
+      displayName: "Changed by the sign-in",
+      avatarUrl: "https://example.test/avatar.png",
+    });
+    const outcome = signIn.then((user) => ({ user, error: null as unknown }), (error: unknown) => ({ user: null, error }));
+    await waitForAdvisoryLockWaiters(1);
+    gate.resolve();
+    await holder;
+    return { outcome, memberId };
+  }
+
+  async function profile(userId: string) {
+    const [row] = await getDb().select({ displayName: users.displayName, avatarUrl: users.avatarUrl, emailEnc: users.emailEnc, updatedAt: users.updatedAt })
+      .from(users).where(eq(users.id, userId));
+    return row;
+  }
+
+  it("is refused, and changes nothing on the account, when its link was removed while it waited", async () => {
+    const fixture = await createIntegrationFixture("provider-sign-in-link-removed");
+    const memberId = fixture.users.member.id;
+    const [link] = await getDb().select().from(externalIdentities).where(eq(externalIdentities.userId, memberId));
+    const before = await profile(memberId);
+    const usersBefore = await getDb().select({ id: users.id }).from(users);
+
+    const { outcome } = await signInBehindTheLock(memberId, { issuer: link.issuer, subject: link.subject }, async (transaction) => {
+      await transaction.delete(externalIdentities).where(eq(externalIdentities.id, link.id));
+    });
+
+    const settled = await outcome;
+    expect(settled.error).toBeInstanceOf(AuthError);
+    expect(await profile(memberId)).toEqual(before);
+    expect(await getDb().select({ id: users.id }).from(users)).toHaveLength(usersBefore.length);
+    expect(await getDb().select().from(externalIdentities).where(eq(externalIdentities.userId, memberId))).toEqual([]);
+  }, 120_000);
+
+  it("completes, and records the sign-in, when its link is still there once it holds the lock", async () => {
+    const fixture = await createIntegrationFixture("provider-sign-in-link-kept");
+    const memberId = fixture.users.member.id;
+    const [link] = await getDb().select().from(externalIdentities).where(eq(externalIdentities.userId, memberId));
+
+    const { outcome } = await signInBehindTheLock(memberId, { issuer: link.issuer, subject: link.subject }, async () => undefined);
+
+    const settled = await outcome;
+    expect(settled.error).toBeNull();
+    expect(settled.user).toMatchObject({ id: memberId, displayName: "Changed by the sign-in" });
+    expect((await profile(memberId)).displayName).toBe("Changed by the sign-in");
+  }, 120_000);
 });

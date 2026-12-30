@@ -11,10 +11,11 @@ import { getAuthConfig } from "@/lib/env";
 import { invitationSendErrors } from "@/server/invitations/send";
 import { setUserAddress } from "@/server/local-credentials/address";
 import { requireInstanceMetadataWriter } from "@/server/metadata/fields";
+import { setPassword } from "@/server/local-credentials";
 import { createLocalUserAndSendSetupLink, sendSetupLink } from "@/server/local-credentials/setup-mail";
 import { collectSignInApproval, startSignInApproval } from "@/server/sign-in-approvals";
 import type { SmtpNotification } from "@/server/notification-worker";
-import { ORIGIN } from "./support/auth";
+import { credentialVersionOf, ORIGIN, storePassword } from "./support/auth";
 import { useCheapPasswordHashing } from "./support/cheap-password-hashing";
 import { deferred } from "./support/concurrency";
 import {
@@ -637,6 +638,8 @@ describe("PUT /api/admin/users/{userId}/email: racing what goes to the address",
   it("finding 2: a sign-in approval opened while the change is in flight is mailed to the new address, never the old", async () => {
     const admin = await adminWithPassword();
     const target = await localTarget("race-approval-old@example.invalid");
+    await storePassword(target.id);
+    const credentialVersion = await credentialVersionOf(target.id);
 
     /* Park the change at its last write (the audit row), after it has
        retired every approval it can see and while it holds its locks. */
@@ -648,6 +651,7 @@ describe("PUT /api/admin/users/{userId}/email: racing what goes to the address",
 
     const mailedTo: string[] = [];
     const approval = startSignInApproval(target.id, { userAgent: null, clientAddress: null }, {
+      credentialVersion,
       mailer: { async sendEmail(notification: SmtpNotification) { mailedTo.push(notification.to); } },
     });
     /* It must wait for the change rather than read the old address and
@@ -704,5 +708,141 @@ describe("PUT /api/admin/users/{userId}/email: racing what goes to the address",
     const [row] = await getDb().select().from(signInApprovals).where(eq(signInApprovals.id, approval.id));
     expect(row.consumedAt).not.toBeNull();
     expect(await collectSignInApproval(claim)).toEqual({ state: "unknown" });
+  }, 120_000);
+});
+
+/**
+ * A LINK MAILED WHILE THE PASSWORD CHANGES (#2172, ADR-0055 section 5): the
+ * password twin of the address race above. The stand-in mailer changes the
+ * password while it "sends", so the change lands between the read and the
+ * store. The link must not be stored, and the mailed token must not work.
+ */
+describe("sendSetupLink: the password changes while the link is in flight (#2172)", () => {
+  const PASSWORD_MESSAGE_CODE = { code: "password_changed", status: 409 };
+
+  async function liveLinks(userId: string) {
+    return getDb().select({ id: credentialSetupTokens.id }).from(credentialSetupTokens)
+      .where(and(
+        eq(credentialSetupTokens.userId, userId),
+        isNull(credentialSetupTokens.consumedAt),
+        gt(credentialSetupTokens.expiresAt, new Date()),
+      ));
+  }
+
+  async function auditCount(userId: string, action: string): Promise<number> {
+    const rows = await getDb().select({ id: auditLog.id }).from(auditLog)
+      .where(and(eq(auditLog.entityId, userId), eq(auditLog.action, action)));
+    return rows.length;
+  }
+
+  /** A mailer that keeps the link it was given and runs `during` while it "sends". */
+  function mailerThat(during: () => Promise<void>, mailed: { token?: string }) {
+    return {
+      async sendEmail(notification: SmtpNotification) {
+        const link = /https?:\/\/\S*\/setup\/(\S+)/u.exec(notification.text ?? "");
+        mailed.token = link ? decodeURIComponent(link[1]) : undefined;
+        await during();
+      },
+    };
+  }
+
+  const changePassword = (admin: string, userId: string) => async () => {
+    await setPassword(userId, await hashPassword("a-password-set-mid-send"), admin);
+  };
+
+  it("an unchanged password: the link is stored live and works", async () => {
+    const admin = await adminWithPassword();
+    const target = await localTarget("pw-race-unchanged@example.invalid");
+    await getDb().insert(localCredentials).values({ userId: target.id, passwordHash: await hashPassword("an-older-password") });
+    const mailed: { token?: string } = {};
+
+    const delivery = await sendSetupLink(admin.userId, target.id, { mailer: mailerThat(async () => {}, mailed) });
+
+    expect(delivery.sendError).toBeNull();
+    expect(await liveLinks(target.id)).toHaveLength(1);
+    expect((await redeem(mailed.token!)).status).toBe(200);
+  }, 120_000);
+
+  it("a password changed during the send: 409 password_changed, no live link, the mailed token is refused", async () => {
+    const admin = await adminWithPassword();
+    const target = await localTarget("pw-race-changed@example.invalid");
+    await getDb().insert(localCredentials).values({ userId: target.id, passwordHash: await hashPassword("an-older-password") });
+    const mailed: { token?: string } = {};
+    const issuedBefore = await auditCount(target.id, "setup_link_issued");
+
+    const sending = sendSetupLink(admin.userId, target.id, {
+      mailer: mailerThat(changePassword(admin.userId, target.id), mailed),
+    });
+
+    await expect(sending).rejects.toMatchObject(PASSWORD_MESSAGE_CODE);
+    expect(await liveLinks(target.id)).toEqual([]);
+    expect(await auditCount(target.id, "setup_link_issued")).toBe(issuedBefore);
+    const refused = await redeem(mailed.token!);
+    expect(refused.status).toBe(400);
+    expect(errorCode(refused.body)).toBe("setup_token_invalid");
+  }, 120_000);
+
+  it("a first password set during the send: 409 password_changed, no live link, the mailed token is refused", async () => {
+    const admin = await adminWithPassword();
+    const target = await localTarget("pw-race-first@example.invalid");
+    const mailed: { token?: string } = {};
+
+    const sending = sendSetupLink(admin.userId, target.id, {
+      mailer: mailerThat(changePassword(admin.userId, target.id), mailed),
+    });
+
+    await expect(sending).rejects.toMatchObject(PASSWORD_MESSAGE_CODE);
+    expect(await liveLinks(target.id)).toEqual([]);
+    const refused = await redeem(mailed.token!);
+    expect(refused.status).toBe(400);
+    expect(errorCode(refused.body)).toBe("setup_token_invalid");
+  }, 120_000);
+
+  it("no password before or after: the link is stored live", async () => {
+    const admin = await adminWithPassword();
+    const target = await localTarget("pw-race-none@example.invalid");
+    const mailed: { token?: string } = {};
+
+    const delivery = await sendSetupLink(admin.userId, target.id, { mailer: mailerThat(async () => {}, mailed) });
+
+    expect(delivery.sendError).toBeNull();
+    expect(await liveLinks(target.id)).toHaveLength(1);
+    expect((await redeem(mailed.token!)).status).toBe(200);
+  }, 120_000);
+
+  it("setup_link_sent is still recorded for a mail that went, though the link is refused", async () => {
+    const admin = await adminWithPassword();
+    const target = await localTarget("pw-race-sent-row@example.invalid");
+    await getDb().insert(localCredentials).values({ userId: target.id, passwordHash: await hashPassword("an-older-password") });
+    const sentBefore = await auditCount(target.id, "setup_link_sent");
+
+    await expect(sendSetupLink(admin.userId, target.id, {
+      mailer: mailerThat(changePassword(admin.userId, target.id), {}),
+    })).rejects.toMatchObject(PASSWORD_MESSAGE_CODE);
+
+    expect(await auditCount(target.id, "setup_link_sent")).toBe(sentBefore + 1);
+  }, 120_000);
+
+  it("a failed send with the password changed meanwhile: 409 password_changed, nothing stored", async () => {
+    const admin = await adminWithPassword();
+    const target = await localTarget("pw-race-failed@example.invalid");
+    await getDb().insert(localCredentials).values({ userId: target.id, passwordHash: await hashPassword("an-older-password") });
+    const issuedBefore = await auditCount(target.id, "setup_link_issued");
+    const sentBefore = await auditCount(target.id, "setup_link_sent");
+    const change = changePassword(admin.userId, target.id);
+
+    const sending = sendSetupLink(admin.userId, target.id, {
+      mailer: {
+        async sendEmail() {
+          await change();
+          throw new Error("the mail server refused the message");
+        },
+      },
+    });
+
+    await expect(sending).rejects.toMatchObject(PASSWORD_MESSAGE_CODE);
+    expect(await liveLinks(target.id)).toEqual([]);
+    expect(await auditCount(target.id, "setup_link_issued")).toBe(issuedBefore);
+    expect(await auditCount(target.id, "setup_link_sent")).toBe(sentBefore);
   }, 120_000);
 });

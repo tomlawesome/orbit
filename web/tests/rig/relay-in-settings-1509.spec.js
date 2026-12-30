@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 
 import { readAsAdministrator } from "../fidelity/pocket-states.js";
 import { APP, onPhone, settle } from "./a11y-support.js";
+import { installClock, playFor, playWhile } from "./clock-support.js";
 
 /** @typedef {import("@playwright/test").Page} Page */
 /** @typedef {import("@playwright/test").Locator} Locator */
@@ -102,8 +103,14 @@ async function openSettings(page, scene, { at = "/settings#mail", admin = false,
     return route.fulfill({ json: { relay: served.relay } });
   });
   if (admin) await readAsAdministrator(page, at.split("#")[0].split("?")[0]);
-  await page.goto(`${APP}${at}`, { waitUntil: "load" });
-  await settle(page);
+  /* The page's own clock, paused (clock-support.js): the 4 s arm of rotate
+     (arm.js) runs on page time, so a slow host between two taps cannot relax
+     it. A test that is about the relaxing plays the clock past it. */
+  await installClock(page);
+  await playWhile(page, async () => {
+    await page.goto(`${APP}${at}`, { waitUntil: "load" });
+    await settle(page);
+  });
   return served;
 }
 
@@ -366,6 +373,10 @@ test.describe("leaving the tab and coming back", () => {
     await card.getByRole("tab", { name: "your relay", exact: true }).click();
     const stillArmed = (await button(card, /^(rotate (your relay )?address|tap again to rotate.*)$/iu).getAttribute("aria-label") ?? await button(card, /^(rotate (your relay )?address|tap again to rotate.*)$/iu).innerText()).toLowerCase().includes("tap again");
     await expect(card.getByText(ARMED), "the warning shows only while the button is armed").toHaveCount(stillArmed ? 1 : 0);
+    /* The arm's own 4 s, on the page's clock: past it the button has relaxed and the warning is gone. */
+    await playFor(page, 4_100);
+    await expect(card.getByText(ARMED), "the warning is not left showing once the button has relaxed").toHaveCount(0);
+    await expect(button(card, ROTATE)).toBeVisible();
   });
 });
 
@@ -403,7 +414,8 @@ test.describe("the phone's controls keep the 44px tap floor", () => {
       test.skip(!onPhone(testInfo), "the phone's floor");
       await openSettings(page, scene);
       await expect(page.locator("#p-mail")).toBeVisible();
-      await settle(page);
+      /* The page's clock is paused, so its frames only come when it is moved: let the settle run on a clock that plays. */
+      await playWhile(page, () => settle(page));
       expect(await small(page, "#p-mail")).toEqual([]);
     });
   }
@@ -414,7 +426,9 @@ test.describe("the phone's controls keep the 44px tap floor", () => {
     const card = page.locator("#p-mail");
     await button(card, ROTATE).click();
     await card.getByPlaceholder("another address you send from").fill(POST);
-    await settle(page);
+    /* Armed: the page's clock must not run on to the arm's 4 s while this settles, so it is moved a few frames, not played. */
+    for (let frame = 0; frame < 3; frame += 1) await page.clock.fastForward(16);
+    await page.evaluate(() => Promise.all(document.getAnimations().filter((a) => Number.isFinite(a.effect?.getComputedTiming().endTime ?? Infinity)).map((a) => a.finished.catch(() => {}))));
     expect(await small(page, "#p-mail")).toEqual([]);
   });
 });

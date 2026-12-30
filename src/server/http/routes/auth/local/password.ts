@@ -1,14 +1,20 @@
 import { z } from "zod";
 
 import { setSessionCookie } from "@/lib/auth/cookies";
-import { PasswordChangeRequiredError } from "@/lib/auth/errors";
+import { CredentialSupersededError, PasswordChangeRequiredError } from "@/lib/auth/errors";
 import { authErrorResponse } from "@/lib/auth/http";
 import { issuePasswordChangeHold } from "@/lib/auth/password-change-hold";
 import { assertPasswordBounds, hashNewPassword } from "@/lib/auth/password";
-import { requireRecentAuthentication } from "@/lib/auth/recent-auth";
+import { requireRecentAuthentication, unproven } from "@/lib/auth/recent-auth";
 import { createSession } from "@/lib/auth/session";
 import { getAuthConfig } from "@/lib/env";
-import { assertNotRefusedPassword, hasLocalCredential, setPassword } from "@/server/local-credentials";
+import {
+  assertNotRefusedPassword,
+  hasLocalCredential,
+  recordSupersededSignIn,
+  setPassword,
+  type PasswordChangeOutcome,
+} from "@/server/local-credentials";
 import { json } from "@/server/http/json";
 import { write } from "@/server/http/wrap";
 
@@ -16,6 +22,13 @@ const bodySchema = z.object({
   password: z.string(),
   currentPassword: z.string().optional(),
 });
+
+function changed(outcome: PasswordChangeOutcome): Response {
+  return json(
+    { changed: outcome.replaced, sessionsRevoked: outcome.sessionsRevoked },
+    { headers: { "cache-control": "no-store" } },
+  );
+}
 
 /**
  * Sets or changes the signed-in caller's own password (ADR-0023 §5-§7).
@@ -37,7 +50,7 @@ export const POST = write(async (event, session) => {
   const submitted = bodySchema.parse(await event.request.json());
   const alreadySet = await hasLocalCredential(session.user.id);
 
-  await requireRecentAuthentication(event, session, submitted, alreadySet ? "password_change" : "password_set");
+  const confirmed = await requireRecentAuthentication(event, session, submitted, alreadySet ? "password_change" : "password_set");
 
   assertPasswordBounds(submitted.password);
 
@@ -47,7 +60,18 @@ export const POST = write(async (event, session) => {
 
   const passwordHash = await hashNewPassword(submitted.password);
 
-  const outcome = await setPassword(session.user.id, passwordHash, session.user.id);
+  let outcome;
+  try {
+    outcome = await setPassword(session.user.id, passwordHash, session.user.id, {
+      credentialVersion: confirmed.credentialVersion,
+    });
+  } catch (error) {
+    if (!(error instanceof CredentialSupersededError)) throw error;
+    /* The password that was confirmed has been replaced, so it is a wrong
+       `currentPassword` by now: the same answer, counted the same. */
+    await recordSupersededSignIn(session.user.id);
+    throw unproven();
+  }
 
   if (outcome.replaced) {
     /* Every session this account held, this one included, just died inside
@@ -57,8 +81,13 @@ export const POST = write(async (event, session) => {
     const config = getAuthConfig();
     let reissued;
     try {
-      reissued = await createSession(session.user.id, config, event.request.headers.get("user-agent"));
+      reissued = await createSession(session.user.id, config, event.request.headers.get("user-agent"), {
+        credentialVersion: outcome.credentialVersion,
+      });
     } catch (error) {
+      /* Another password was saved since: this change is reported, and this
+         browser signs in again with whatever the password is now. */
+      if (error instanceof CredentialSupersededError) return changed(outcome);
       /* Saved, but a refusal re-marked the account in between (#1881): no
          session, and the change-password hold instead of a raw 403
          (errors.ts). The change itself stands and is reported. */
@@ -79,8 +108,5 @@ export const POST = write(async (event, session) => {
     setSessionCookie(event.cookies, reissued.token, config);
   }
 
-  return json(
-    { changed: outcome.replaced, sessionsRevoked: outcome.sessionsRevoked },
-    { headers: { "cache-control": "no-store" } },
-  );
+  return changed(outcome);
 }, { errorResponse: authErrorResponse });

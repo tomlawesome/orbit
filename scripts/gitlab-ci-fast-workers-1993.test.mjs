@@ -25,9 +25,11 @@ const chunksCi = readFileSync(new URL("../ci/chunks-jobs.yml", import.meta.url),
 const blocks = jobBlocks(`${gitlabCi}\n${chunksCi}`);
 const fast = blocks.get(".orbit_chunk");
 const chunkVariables = blocks.get("variables");
-// The two chunk kinds that run Vitest workers, and their runner-script anchors.
+// The chunk kinds that run Vitest workers, and their runner-script anchors. A node
+// chunk on the light lane (#1741) has fewer CPUs under the same worker cap.
 const capped = [
   { kind: ".chunk_node", runner: "node_run" },
+  { kind: ".chunk_node_light", runner: "node_run" },
   { kind: ".chunk_docker", runner: "docker_run" },
 ];
 // The lines of a chunk script anchor (`  node_run: &chunk_node_run`) as written.
@@ -125,6 +127,30 @@ function workersValue() {
   return match[1] ?? match[2];
 }
 
+// The cap a job really gets: its own `variables:`, else its `extends:` chain's, else the file's top-level value.
+function capOwn(name) {
+  const block = blocks.get(name);
+  const found = block && section(block, "variables");
+  const line = found?.body.find((l) => /^ {4}CHUNK_TEST_WORKERS:/u.test(l));
+  if (!line) return null;
+  const m = /^ {4}CHUNK_TEST_WORKERS:\s*(?:"(\d+)"|'(\d+)')\s*(?:#.*)?$/u.exec(line);
+  expect(m, `${name}: CHUNK_TEST_WORKERS must be a quoted string of digits; got: ${line.trim()}`).not.toBeNull();
+  return m[1] ?? m[2];
+}
+function chainCap(name, seen = new Set()) {
+  if (seen.has(name) || !blocks.has(name)) return null;
+  seen.add(name);
+  const own = capOwn(name);
+  if (own !== null) return own;
+  for (const parent of [...extendsOf(blocks.get(name))].reverse()) {
+    const inherited = chainCap(parent, seen);
+    if (inherited !== null) return inherited;
+  }
+  return null;
+}
+const effectiveCap = (name) => chainCap(name) ?? workersValue();
+const cappedKinds = [".chunk_node", ".chunk_node_light", ".chunk_docker"];
+
 describe("the node and docker chunks cap their test workers below their lane's CPUs (#1993, #2128)", () => {
   it("the chunk template exists (#1993)", () => {
     expect(fast).toBeDefined();
@@ -132,7 +158,7 @@ describe("the node and docker chunks cap their test workers below their lane's C
     expect(blocks.get(".chunk_docker")).toBeDefined();
   });
 
-  it("sets CHUNK_TEST_WORKERS once, in the chunk file's variables, and nowhere as a literal in a script (#1993)", () => {
+  it("sets CHUNK_TEST_WORKERS in two places only: the chunk file's variables, and `.chunk_node_light`; and nowhere as a literal in a script (#1993, #1741)", () => {
     expect(workerVariableLines()).toHaveLength(1);
     for (const { runner } of capped) {
       const code = runnerLines(runner).filter((line) => !/^\s*#/u.test(line)).join("\n");
@@ -141,25 +167,34 @@ describe("the node and docker chunks cap their test workers below their lane's C
       expect(code, runner).not.toMatch(/ORBIT_TEST_WORKERS=["']?\d/u);
       expect(code, runner).not.toMatch(/CHUNK_TEST_WORKERS=["']?\d/u);
     }
-    // And no chunk job or template sets it again under its own variables.
-    const elsewhere = chunksCi.replace(chunkVariables, "").split("\n").filter((line) => !/^\s*#/u.test(line) && /CHUNK_TEST_WORKERS:/u.test(line));
+    // And no chunk job or template sets it again under its own variables, but the one override of the light lane.
+    const light = blocks.get(".chunk_node_light") ?? "";
+    const isSetting = (line) => !/^\s*#/u.test(line) && /CHUNK_TEST_WORKERS:/u.test(line);
+    const elsewhere = chunksCi.replace(chunkVariables, "").replace(light, "").split("\n").filter(isSetting);
     expect(elsewhere).toEqual([]);
+    expect(light.split("\n").filter(isSetting), ".chunk_node_light sets it exactly once").toHaveLength(1);
   });
 
-  it("the value is a quoted whole number of at least 1 (#1993)", () => {
+  it("the file's value is a quoted whole number of at least 1, and each kind's own cap is too (#1993)", () => {
     expect(Number(workersValue())).toBeGreaterThanOrEqual(1);
+    for (const kind of cappedKinds) expect(Number(effectiveCap(kind)), kind).toBeGreaterThanOrEqual(1);
   });
 
-  for (const { kind } of capped) {
-    it(`the value is strictly below the CPU count of the lane ${kind} runs on (#1993)`, () => {
-      const value = Number(workersValue());
+  for (const kind of cappedKinds) {
+    it(`the cap ${kind} really gets is strictly below the CPU count of the lane it runs on (#1993, #1741)`, () => {
+      const value = Number(effectiveCap(kind));
       const tags = jobLaneTags(kind);
       const cpus = tags.map((tag) => laneCpus(tag));
       // A job needs every tag its runner carries; the smallest lane is the bound.
       const bound = Math.min(...cpus);
-      expect(value, `CHUNK_TEST_WORKERS ${value} must be below ${bound} CPUs (lane ${tags.join(", ")})`).toBeLessThan(bound);
+      expect(value, `${kind}: CHUNK_TEST_WORKERS ${value} must be below ${bound} CPUs (lane ${tags.join(", ")})`).toBeLessThan(bound);
     });
   }
+
+  it("a chunk on the light lane stays below 4 workers: the lane may shrink to 4 CPUs (ai/agent-infra#170)", () => {
+    expect(jobLaneTags(".chunk_node_light")).toEqual(["light"]);
+    expect(Number(effectiveCap(".chunk_node_light"))).toBeLessThan(4);
+  });
 
   it("every Vitest command of a node or docker chunk passes the value on its command line (#1993)", () => {
     for (const { runner } of capped) {

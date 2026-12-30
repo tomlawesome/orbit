@@ -253,7 +253,7 @@ are for people working on Orbit, not for running it.
 
 | Method | Endpoint | Purpose |
 | --- | --- | --- |
-| `GET` | `/api/auth/availability` | Signed-out: whether the instance is claimed, which sign-in methods are offered, and whether password sign-ins are approved by email. Reveals nothing about accounts. |
+| `GET` | `/api/auth/availability` | Signed-out: whether the instance is claimed, which sign-in methods are offered, whether password sign-ins are approved by email, and whether a forgotten password can be reset by mail (mail is set up and some account has a password). Reveals nothing about any one account. |
 | `POST` | `/api/auth/bootstrap/claim` | Verifies the claim code and sets a short-lived claim cookie. |
 | `POST` | `/api/auth/bootstrap/local` | Creates the first administrator with a password, under the claim cookie. |
 | `POST` | `/api/auth/local/login` | Checks email and password. Answers with a pending sign-in (and mails its approval link) unless the instance has no mail relay, in which case it signs the user in directly — except for an account a refused sign-in marked, which is refused with `password_recovery_required` and no session (#1881). |
@@ -269,14 +269,16 @@ are for people working on Orbit, not for running it.
 | `GET` | `/api/release-notes` | Every release this image carries, filtered by the caller's role. Records nothing, unlike `/api/whats-new`. |
 | `GET` | `/api/auth/sign-in-notice` | When a refused sign-in marked the caller's password, or null. A pure read; only a saved password clears the mark. |
 | `GET` | `/api/auth/login?returnTo=/path` | Starts OIDC sign-in and redirects to the provider (`auth_not_configured` when OIDC is off). |
-| `GET` | `/api/auth/callback` | Validates the provider response and completes sign-in, bootstrap, linking, or step-up, depending on what started the transaction. |
+| `GET` | `/api/auth/callback` | Validates the provider response and completes sign-in, bootstrap, linking, or step-up, depending on what started the transaction. A sign-in that brings a different address from the provider also retires the account's pending links and approvals (#2151). |
 | `GET` | `/api/auth/session` | Returns the current user, expiry, household context, and CSRF token. Sets no cookie. |
 | `POST` | `/api/auth/session/landed` | Clears the marker that makes the session answer say the reader has just joined, once the arrival has started the welcome. |
 | `POST` | `/api/auth/logout` | Ends the local session, then redirects to the provider's end-session page with `id_token_hint` when the session came from the provider. |
 | `POST` | `/api/auth/sessions/revoke` | Ends every session the caller holds, including the calling device, and clears its cookie (see [Signing out, plainly](authentication.md#signing-out-plainly)). |
 | `GET` | `/api/auth/methods` | The caller's own sign-in methods: password set/changed, and linked providers. |
 | `POST` | `/api/auth/local/password` | Sets or changes the caller's password, behind recent authentication. |
-| `POST` | `/api/auth/local/setup` | Consumes a setup or recovery token, sets a password, and signs the user in. |
+| `POST` | `/api/auth/local/reset` | Signed out: takes an address whose owner forgot their password and answers 202 for every address, whether or not it has an account. The request then waits in memory: addresses are looked up one at a time, with a limited number of places for each network address, and mail goes out to two accounts at once, each send cut off after a minute. A link is stored before its mail is sent, so one that arrives after a restart works. Administrators are not mailed. |
+| `POST` | `/api/auth/local/setup` | Consumes a setup, recovery or reset token, sets a password, and signs the user in. A reset token is refused for an administrator. When a recovery or reset token replaced a password, the account is told by mail after the answer: tried once, and lost if Orbit stops first. |
+| `POST` | `/api/auth/local/setup/view` | Whether a setup, recovery or reset link still works, with one answer for every reason it may not. Signed out; the token travels in the body, and nothing is written. |
 | `POST` | `/api/auth/link/oidc/start` | Starts linking an OIDC identity to the signed-in account, behind recent authentication. |
 | `POST` | `/api/auth/step-up/start` | Starts a step-up re-challenge with the provider for an OIDC-only user. |
 | `DELETE` | `/api/auth/methods/local`, `/api/auth/methods/oidc/:identityId` | Removes a sign-in method, refused if it is the last one. |
@@ -316,6 +318,16 @@ The first paragraph of the security model stays in
   distinguishable from outside. Failed attempts are backed off per credential
   (five free attempts, then a doubling lockout up to 15 minutes) and the
   counter is a database row, so a restart does not reset it.
+- Wrong passwords are also counted per visitor address, but only behind a proxy
+  named in `ORBIT_TRUSTED_PROXIES` (ADR-0054). Orbit takes the address from
+  `X-Forwarded-For` for a request whose peer is a named proxy, walking the
+  header from the right and skipping named proxies, and it believes nothing in
+  the header from any other peer. The count is a sliding log in memory (5
+  failures in 5 minutes brake an address; the 100th in 24 hours bans it for 24
+  hours), kept for at most 4096 addresses, and the check runs before any
+  account is looked up. An attempt takes a place against its address first, so
+  one address has at most 5 checks under way, and gives it back when the
+  attempt ends. A refusal is the gate's own `429 too_many_attempts`.
 - OIDC sign-in uses random state, nonce, and a 256-bit PKCE verifier. The
   short-lived login transaction is authenticated and encrypted in an
   HTTP-only, same-site cookie.
@@ -325,7 +337,7 @@ The first paragraph of the security model stays in
 - The browser receives a random opaque session credential. Only its SHA-256 hash is stored in PostgreSQL. Setup and recovery tokens are stored the same way: only their SHA-256 hash, never the token itself.
 - Logout deletes the session credential server-side and expires the cookie.
 - State-changing session actions require an exact same-origin request and a session-bound HMAC synchronizer token.
-- Production cookies use `Secure`, `HttpOnly`, `SameSite=Lax`, and the `__Host-`/`__Secure-` prefixes where their path constraints permit.
+- Production cookies use `Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/`, no `Domain` and the `__Host-` prefix: the session, pending sign-in, password-change, provider sign-in, step-up and claim cookies.
 - Every password sign-in is completed by a link emailed to the account
   (ADR-0027). The link and the waiting tab's claim are separate 32-byte
   secrets, stored only as SHA-256 hashes, and each is spent once: the link

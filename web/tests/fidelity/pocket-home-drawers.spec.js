@@ -292,6 +292,8 @@ test("the north star rests in the dial's corner, floats once the dial has scroll
   expect(await flag(), "the wake makes room for a star that is in the sky").toBe(false);
   await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
   await expect(star).toHaveAttribute("data-station", "afloat");
+  /* the station is set as the star starts its 200 ms slide up (p-north-in, NorthStar.svelte): measure where it ends */
+  await finiteMotionDone(page);
   const box = /** @type {{ x: number, y: number, width: number, height: number }} */ (await star.boundingBox());
   expect(Math.round(box.x + box.width)).toBe(390 - 16);
   expect(Math.round(box.y + box.height)).toBe(664 - 20);

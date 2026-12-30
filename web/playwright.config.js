@@ -93,8 +93,15 @@ export default defineConfig({
    * files by accident when a new spec lands in this directory.
    */
   projects: [
-    { name: "fidelity", workers: 1,
-      testIgnore: ["**/launch-timing.spec.js", "**/door-reveal-timing.spec.js", "**/pocket-measure.spec.js", "**/tour-pocket-webkit.spec.js", "**/ring-faults.spec.js", "**/clock-settle.spec.js"] },
+    /* One worker, so a test file is never divided between the three CI chunks
+       (#2163); a failed test retries once in CI, as the rig's do (#1744). The
+       two opt-in files are left out unless their own switch is set: Playwright
+       counts skipped tests when it divides the files, and 771 of the 955 listed
+       tests are always skipped, which would unbalance the chunks. */
+    { name: "fidelity", workers: 1, retries: process.env.CI ? 1 : 0,
+      testIgnore: ["**/launch-timing.spec.js", "**/door-reveal-timing.spec.js", "**/pocket-measure.spec.js", "**/tour-pocket-webkit.spec.js", "**/ring-faults.spec.js", "**/clock-settle.spec.js",
+        ...(process.env.POCKET_SHOTS ? [] : ["**/pocket-review-shots.spec.js"]),
+        ...(process.env.TOUR_CLASH ? [] : ["**/tour-pocket-clash.spec.js"])] },
     { name: "launch-timing", workers: 1, testMatch: "**/launch-timing.spec.js" },
     /* the door's first light, timed (2026-10-06 ruling: button by 2s,
        sunrise by 3.5s): a measurement like launch-timing, so outside the
@@ -125,10 +132,8 @@ export default defineConfig({
     { name: "pocket-measure", workers: 4, fullyParallel: true, timeout: 60_000,
       testMatch: "**/pocket-measure.spec.js" },
     /* `pocket-webkit` (#1174, #1175) is the phone in Safari's engine: the
-       first-run film played through and every mark held at two phone widths
-       (tour-pocket-webkit.spec.js), and the belong card's create drawer
-       (pocket-belong-drawer.spec.js, #1263, which the Chromium `fidelity`
-       run above also takes). Everything else here runs in Chromium, and the pocket
+       first-run film and the other specs its `testMatch` lists. The
+       projects above run in Chromium, and the pocket
        film shipped green through all of it and broke on the owner's iPhone.
        Its own script, `pnpm --filter orbit-web fidelity:webkit`, run by CI's
        `film_webkit` job, beside the WebKit rig (#1615, #1692): WebKit's system libraries are in

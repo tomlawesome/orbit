@@ -6,17 +6,18 @@
 # The chunks run in the child pipeline, whose files this pipeline cannot take
 # through `needs`, or they did not run at all because their inputs did not
 # change. Either way the plan made after `chunks:run` calls each one SKIP and
-# names the green job that did the work, so every blob is fetched from that
-# job, with the job token.
+# names the green job that did the work in the row's `job_id` (a JSON whole
+# number of at least 1), so every blob is fetched from that job, with the job
+# token.
 #
 # The coverage chunks are the jobs in ci/chunks-jobs.yml (generated from the
 # manifest, so there is no list here to drift) with CHUNK_COVERAGE "true";
 # each writes .vitest/blob/<CHUNK_SLUG>.json. A coverage chunk, or any other
-# chunk that extends .chunk_node, that is not green is a failure: merging what
-# is there would measure the floors on part of the suite. The rest (docker,
-# integration) are printed with their decision; `chunks:run` answers for them,
-# except that a `revoked` record is a failure for every chunk: a run of it failed
-# after the pass this pipeline skipped it on.
+# chunk that extends .chunk_node or .chunk_node_light, that is not green is a
+# failure: merging what is there would measure the floors on part of the suite.
+# The rest (docker, integration) are printed with their decision; `chunks:run`
+# answers for them, except that a `revoked` record is a failure for every
+# chunk: a run of it failed after the pass this pipeline skipped it on.
 # A file already in the folder fails too: `--merge-reports` merges every file.
 #
 # All faults are reported, then it exits 1 and takes back what it fetched, so
@@ -80,11 +81,13 @@ verdicts="$(node -e '
     }
     const reason = typeof row.reason === "string" ? row.reason : "no reason given";
     const text = `${name}: ${row.decision} (${reason})`.replace(/[\r\n]+/g, " ");
-    const green = /^green: job ([0-9]+), pipeline [0-9]+, commit [0-9a-f]{12}$/.exec(reason);
-    const held = coverage === "true" || base === ".chunk_node";
-    if (held && !(row.decision === "SKIP" && green)) console.log(`fault ${text}: no green run of this chunk to take the coverage of; rerun its job in this pipeline\x27s child pipeline, then retry fast_coverage`);
+    const held = coverage === "true" || [".chunk_node", ".chunk_node_light"].includes(base);
+    const jobId = row.job_id;
+    const usable = Number.isSafeInteger(jobId) && jobId >= 1;
+    if (held && row.decision === "SKIP" && !usable) console.log(`fault ${name}: its plan row has no usable job_id (a JSON whole number of at least 1) to take the coverage from: ${JSON.stringify(jobId) ?? "missing"}`);
+    else if (held && row.decision !== "SKIP") console.log(`fault ${text}: no green run of this chunk to take the coverage of; rerun its job in this pipeline\x27s child pipeline, then retry fast_coverage`);
     else if (reason === "revoked") console.log(`fault ${text}: a later run of this chunk failed; rerun its job in this pipeline\x27s child pipeline, then retry fast_coverage`);
-    else if (coverage === "true") console.log(`fetch ${green[1]} ${slug} ${name}`);
+    else if (coverage === "true") console.log(`fetch ${jobId} ${slug} ${name}`);
     else console.log(`note ${text}`);
   }
 ' "${plan}" "${chunks}")"
@@ -133,7 +136,7 @@ fetch_blob() {
   fi
   if [[ -n "${why}" ]]; then
     rm -f "${partial}"
-    printf "chunk-coverage-blobs: %s: %s; play that chunk's manual job in this pipeline's child pipeline, then retry fast_coverage\n" "${name}" "${why}" >&2
+    printf "chunk-coverage-blobs: %s: %s; play that chunk's manual job once in this pipeline's child pipeline, then retry fast_coverage\n" "${name}" "${why}" >&2
     return 1
   fi
   mv "${partial}" "${blob}"

@@ -107,7 +107,7 @@ to send. Settings → Sign-in methods says which of the two your instance is.
 the identity and runs its own second factor; Orbit cannot see it and does not
 ask a second time.
 
-**Setup and recovery links are not challenged either — they are the factor.**
+**Setup, recovery and reset links are not challenged either — they are the factor.**
 Opening one sets a password and signs you in with no approval mail, which is
 also the way past a broken mailbox: if approval mail is not reaching somebody,
 an administrator sends them a new setup link (Administration → People → the person's
@@ -121,7 +121,8 @@ marks the password: the next sign-in with it still needs the approval mail,
 and once approved it asks for a new password — different from the old one —
 before it lets you in. Signing in through your identity provider asks the
 same. You have ten minutes on that step. The mark stays until a new password
-is saved, there or through a setup or recovery link; it does not wear off.
+is saved, there or through a setup, recovery or reset link; it does not wear
+off.
 
 If the mail relay has since been turned off, the marked password no longer
 signs in at all, because there is no approval mail left to prove it is you.
@@ -143,6 +144,34 @@ to it; the change is armed and must be confirmed for that reason. The way back
 is another administrator setting the address. The primary administrator's
 address and setup link are theirs alone, so for them it is only the recovery
 link above.
+
+## Resetting a forgotten password
+
+Press **forgot your password?** on the sign-in page and type your email. If
+Orbit can reset that password by email, it sends a link. Opening the link and
+choosing a new password signs you in on that device and signs out every other
+one. Orbit then sends a second mail saying the password was changed.
+
+- **The page never says whether an address is known.** It shows the same
+  message for every address.
+- **A link works once.** The mail says how long it lasts: 20 minutes, or 4
+  hours once an account has been sent three in a day. While one is live,
+  asking again sends nothing, so look for the mail you already have.
+- **It works while your password is locked** after too many wrong tries, and
+  clears the lock.
+- **Outgoing mail must be set up.** Without it the sign-in page says to ask
+  your administrator instead.
+
+Some accounts get no mail, and the page does not say so:
+
+- **Administrators.** Being able to read a mailbox must not be enough to take
+  over an instance. Another administrator can send a new setup link
+  (Administration → People → the person's row → **Send a new setup link**).
+  The primary administrator uses the recovery link made on the server: see
+  [Recovering the primary administrator](administrator-operations.md#recovering-the-primary-administrator).
+  If you are the only person on your Orbit, that is you.
+- **Accounts with no password**, which sign in through an identity provider.
+- **Disabled accounts.**
 
 ## Adding OIDC later
 
@@ -350,6 +379,67 @@ Every household has one owner and zero or more members. Owners add an existing r
 
 Membership and owner checks are repeated by every household-scoped API. Client-side controls are only a convenience and are never treated as authorization.
 
+## Limits on wrong passwords
+
+Two limits slow down somebody who keeps getting passwords wrong, and they work
+on their own. The first is per account: five wrong passwords are free, then
+each further one adds a longer wait, up to 15 minutes. It slows guessing at one
+account from many places. The second is per visitor address. It slows one
+visitor guessing at many accounts, and it keeps one visitor from filling the
+places Orbit has for checking passwords.
+
+**Wrong passwords are not limited by address until you name your proxy.** Orbit sits behind
+a reverse proxy, so every visitor reaches it from the proxy's address. Until
+you set `ORBIT_TRUSTED_PROXIES`, Orbit cannot tell visitors apart, so it counts
+nobody by address and nobody is refused because of somebody else. The account
+limit works either way. To turn the address limits on, see
+[Putting Orbit behind a proxy](administrator-operations.md#putting-orbit-behind-a-proxy).
+
+With a proxy named, the limits by address are:
+
+- **A short wait.** After 5 wrong passwords from one address within 5 minutes,
+  further sign-ins from it are refused until the oldest of the 5 is more than
+  5 minutes old.
+- **A day's ban.** The 100th wrong password from one address within 24 hours
+  starts a ban of 24 hours. Tries made during the ban do not make it longer.
+- **No more than 5 at once.** One address never has more than 5 sign-ins being
+  checked at the same moment, however many it sends.
+- A right password is not counted, and it does not clear the count.
+- An address is a whole IPv4 address, or the first 64 bits (a `/64`) of an IPv6
+  address.
+- A visitor with a private address, such as one on your home network, is
+  neither counted nor refused: many devices can share such an address. A
+  household that shares one public address shares one count, so 5 mistakes
+  between them within 5 minutes make everyone there wait a few minutes.
+- The counts are kept in memory only, and they are never written down. A
+  restart clears them.
+
+**What is limited.** Only password sign-in at the sign-in page. These limits do
+not cover asking for or using a setup or reset link, the claim code, typing a
+password again while signed in, signing in through an identity provider, and
+the approval pages. A person whose address is banned can still get in through
+an identity provider or a reset link. Asking for a reset link has a small limit
+of its own: one address can have only a few requests waiting at once. Until you
+name your proxy, all visitors count as one address there.
+
+**What a refused person sees.** The same answer as when too many passwords are
+being checked at once: `too_many_attempts`, "Too many sign-in attempts; try
+again shortly". There is no waiting time in it, no word about a ban, and
+nothing that depends on the account typed, so a refusal tells nobody whether an
+account exists. While an address is refused, even the right password is
+refused. A refused attempt does not look up the account and does not change any
+account's count.
+
+**What the limit can trust.** Orbit reads the visitor's address from the
+`X-Forwarded-For` header, and only when the request comes from a proxy you
+named. A request from anywhere else cannot make Orbit believe a forwarded
+address. But Orbit believes everything you name, so a device inside a named
+range can put any address in the header. It could use that to avoid the limits,
+to get another address refused for a day, or to show a false address on the
+sign-in approval page. It cannot sign in by it. That is why the setting must
+hold the proxy, or the container network that holds only the proxy and Orbit,
+and never a network with people's devices on it.
+
 ## Security model
 
 In short: Orbit keeps every sign-in secret on the server, never in the
@@ -377,8 +467,9 @@ for readers who want to check it, is in
   instance is already claimed.
 - `credentials_invalid`: the email, password, or account state did not match —
   Orbit does not say which, on purpose.
-- `too_many_attempts`: too many passwords are being checked at once; try again
-  shortly. When confirming an action inside Orbit it can also mean your
+- `too_many_attempts`: too many passwords are being checked at once, or, when a
+  proxy is named, this visitor's address has had too many wrong passwords (see
+  "Limits on wrong passwords"); try again shortly. When confirming an action inside Orbit it can also mean your
   password is locked for up to 15 minutes after repeated wrong tries. A locked
   account signing in gets `credentials_invalid`, like any other failed sign-in.
 - `password_unchanged`: the new password is the one a refused sign-in marked;
@@ -403,8 +494,10 @@ for readers who want to check it, is in
   account.
 - `link_last_method`: refused because it would remove the account's only
   remaining sign-in method.
-- `setup_token_invalid`: the setup or recovery link was already used, has
-  expired, or does not exist — ask the administrator to issue a new one (for the primary administrator, see
+- `setup_token_invalid`: the setup, recovery or reset link was already used,
+  has expired, or no longer applies to the account, for example because its
+  address or password has changed since. Ask for a new one with **forgot your
+  password?** on the sign-in page, or ask the administrator (for the primary administrator, see
   [Recovering the primary administrator](administrator-operations.md#recovering-the-primary-administrator)).
 - `discovery_failed`: compare `OIDC_ISSUER` exactly with the provider discovery document and confirm every advertised endpoint uses HTTPS.
 - `invalid_state`: restart sign-in without reusing a callback URL; also check that the browser host did not change during the flow.

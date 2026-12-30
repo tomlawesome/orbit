@@ -93,6 +93,8 @@ commit does not depend on it succeeding.
 ## Alternatives rejected
 
 - **A public "forgot password" reset**: rejected by ADR-0023 and still is.
+  Superseded by [ADR-0055](0055-reset-a-forgotten-password-by-email.md)
+  (#2172), which adds one for members.
 - **A new email type for this action**: the per-person setup link already does
   the job.
 - **Rolling the removal back when a mail fails**: one unreachable address

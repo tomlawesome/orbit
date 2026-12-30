@@ -66,6 +66,14 @@ export const PARTIAL_ORIGINAL_DIRECTORY = "original.partial";
  */
 export const ORIGINAL_WHOLE_SIGN = "original.whole";
 
+/**
+ * #1990 L9a: the undo's own names in `rollback/`: the copy about to be renamed
+ * onto a live path, and a live folder moved out of its way. Nothing reads them;
+ * one left by a killed undo goes with the staging folder.
+ */
+const UNDO_COPY = "undo.copy";
+const UNDO_REPLACED = "undo.replaced";
+
 export interface BeginOptions {
   /** Test hook (#1988 ruling Q): runs after each managed path is copied, with the count copied so far. */
   afterPathCopied?: (copied: number) => void;
@@ -248,6 +256,26 @@ function flushTree(root: string): void {
   flushPath(root);
 }
 
+/**
+ * Takes the sign off a staging folder's saved copy, flushed, so nothing is
+ * restored from it any more (#1990 L9). Throws when it cannot.
+ */
+function removeSign(stagingDir: string): void {
+  const rollbackDir = join(stagingDir, "rollback");
+  if (!existsAsAnyType(rollbackDir)) return;
+  rmSync(join(rollbackDir, ORIGINAL_WHOLE_SIGN), { force: true });
+  flushPath(rollbackDir);
+}
+
+/**
+ * #1990 L9c: the sign goes first, so a removal cut short never leaves a signed
+ * copy with files missing. A sign that cannot be removed leaves the folder whole.
+ */
+function removeStagingDirectory(stagingDir: string): void {
+  removeSign(stagingDir);
+  rmSync(stagingDir, { recursive: true, force: true });
+}
+
 /** mkdir -p below `root`, handing each directory it creates to the host operator. */
 function makeParentDirectories(root: string, directory: string): void {
   if (directory === root || existsAsAnyType(directory)) return;
@@ -335,7 +363,7 @@ export class InstallTransaction {
       // behind, it would read as an interrupted copy.
       if (stagingDir !== undefined) {
         try {
-          rmSync(stagingDir, { recursive: true, force: true });
+          removeStagingDirectory(stagingDir);
         } catch {
           /* the refusal below still names the cause */
         }
@@ -560,10 +588,77 @@ export class InstallTransaction {
   }
 
   /**
+   * #1990 L9a/L9b: copy, flush, atomic rename. `saved` is copied beside
+   * rollback/original and the copy renamed onto `live`, so the signed copy
+   * keeps every path until the staging folder goes. When it cannot be copied
+   * (a full disk) `saved` itself is moved, once the sign is off. A file is
+   * replaced by the one rename; a folder cannot be, so the live one is moved
+   * aside first. A run killed between those two renames leaves `live` missing,
+   * with the ready copy in rollback/. Returns why it failed, if it did.
+   */
+  private putBack(saved: string, live: string): "remove-failed" | "restore-failed" | undefined {
+    const copy = join(this.rollbackDir, UNDO_COPY);
+    const replaced = join(this.rollbackDir, UNDO_REPLACED);
+    const clear = (path: string): void => {
+      try {
+        removeTargetPath(path);
+      } catch {
+        /* it goes with the staging folder */
+      }
+    };
+
+    let ready = copy;
+    try {
+      removeTargetPath(copy);
+      copyPreservingMode(saved, copy);
+      if (isRealNonSymlinkDirectory(copy)) flushTree(copy);
+      else flushPath(copy);
+      flushPath(this.rollbackDir);
+    } catch {
+      clear(copy);
+      try {
+        removeSign(this.stagingDir);
+      } catch {
+        return "restore-failed";
+      }
+      // Already moved by an earlier undo of this run: the live path stays.
+      if (!existsAsAnyType(saved)) return "restore-failed";
+      ready = saved;
+    }
+
+    const moveAside = existsAsAnyType(live) && (isRealNonSymlinkDirectory(live) || isRealNonSymlinkDirectory(ready));
+    if (moveAside) {
+      try {
+        removeTargetPath(replaced);
+        renameSync(live, replaced);
+      } catch {
+        clear(copy);
+        return "remove-failed";
+      }
+    }
+    try {
+      renameSync(ready, live);
+      flushPath(dirname(live));
+    } catch {
+      if (moveAside && !existsAsAnyType(live)) {
+        try {
+          renameSync(replaced, live);
+        } catch {
+          /* it stays in rollback/ */
+        }
+      }
+      clear(copy);
+      return "restore-failed";
+    }
+    clear(replaced);
+    return undefined;
+  }
+
+  /**
    * rollback_transaction (install.sh:318-386): remove paths that did not
    * exist before the transaction (reverse order, refusing to follow a
-   * symlinked parent — #8), restore every backed-up path with a
-   * same-filesystem rename (forward order — #9), then remove only the
+   * symlinked parent — #8), put every backed-up path back from a copy of the
+   * saved one, by a same-filesystem rename (forward order — #9), then remove only the
    * directories this invocation created, and only if now empty (#10).
    * Never throws; failures are reported so the caller can decide whether to
    * preserve staging evidence, mirroring cleanup()'s own handling.
@@ -594,18 +689,8 @@ export class InstallTransaction {
         failures.push({ path: managed.path, reason: "unsafe-parent" });
         continue;
       }
-      const backupPath = join(this.originalDir, managed.path);
-      try {
-        removeTargetPath(absolute);
-      } catch {
-        failures.push({ path: managed.path, reason: "remove-failed" });
-        continue;
-      }
-      try {
-        renameSync(backupPath, absolute);
-      } catch {
-        failures.push({ path: managed.path, reason: "restore-failed" });
-      }
+      const reason = this.putBack(join(this.originalDir, managed.path), absolute);
+      if (reason !== undefined) failures.push({ path: managed.path, reason });
     }
 
     for (let index = this.createdDirectories.length - 1; index >= 0; index -= 1) {
@@ -664,7 +749,7 @@ export class InstallTransaction {
       }
 
       try {
-        rmSync(this.stagingDir, { recursive: true, force: true });
+        removeStagingDirectory(this.stagingDir);
         return { rollbackAttempted, rollbackSucceeded, stagingDirectoryRemoved: true };
       } catch {
         return {

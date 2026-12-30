@@ -266,7 +266,7 @@ describe("#1876: a declined or refused --execute keeps a leftover .orbit-repair-
       const result = runOwner(folder.targetDir, { shims: plainShims(folder.targetDir), state: folder.state, args: ["--execute", "--safe-only"], input });
       expect(result.status, result.stderr).toBe(1);
       expect(discarded(folder.targetDir)).toEqual([DISCARD]);
-      expect(result.stderr).not.toContain("which an earlier repair run left part removed");
+      expect(result.stderr).not.toContain("which an earlier run left part removed");
     });
   }
 

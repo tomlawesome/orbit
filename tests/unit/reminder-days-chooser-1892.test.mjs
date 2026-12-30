@@ -175,6 +175,20 @@ describe("the preset days are one scale (#1892)", () => {
       expect(words(/** @type {Element} */ (typed))).toMatch(/×|remove/iu);
     });
 
+    /* #1990 (note 85225): a day held twice is drawn once, in the order kept, with no error. */
+    it("a saved day held twice makes one tag for it, and no error (#1990)", async () => {
+      vi.stubGlobal("matchMedia", matchMedia);
+      const entry = blankEntry({ name: "Boiler service", householdId: "hh-1" });
+      Object.assign(entry, { sectionId: "s-1", dueDate: "2026-09-04", reminderDays: [7, 7, 1] });
+      const households = [{ id: "hh-1", name: "Home", currency: "GBP",
+        sections: [{ id: "s-1", name: "Home", icon: "home", accent: "a", visible: true }] }];
+      await loader.mount("routes/create/EntryForm.svelte", { entry, households });
+      await settle(6);
+      const row = document.querySelector('button[aria-label^="Reminders:"]');
+      expect(row, "the reminders row is drawn").not.toBeNull();
+      expect([...(row?.querySelectorAll(".pc-tag") ?? [])].map((tag) => tag.textContent?.trim())).toEqual(["7d", "1d"]);
+    });
+
     it("shows a saved 21 as a typed day, in its place on the scale, with a cross", async () => {
       const { card } = await openPhone([21, 14]);
       expect(chips(card).map((one) => dayOf(one))).toEqual([1, 3, 7, 14, 21, 30, 60, 90]);

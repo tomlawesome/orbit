@@ -106,6 +106,7 @@ function parseManifest(text) {
         inPaths = false;
         if (sub === "tools") chunk.tools = flow(m[2]) ?? [];
         if (sub === "uses") chunk.uses = flow(m[2]) ?? [];
+        if (sub === "max_record_age_days") chunk.maxAge = m[2].replace(/\s+#.*$/, "").trim();
         if (sub === "always" || sub === "release") chunk[sub] = /^\s*true\s*(#.*)?$/.test(m[2]);
       } else if ((m = /^ {6}([a-z_]+):(.*)$/.exec(line))) {
         inPaths = sub === "tests" && m[1] === "paths";
@@ -121,6 +122,27 @@ function parseManifest(text) {
 const { testFiles, chunks } = parseManifest(read(MANIFEST));
 const allTests = matching(testFiles, tracked);
 const problems = [];
+
+// The node chunks that run on the `light` lane, so the two `big` slots are not
+// the only ones the node chunks queue for (#1741). Each was measured under the
+// lane's limits first; a chunk not named here runs on `big`. One killed for
+// memory on `light` comes off this list.
+const LIGHT_NODE_CHUNKS = new Set(
+  [
+    "ci",
+    "install-setup",
+    "install-undo",
+    "install-update-forward",
+    "install-update-prepare",
+    "lib-cli",
+    "repair-main",
+    "repair-owner",
+    "repair-retire",
+    "repair-steps",
+    "repair-update",
+    "whole-tree",
+  ].map((name) => `test:node:${name}`),
+);
 
 const slug = (name) => name.replace(/[^a-z0-9]+/g, "-");
 // An import statement at the start of a line, not the text inside a string.
@@ -145,6 +167,7 @@ const plans = chunks.map((c) => {
     uses: c.uses,
     always: c.always,
     release: c.release,
+    maxAge: c.maxAge,
     files,
     nodeTest,
     vitest,
@@ -211,7 +234,8 @@ const block = (lines, indent) => lines.map((l) => (l === "" ? "" : " ".repeat(in
 const heredoc = (file, list) => [`cat > ${file} <<'EOF'`, ...list, "EOF"];
 
 function job(p) {
-  const out = [`${q(p.name)}:`, `  extends: .chunk_${p.kind}`];
+  const lane = p.kind === "node" && LIGHT_NODE_CHUNKS.has(p.name) ? "_light" : "";
+  const out = [`${q(p.name)}:`, `  extends: .chunk_${p.kind}${lane}`];
   const vars = [`CHUNK_SLUG: ${q(slug(p.name))}`];
   if (p.kind === "node") vars.push(`CHUNK_COVERAGE: ${q(String(p.coverage))}`, `CHUNK_COSIGN: ${q(String(p.cosign))}`);
   if (p.kind === "integration") vars.push(`CHUNK_WEB_BUILD: ${q(String(p.webBuild))}`);
@@ -267,6 +291,9 @@ else {
 }
 for (const p of plans.filter((x) => x.coverage)) {
   const why = "fast_coverage could never find a green run of it";
+  // The coverage files are kept 30 days; a record older than the key is not trusted (#2181).
+  if (!/^[1-9][0-9]*$/.test(p.maxAge ?? "") || Number(p.maxAge) > 29)
+    problems.push(`${p.name}: writes coverage, so max_record_age_days must be a whole number from 1 to 29 (its files are kept 30 days), not ${p.maxAge === undefined ? "missing" : p.maxAge}`);
   if (p.always) problems.push(`${p.name}: writes coverage and is \`always: true\`: ${why}`);
   if (!p.release) problems.push(`${p.name}: writes coverage and is \`release: false\`: ${why}`);
   for (const u of plans.filter((x) => x.always && x.uses.includes(p.name)))

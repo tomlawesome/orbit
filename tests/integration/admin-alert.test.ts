@@ -329,3 +329,89 @@ describe("it never throws into its caller", () => {
     expect(vi.mocked(log.info).mock.calls.length + vi.mocked(log.warn).mock.calls.length + vi.mocked(log.error).mock.calls.length).toBeGreaterThan(0);
   });
 });
+
+/*
+ * #1990 (G/A-R1): each administrator who was sent the down mail for an outage
+ * gets exactly one all-clear, whether the recovery is recorded before or after
+ * the send is confirmed. Written from the specification alone: the recovery
+ * (`endAdminAlertFault` with mail-back) may land while a send is under way,
+ * that is, between the claim and the confirm write. Needs a real database:
+ * not run when written (see the commit message).
+ */
+describe("the all-clear for an alert still being sent when the scanner came back (#1990)", () => {
+  const KIND = "scanner_unavailable" as const;
+  const FAULT = "scanner-fault-1990";
+  const ENDED = new Date(WHEN.getTime() + 30 * 60_000);
+  const scannerAlert = () => ({ kind: KIND, faultKey: FAULT, occurredAt: WHEN, heldDocuments: 2 });
+  const BACK_SUBJECT = "Orbit: the virus scanner is back";
+  const endFault = async (mailBackToo: boolean) =>
+    (await import("@/server/admin-alert")).endAdminAlertFault(KIND, FAULT, ENDED, mailBackToo);
+  const backMails = () => mine().filter((mail) => mail.subject === BACK_SUBJECT);
+  const downMails = () => mine().filter((mail) => mail.subject !== BACK_SUBJECT);
+
+  /** The first send reports `outcome` after `during` has run, with the claim written and the confirm not yet. */
+  function firstSendDoes(during: () => Promise<unknown>, outcome: { sentAt: Date | null; sendError: string | null }) {
+    let first: string | null = null;
+    mocks.sendBoundedMail.mockImplementation(async (to: string, mail: { subject: string }) => {
+      if (first === null && mail.subject !== BACK_SUBJECT) {
+        first = to;
+        await during();
+        return outcome;
+      }
+      return sentOk;
+    });
+    return () => first;
+  }
+
+  it("mails one all-clear, after the confirm, to an administrator whose down mail was still being sent when the recovery was recorded", async () => {
+    const firstAddress = firstSendDoes(() => endFault(true), sentOk);
+
+    await raiseAdminAlert(scannerAlert());
+
+    const to = firstAddress();
+    expect(to).not.toBeNull();
+    expect(backMails().map((mail) => mail.to)).toEqual([to]);
+    expect(downMails().filter((mail) => mail.to === to)).toHaveLength(1);
+    const back = backMails()[0];
+    expect(back.text).toContain("7 Nov 2026 at 14:05 UTC");
+    expect(back.text).toContain("7 Nov 2026 at 14:35 UTC");
+  });
+
+  it("mails one all-clear to each administrator who was sent the down mail, when the recovery comes after the confirms (neither mailed twice)", async () => {
+    await raiseAdminAlert(scannerAlert());
+    expect(recipients()).toEqual(bothAdmins);
+
+    await endFault(true);
+
+    expect(backMails().map((mail) => mail.to).sort()).toEqual(bothAdmins);
+    expect(downMails()).toHaveLength(2);
+  });
+
+  it("mails no all-clear when the send that was under way at the recovery then fails, and gives the claim back", async () => {
+    const firstAddress = firstSendDoes(() => endFault(true), { sentAt: null, sendError: "smtp_unavailable" });
+
+    await raiseAdminAlert(scannerAlert());
+
+    const to = firstAddress();
+    expect(to).not.toBeNull();
+    expect(backMails().filter((mail) => mail.to === to)).toEqual([]);
+    const rows = await recorded();
+    expect(rows.filter((row) => (row.changes as { userId?: string }).userId === Object.entries(ids).find(([role]) => addressOf(role) === to)?.[1])).toEqual([]);
+  });
+
+  it("mails no all-clear for a recovery recorded without mail-back, even when the send was under way", async () => {
+    firstSendDoes(() => endFault(false), sentOk);
+
+    await raiseAdminAlert(scannerAlert());
+
+    expect(backMails()).toEqual([]);
+  });
+
+  it("an import fault's recovery ending while its mail is sent mails no all-clear (another kind has no all-clear)", async () => {
+    firstSendDoes(async () => (await import("@/server/admin-alert")).endAdminAlertFault("import_undo_failed", IMPORT_ID, ENDED, false), sentOk);
+
+    await raiseAdminAlert(alert());
+
+    expect(backMails()).toEqual([]);
+  });
+});

@@ -4,10 +4,10 @@ import type { CookieReader } from "@/lib/http";
 import { getDb } from "@/db";
 import { auditLog, localCredentials, sessions, userPreferences, users } from "@/db/schema";
 import type { AuthConfig } from "@/lib/env";
-import { ACCOUNT_LIFECYCLE_LOCK_KEY } from "@/lib/auth/authority-locks";
+import { ACCOUNT_LIFECYCLE_LOCK_KEY, userAddressLockKey } from "@/lib/auth/authority-locks";
 import { sessionCookieName } from "@/lib/auth/cookies";
 import { constantTimeEqual, createCsrfToken, hashSessionToken, randomUrlSafe } from "@/lib/auth/crypto";
-import { AuthError, PasswordChangeRequiredError } from "@/lib/auth/errors";
+import { AuthError, CredentialSupersededError, PasswordChangeRequiredError } from "@/lib/auth/errors";
 import type { PlanetSize, SkyDriver, TextSize } from "@/lib/preferences";
 import { log, operationalDetail } from "@/lib/logger";
 import { assertKeyUsable } from "@/server/key-state";
@@ -79,10 +79,37 @@ export interface CreateSessionOptions {
    * approval records here that it minted this session (#1943 SEC-H1).
    */
   alsoInTransaction?: (transaction: SessionTransaction) => Promise<void>;
+  /**
+   * The version of the password this session is minted from. Given, the session
+   * is refused with `CredentialSupersededError` once another password is saved.
+   */
+  credentialVersion?: Date;
 }
 
 /** The transaction `createSession` writes the session row in. */
 export type SessionTransaction = Parameters<Parameters<ReturnType<typeof getDb>["transaction"]>[0]>[0];
+
+/**
+ * Refuses a proof whose password has been replaced or removed since: the
+ * version is `password_changed_at`, read again under the lock every save
+ * takes, so no save can land between this check and the caller's commit.
+ *
+ * Compared here and never in SQL: the column keeps microseconds and a `Date`
+ * does not, so a stored value need not equal the one read from it.
+ */
+export async function assertCredentialCurrent(
+  transaction: SessionTransaction,
+  userId: string,
+  version: Date,
+): Promise<void> {
+  await transaction.execute(sql`select pg_advisory_xact_lock(hashtextextended(${userAddressLockKey(userId)}, 0))`);
+  const [credential] = await transaction
+    .select({ version: localCredentials.passwordChangedAt })
+    .from(localCredentials)
+    .where(eq(localCredentials.userId, userId))
+    .limit(1);
+  if (credential?.version.getTime() !== version.getTime()) throw new CredentialSupersededError();
+}
 
 export async function createSession(
   userId: string,
@@ -102,6 +129,9 @@ export async function createSession(
   const idToken = keepableIdToken(options.idToken, id);
   await getDb().transaction(async (transaction) => {
     await transaction.execute(sql`select pg_advisory_xact_lock(hashtextextended(${ACCOUNT_LIFECYCLE_LOCK_KEY}, 0))`);
+    /* Before any row: a password save holds this lock while it waits for the
+       account's rows, so taking it after them could be a deadlock. */
+    if (options.credentialVersion) await assertCredentialCurrent(transaction, userId, options.credentialVersion);
     /* Sweep on insert (#1316): nothing else deletes a session whose cookie is
        never shown again, and such a row now holds an ID token. Sessions are
        created rarely enough that one statement here costs nothing; it is the

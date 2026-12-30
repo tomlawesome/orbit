@@ -1,4 +1,5 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
+import { answerTo } from "./support/answers";
 import { cleanupHousehold, householdRegister, sessionHeaders } from "./support/households";
 import { claimInstanceAsAdministrator } from "./support/bootstrap";
 import { homeIsLive } from "./support/keyboard";
@@ -92,7 +93,10 @@ async function arriveAdrift(page: Page, browser: Browser, account: string) {
     await adminContext.close();
   }
 
+  /* home draws the sky from its own read of the households */
+  const read = answerTo(page, "GET /api/workspace");
   await page.goto("/home");
+  await read;
 }
 
 /* The owner's decision, as household management makes it (§15-2g): the
@@ -165,9 +169,12 @@ test("a newcomer sees the labelled sky, asks, is approved, and enters the system
   /* The label is the surface; the question is the dialogue. */
   await target.click();
   await expect(page.getByRole("heading", { name: `Request to join ${HOUSEHOLD} system?` })).toBeVisible();
-  /* Home reads the households again before it draws the waiting mark. */
-  const readAgain = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/workspace");
+  /* Home reads the households again, once the ask is answered, before it
+     draws the waiting mark. */
+  const filed = answerTo(page, `POST /api/households/${householdId}/join-requests`);
+  const readAgain = answerTo(page, "GET /api/workspace");
   await page.locator(".askcard").getByRole("button", { name: "request to join" }).click();
+  await filed;
   await readAgain;
   await expect(target.locator("text=ASKED TO JOIN · WAITING")).toBeVisible();
 
@@ -183,7 +190,15 @@ test("a newcomer sees the labelled sky, asks, is approved, and enters the system
     screen.getByText(/asks to join/i),
     screen.getByRole("button", { name: /^(approve|decline)$/i }),
   ];
+  /* The screen is drawn once all of these are back (readHouseholdScreen in
+     web/src/lib/data/workspace.js), and it draws a join-requests read that
+     failed as nobody waiting, so each must be a success. */
+  const householdReads = [
+    "/api/workspace", "/api/auth/session", "/api/join-requests",
+    `/api/households/${householdId}/members`, `/api/households/${householdId}/invitations`,
+  ].map((path) => answerTo(ownerPage, `GET ${path}`));
   await ownerPage.goto(`/household/${householdId}`);
+  for (const read of householdReads) await read;
   await expect(ownerPage.locator(".joinreq", { hasText: workerAccount("outsider") })).toBeVisible();
   for (const drawn of requestOn(ownerPage)) await expect(drawn.first()).toBeVisible();
 
@@ -200,7 +215,27 @@ test("a newcomer sees the labelled sky, asks, is approved, and enters the system
       if (new URL(request.url()).pathname.startsWith("/api/join-requests")) asked.push(request.url());
     });
     await signIn(adminPage, { returnTo: "/administration" });
+    /* The sign-in has already opened administration once: leave it, so that
+       only the visit below can ask for what is awaited here. */
+    await adminPage.goto("about:blank");
+    /* People and Systems are drawn together, once every read of the screen is
+       back (readAdminScreen in web/src/lib/data/workspace.js): the households
+       and the accounts, then, asked for last, each household's roster. */
+    const rosters = new Map<string, number>();
+    adminPage.on("response", (response) => {
+      const id = /^\/api\/households\/([^/]+)\/members$/u.exec(new URL(response.url()).pathname)?.[1];
+      if (id) rosters.set(id, response.status());
+    });
+    const systems = answerTo(adminPage, "GET /api/workspace");
+    const accounts = answerTo(adminPage, "GET /api/admin/users");
     await adminPage.goto("/administration");
+    const { workspace } = (await (await systems).json()) as { workspace: { households: { id: string; importInProgress?: boolean }[] } };
+    await accounts;
+    const unanswered = () => workspace.households
+      .filter((one) => !one.importInProgress && !rosters.has(one.id))
+      .map((one) => `GET /api/households/${one.id}/members`);
+    await expect.poll(unanswered, { message: "rosters administration still has no answer for", timeout: 60_000 }).toEqual([]);
+    expect(rosters.get(householdId), "the answer to the household's own roster").toBe(200);
     await expect(adminPage.getByRole("heading", { name: "Administration", level: 1 })).toBeVisible();
     /* People, the section a desk opens on, then Systems, where a request to
        join one would be: each has rendered, so the absence is a real one */
@@ -218,8 +253,11 @@ test("a newcomer sees the labelled sky, asks, is approved, and enters the system
   const decided = await approveJoinRequest(ownerPage, HOUSEHOLD, workerAccount("outsider"));
   expect(decided.request.status).toBe("approved");
 
-  /* The newcomer's next visit is a member's home: the dial exists now. */
+  /* The newcomer's next visit is a member's home: the dial exists now, drawn
+     from this visit's own read of the households. */
+  const memberRead = answerTo(page, "GET /api/workspace");
   await page.goto("/home");
+  await memberRead;
   await expect(page.locator(".dialwrap")).toBeVisible();
   await expect(page.getByRole("heading", { name: "you’re adrift" })).toHaveCount(0);
   await expect(page.locator("#dial-name")).toHaveText(HOUSEHOLD);
