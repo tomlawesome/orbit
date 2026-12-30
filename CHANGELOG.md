@@ -18,7 +18,7 @@ Nothing you must do before or after this update. It makes one small database cha
 ### Changed
 
 - Only a household's owners and administrators can download its archive (#2151).
-- Invitation mail is spaced out: one a minute and five an hour from one system to the same address (#2151).
+- Invitation mail is spaced out: each household can send one a minute and five an hour to the same address (#2151).
 - A disabled account can no longer be sent a setup link; enable it first (#2151).
 - Ollama is updated to 0.40.26 (was 0.40.25), and Orbit's own image is built on a newer base image (#2161).
 
