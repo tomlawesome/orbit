@@ -174,6 +174,12 @@
   .ringcard #formlayer .card .note{font-size:var(--p-type-meta);line-height:1.7;letter-spacing:.03em;
         margin:0 0 14px;text-shadow:0 1px 5px rgba(4,6,14,.9)}
   .ringcard #formlayer .card .note.after{margin:6px 0 0}
+  .ringcard #formlayer .card .note.after.said{margin-top:14px}
+  /* plain words this low stand on the sunrise: the pressable line's own backing */
+  .ringcard #formlayer .card .note.said{border-radius:99px;
+        background:radial-gradient(ellipse at center,rgba(4,6,14,.72) 30%,rgba(4,6,14,0) 72%)}
+  .ringcard #formlayer .card .hint{font-size:var(--p-type-meta);letter-spacing:.03em;
+        text-shadow:0 1px 5px rgba(4,6,14,.9)}
   .ringcard #formlayer .card .quietline{min-height:var(--p-hit);display:inline-flex;align-items:center;
         justify-content:center;padding:0 14px;font-size:var(--p-type-meta);border-radius:99px;
         background:radial-gradient(ellipse at center,rgba(4,6,14,.72) 30%,rgba(4,6,14,0) 72%)}
@@ -184,17 +190,17 @@
         width:100%;min-height:var(--p-hit);margin:20px 0 0;padding:0 24px;
         font-size:var(--p-type-button)}
 
-  /* THE NEW-PASSWORD CARD (#1881): the note and the rule line at the
-     column's 13px, with the void's halo; lapsed keeps no field and no pill. */
+  /* THE NEW-PASSWORD CARD (#1881): the note at the column's 13px, with the
+     void's halo; lapsed keeps no field and no pill. */
   .ringcard #formlayer .card.renew .note.why{margin:0 0 18px;line-height:1.75}
-  .ringcard #formlayer .card.renew .hint{font-size:var(--p-type-meta);letter-spacing:.03em;
-        text-shadow:0 1px 5px rgba(4,6,14,.9)}
   .ringcard #formlayer .card.renew.lapsed .field,
   .ringcard #formlayer .card.renew.lapsed .act{display:none}
 
   /* THE WAITING CARD: its heading is the ring's question like any other. */
   .ringcard #formlayer .card.waiting .note{line-height:1.8}
   .ringcard #formlayer .card.waiting .waiting-resend{margin-bottom:0}
+  .ringcard #formlayer .card.waiting .field{margin:0}
+  .ringcard #formlayer .card.waiting .note.tight{margin:0 0 4px}
 
   /* THE APPROVAL (§2.16, ruled phone-first 2026-09-18): the four facts at a
      size that reads at arm's length, then two acts of EQUAL weight -- the

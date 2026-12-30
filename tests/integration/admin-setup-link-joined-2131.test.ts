@@ -4,8 +4,8 @@ import { getDb } from "@/db";
 import { auditLog, externalIdentities, localCredentials, users } from "@/db/schema";
 import { hashPassword } from "@/lib/auth/password";
 import { listInstanceUsers } from "@/server/admin-repository";
-import { linkIdentity } from "@/server/local-credentials";
 import { createLocalUserAndSendSetupLink } from "@/server/local-credentials/setup-mail";
+import { linkWithLiveSession } from "./support/auth";
 import { cleanupIntegrationEnvironment, createIntegrationFixture, type IntegrationFixture } from "./support/fixtures";
 
 /*
@@ -43,7 +43,7 @@ it("is absent for somebody who only ever signed in through a provider since remo
 it("is absent for somebody invited, who moved to a provider that has since been removed", async () => {
   const userId = await invited();
   await getDb().insert(localCredentials).values({ userId, passwordHash: await hashPassword("a-password-they-chose") });
-  await linkIdentity(userId, { issuer: ISSUER, subject: `linked-${userId}` } as Parameters<typeof linkIdentity>[1]);
+  await linkWithLiveSession(userId, { issuer: ISSUER, subject: `linked-${userId}` } as Parameters<typeof linkWithLiveSession>[1]);
   await getDb().delete(localCredentials).where(eq(localCredentials.userId, userId));
   await removeLinks(userId);
   expect(await personAt(userId)).not.toHaveProperty("setupLinkEndsAt");

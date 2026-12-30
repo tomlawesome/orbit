@@ -36,7 +36,7 @@ export interface SignedOutAnswer {
 export interface AvailabilityAnswer {
   configured: boolean;
   claimed: boolean;
-  methods: { local: true; oidc: boolean; localAccounts: boolean; secondFactor: boolean };
+  methods: { local: true; oidc: boolean; localAccounts: boolean; secondFactor: boolean; passwordReset: boolean };
   phase: BootPhase;
   encryptionKey: "usable" | "unusable";
   contactAddress: string | null;
@@ -86,6 +86,11 @@ export interface InvitationAnswer {
   inviterName: string | null;
 }
 
+/** `POST /api/auth/local/setup/view`. One word for every reason a link is dead. */
+export interface SetupLinkView {
+  live: boolean;
+}
+
 /** `POST /api/auth/approve/view`. Both moments are worded, as the mail words them. */
 export interface ApprovalView {
   request: {
@@ -131,8 +136,13 @@ export interface ApiEvent {
   cookies: ApiCookies;
   /** The pattern that matched, e.g. `/api/documents/[documentId]/download`. */
   route: { id: string };
-  /** The reader's address as the shell knows it; null, or a throw, when it knows none. */
+  /**
+   * The visitor's address: the socket's, or the one a proxy named in
+   * ORBIT_TRUSTED_PROXIES passed on (#2173). Null, or a throw, when unknown.
+   */
   getClientAddress(): string | null;
+  /** What failed sign-ins from this request are counted under, or null when it is not counted by address. Never throws. */
+  addressLimitKey(): string | null;
 }
 
 /** An answer, or undefined for "ask the real handler"; a promise of either. */

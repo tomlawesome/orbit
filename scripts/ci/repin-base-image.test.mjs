@@ -37,6 +37,12 @@ import { afterEach, describe, it } from "node:test";
 
 import { failOnProcessDeadline, processGuard } from "../process-budget.mjs";
 
+// Commits here are in throwaway repositories: keep this machine's git settings,
+// and so its commit hook, out of them (#1990; vitest files get this from
+// tests/support/throwaway-git.ts, which node's own runner does not load).
+process.env.GIT_CONFIG_GLOBAL = "/dev/null";
+process.env.GIT_CONFIG_NOSYSTEM = "1";
+
 const scriptSource = readFileSync(join(import.meta.dirname, "repin-base-image.sh"), "utf8");
 // The script sources the shared release patterns from <repo>/scripts (#1363).
 const patternsSource = readFileSync(join(import.meta.dirname, "..", "release-metadata-patterns.sh"), "utf8");
@@ -169,6 +175,8 @@ function runRepin({
   const env = {
     PATH: process.env.PATH,
     HOME: process.env.HOME ?? tmpdir(),
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_CONFIG_NOSYSTEM: "1",
     CHECK_SCRIPT: deployStubCheckScript(),
     BASE_IMAGE_DIGEST_FILE: digestFile,
     BASE_IMAGE_MANIFEST_SIMULATION: manifestSimulation,

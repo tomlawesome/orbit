@@ -65,9 +65,14 @@ async function stopInsideCopy(n: number): Promise<void> {
     env: { ...process.env, ORBIT_INSTALL_TEST_STOP_IN_COPY: `${n}:${marker}` },
   });
   const exited = new Promise<void>((resolve) => child.once("close", () => resolve()));
-  await until("the engine to reach the stop point inside the copy", () => existsSync(marker), { unless: exited.then(() => "the engine exited first") });
-  process.kill(-child.pid!, "SIGKILL");
-  await exited;
+  /* The stop is in the finally: a wait that rejects (the engine exited first, or the test's limit) still kills the detached child's
+     whole group and waits for it, so no node child is left behind (#1990 C/L-S1). */
+  try {
+    await until("the engine to reach the stop point inside the copy", () => existsSync(marker), { unless: exited.then(() => "the engine exited first") });
+  } finally {
+    try { process.kill(-child.pid!, "SIGKILL"); } catch { /* the group is already gone */ }
+    await exited;
+  }
 }
 
 describe("the copy of the originals is made under a temporary name (#1988, Q)", () => {

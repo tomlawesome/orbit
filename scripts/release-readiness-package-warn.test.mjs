@@ -6,6 +6,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { UPGRADE_CELLS } from "./ci/upgrade-cell-key.mjs";
 import { FAST_GATES, realLookups, renderReport, runReadiness } from "./release-readiness.mjs";
 
 /*
@@ -249,7 +250,6 @@ function makeRepo(options = {}) {
   return dir;
 }
 
-const GUIDE_STEPS = ["acceptance", "roadmap", "notes-review", "owner-approval", "promote-stable", "countersign"];
 
 /** Every lookup but the sidecar one is a passing stub; the sidecar one is the real lookup. */
 function readinessWith(dir, target) {
@@ -258,11 +258,10 @@ function readinessWith(dir, target) {
     version: async () => "v0.3.9",
     tagExists: async () => false,
     containsTarget: async () => true,
+    previewContainsMain: async () => true, // #2186
     baseImageCurrent: async () => true,
     sidecarPinsCurrent: real.sidecarPinsCurrent,
     upgradeMatrix: async () => ({
-      matrix: "true",
-      launcher: "true",
       updateFrom: ["v0.3.7", "v0.3.6", "v0.3.5"],
       newestStable: ["v0.3.7", "v0.3.6", "v0.3.5"],
     }),
@@ -272,15 +271,14 @@ function readinessWith(dir, target) {
     slowGates: async () => {
       const pipeline = { id: 500, url: "https://gitlab.example.test/ai/orbit/-/pipelines/500", sha: "0".repeat(40) };
       // #2128: the fast gate is fast_coverage (the chunks run in a child pipeline).
-      const jobs = ["screens_chromium", "smoke", ...FAST_GATES].map((job) => ({ job, status: "success" }));
+      const jobs = ["screens_chromium", "smoke 1/2", "smoke 2/2", ...FAST_GATES].map((job) => ({ job, status: "success" }));
       return { browser: { pipeline, match: "exact", unreachable: [], jobs }, fast: { pipeline, jobs }, rejected: null, unread: null };
     },
-    releaseRecord: async () => ({ exists: true, signed: true, guideCommit: "abc123", steps: [...GUIDE_STEPS] }),
-    guideCommit: async () => "abc123",
-    guideSteps: async () => [...GUIDE_STEPS],
+    releaseRecord: async () => ({ ok: true, message: "v0.3.9 is complete" }),
     mainTreeEqualsPreview: async () => true,
     ghcrImage: async () => ({ shaTag: true, previewTag: true, handoff: true }),
     evidenceAgeDays: async () => 2,
+    upgradeProof: async () => ({ cells: UPGRADE_CELLS.map(({ name }) => ({ name, ok: true, reason: "" })) }), // #2152
   };
   return runReadiness({ target, repoDir: dir, lookups });
 }

@@ -12,9 +12,10 @@ export const errorText = (error) => (error instanceof Error ? error.message : St
  * and the headers are never in them. `onResponse(response)`, if given, sees the
  * reply before the status check; it may throw to word an HTTP failure itself or
  * keep a header. `text: true` returns the body as a string, not parsed (a job
- * trace, #2124).
+ * trace, #2124). `redirect: "error"` refuses a redirect, so that a credential
+ * in `headers` is never carried to another host; the default follows them.
  */
-export async function fetchJson(url, headers, what, { timeoutMs = FETCH_TIMEOUT_MS, maxBytes = MAX_JSON_BYTES, onResponse, text = false } = {}) {
+export async function fetchJson(url, headers, what, { timeoutMs = FETCH_TIMEOUT_MS, maxBytes = MAX_JSON_BYTES, onResponse, text = false, redirect } = {}) {
   const signal = AbortSignal.timeout(timeoutMs);
   const timedOut = () => new Error(`${what} did not answer within ${timeoutMs / 1000}s`);
   const tooBig = () => new Error(`${what} sent more than the ${maxBytes}-byte cap`);
@@ -30,7 +31,7 @@ export async function fetchJson(url, headers, what, { timeoutMs = FETCH_TIMEOUT_
   const isTimeout = (error) => error?.name === "TimeoutError" || error?.name === "AbortError";
   let response;
   try {
-    response = await limited(fetch(url, { headers, signal }));
+    response = await limited(fetch(url, { headers, signal, ...(redirect ? { redirect } : {}) }));
   } catch (error) {
     if (isTimeout(error) || signal.aborted) throw timedOut();
     throw new Error(`${what} could not be reached: ${errorText(error)}`);

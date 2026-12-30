@@ -25,7 +25,7 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { eq, inArray } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db";
 import {
@@ -337,6 +337,41 @@ describe("mail mode: a disabled member is never mailed (#1676)", () => {
       mailed: false,
       reason: "member_disabled",
     });
+  });
+});
+
+describe("mail mode: a member disabled after the pre-flight is not mailed either (#2151)", () => {
+  it("ends as member_disabled, sends them nothing and still completes the removal", async () => {
+    const gone = newIssuer();
+    const admin = await member("late-admin", { password: true, admin: true, primary: true, issuers: [] });
+    const first = await member("late-a", { password: false, issuers: [gone] });
+    const second = await member("late-b", { password: false, issuers: [gone] });
+    const sent: SmtpNotification[] = [];
+    let disabledLate: Member | null = null;
+    /* While the first mail is being sent, the other member is disabled: no timing, the mailer is the seam. */
+    const mailer: Mailer = {
+      async sendEmail(notification) {
+        if (disabledLate === null) {
+          disabledLate = notification.to === first.email ? second : first;
+          await getDb().update(users).set({ disabledAt: new Date() }).where(eq(users.id, disabledLate.id));
+        }
+        sent.push(notification);
+      },
+    };
+
+    const result = await removeProviderLinks(admin.id, gone, { mailStranded: true, mailer });
+
+    const late = disabledLate as Member | null;
+    if (late === null) throw new Error("no mail was sent, so nobody was disabled");
+    const mailed = late.id === first.id ? second : first;
+    expect(sent.map((mail) => mail.to)).toEqual([mailed.email]);
+    expect(result.recipients.find((entry) => entry.userId === late.id)).toEqual({ userId: late.id, mailed: false, reason: "member_disabled" });
+    expect(result.recipients.find((entry) => entry.userId === mailed.id)).toMatchObject({ mailed: true, reason: null });
+    expect(result).toMatchObject({ removed: 2, members: 2, mailed: 1 });
+    expect(await rowsFor(gone)).toHaveLength(0);
+    expect(await getDb().select().from(credentialSetupTokens).where(eq(credentialSetupTokens.userId, late.id))).toHaveLength(0);
+    const sentAudit = await getDb().select().from(auditLog).where(and(eq(auditLog.action, "setup_link_sent"), eq(auditLog.entityId, late.id)));
+    expect(sentAudit).toHaveLength(0);
   });
 });
 

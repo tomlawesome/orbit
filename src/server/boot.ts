@@ -301,8 +301,21 @@ export async function reportPdfSandboxSelfCheck(): Promise<void> {
   });
 }
 
+/** `Promise.all` for the modules `registerNode` needs before its first log line; one that cannot be loaded is logged. */
+async function loadedOrLogged<T extends readonly unknown[] | []>(loads: T) {
+  try {
+    return await Promise.all(loads);
+  } catch (error) {
+    /* The logger is one of them, so let the rest finish before asking for it. If it is
+       the one that cannot be loaded, the load failure is still what is thrown. */
+    await Promise.allSettled(loads);
+    await import("@/server/boot-load-failure").then(({ logBootNotLoaded }) => logBootNotLoaded(error)).catch(() => {});
+    throw error;
+  }
+}
+
 export async function registerNode(): Promise<void> {
-  const [{ validateStartupConfiguration, StartupConfigurationError }, { getDatabaseClient }, { verifyMigrationIntegrity, verifyMigrationJournalComplete, MigrationIntegrityError }, { log, operationalDetail, operationalErrorDetail }, { getConfigurationProblems }] = await Promise.all([
+  const [{ validateStartupConfiguration, StartupConfigurationError }, { getDatabaseClient }, { verifyMigrationIntegrity, verifyMigrationJournalComplete, MigrationIntegrityError }, { log, operationalDetail, operationalErrorDetail }, { getConfigurationProblems }] = await loadedOrLogged([
     import("@/lib/startup-config"),
     import("@/db"),
     import("@/db/migration-integrity"),

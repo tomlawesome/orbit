@@ -109,6 +109,26 @@ describe("hooks.server handle with no usable encryption key (#1405)", () => {
     expect(event.locals.session).toBeUndefined();
   }, COLD_IMPORT_TIMEOUT_MS);
 
+  /* #2172: the setup link's address holds a one-use secret, so even the locked screen answered there tells the browser never to pass it on. */
+  it("answers /setup/[token]'s locked screen with Referrer-Policy: no-referrer", async () => {
+    const { response } = await handleWith(eventFor("/setup/[token]"));
+
+    expect(response.status).toBe(503);
+    expect(await response.text()).toBe(SCREEN);
+    expect(response.headers.get("referrer-policy")).toBe("no-referrer");
+  }, COLD_IMPORT_TIMEOUT_MS);
+
+  it.each(["/", "/login", "/invite/[token]", "/approve/[token]", "/maintenance"])(
+    "does not add Referrer-Policy to %s, answered by the same gate",
+    async (id) => {
+      const { response } = await handleWith(eventFor(id));
+
+      expect(response.status).toBe(503);
+      expect(response.headers.get("referrer-policy")).toBeNull();
+    },
+    COLD_IMPORT_TIMEOUT_MS,
+  );
+
   it("answers /maintenance with its own render, 503, rather than fetching itself", async () => {
     const event = eventFor("/maintenance");
 

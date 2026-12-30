@@ -7,7 +7,7 @@
 # installer itself; this cell does not. Verdict line as upgrade-cell.sh, with
 # shape=launcher.
 #
-# Environment, besides upgrade-cell.sh's: ORBIT_UPGRADE_LAUNCHER (false skips),
+# Environment, besides upgrade-cell.sh's:
 # ORBIT_LAUNCHER_LIVE_BINARY (build_launcher's binary), and
 # UPGRADE_CELL_LAUNCHER_SRC (required, no default): the launcher source checked
 # out at the pin in launcher/pin.json (scripts/ci/checkout-launcher-source.sh).
@@ -69,7 +69,7 @@ main_launcher() {
   SLOT=latest-1 SHAPE=launcher SHAPE_SCRIPT=plain
   cell_init
   trap cell_finish EXIT
-  [[ ${ORBIT_UPGRADE_LAUNCHER:-true} != false ]] || skip "the launcher cell is off (ORBIT_UPGRADE_LAUNCHER=false)"
+  cell_refuse_overrides
   cell_skip_checks
   cell_preflight
   mkdir -p "$TARGET"

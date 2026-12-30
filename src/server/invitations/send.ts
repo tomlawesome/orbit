@@ -1,9 +1,12 @@
+import { connect } from "node:net";
 import nodemailer from "nodemailer";
+import type SMTPTransport from "nodemailer/lib/smtp-transport";
 import { AppError } from "@/lib/app-error";
 import {
   categorizeProviderError,
   createSmtpTransport,
   getNotificationWorkerSettings,
+  NOTIFICATION_PROVIDER_TIMEOUT_MS,
   type NotificationWorkerConfig,
   type SmtpNotification,
 } from "@/server/notification-worker";
@@ -30,7 +33,8 @@ export type InvitationSendError = typeof invitationSendErrors[number];
 
 /** Exactly what this module needs of a mail provider, so a test can supply it. */
 export interface InvitationMailer {
-  sendEmail(notification: SmtpNotification): Promise<void>;
+  /** When `signal` fires, the send is over and its connection to the mail server is closed. */
+  sendEmail(notification: SmtpNotification, options?: { signal: AbortSignal }): Promise<void>;
 }
 
 /**
@@ -65,6 +69,38 @@ export function invitationLink(token: string, environment: NodeJS.ProcessEnv = p
 }
 
 /**
+ * Opens a transport's connection itself, tied to `signal`, for the transport
+ * to run the session over: nodemailer cannot be told to end a send, and its
+ * `close()` leaves the connection of a send in progress open. When the signal
+ * fires the socket is destroyed, whether it is still connecting, greeting,
+ * under TLS or half-way through a message, and the send fails as one that may
+ * have arrived.
+ */
+function openTiedTo(signal: AbortSignal): NonNullable<SMTPTransport.Options["getSocket"]> {
+  return (options, callback) => {
+    const socket = connect({
+      host: options.host ?? "localhost",
+      port: Number(options.port) || (options.secure ? 465 : 587),
+      signal,
+    });
+    let answered = false;
+    const answer = (error: Error | null) => {
+      if (answered) return;
+      answered = true;
+      clearTimeout(limit);
+      callback(error, error ? false : { connection: socket });
+    };
+    const limit = setTimeout(() => {
+      socket.destroy(Object.assign(new Error("Connection timeout"), { code: "ETIMEDOUT" }));
+    }, NOTIFICATION_PROVIDER_TIMEOUT_MS);
+    socket.once("connect", () => answer(null));
+    /* Stays on for the socket's whole life: once the session is upgraded to
+       TLS nobody else listens here, and the abort still ends in an error. */
+    socket.on("error", answer);
+  };
+}
+
+/**
  * The default provider: one transporter, used once, closed straight after.
  *
  * A long-lived transporter would be cheaper, but this send happens inside a
@@ -86,10 +122,11 @@ async function defaultMailer(): Promise<
     from: account.from,
     security: account.security,
     mailer: {
-      async sendEmail(notification) {
+      async sendEmail(notification, options) {
         let transporter: ReturnType<typeof nodemailer.createTransport> | undefined;
         try {
           transporter = createSmtpTransport(config);
+          if (options) Object.assign(transporter, { getSocket: openTiedTo(options.signal) });
           await transporter.sendMail({
             from: notification.from,
             to: notification.to,
@@ -204,12 +241,17 @@ function failureMaybeDelivered(error: unknown): boolean {
  * ADR-0023 §3, which names this module as the mailer it goes through). Both
  * are somebody waiting on a link, so both are synchronous and both answer a
  * failure to the person who asked for the send.
+ *
+ * The transporter's timeouts limit silence, not a whole send. A caller that
+ * limits the whole gives a `signal`, which closes the send's connection when
+ * it fires (#2172).
  */
 export async function sendBoundedMail(
   to: string,
   mail: { subject: string; text: string; html?: string; what?: string },
   mailer?: InvitationMailer | null,
   now: Date = new Date(),
+  signal?: AbortSignal,
 ): Promise<InvitationSendOutcome> {
   let provider: InvitationMailer | null;
   let from: string;
@@ -234,14 +276,15 @@ export async function sendBoundedMail(
 
   let sent = false;
   try {
-    await provider.sendEmail({
+    const notification: SmtpNotification = {
       from,
       to,
       subject: mail.subject,
       text: mail.text,
       ...(mail.html ? { html: mail.html } : {}),
       tlsMode: security,
-    });
+    };
+    await (signal ? provider.sendEmail(notification, { signal }) : provider.sendEmail(notification));
     sent = true;
     if (viaRow) await noteMailSent(mail.what ?? "a message", now);
     return { sentAt: now, sendError: null, maybeDelivered: true };

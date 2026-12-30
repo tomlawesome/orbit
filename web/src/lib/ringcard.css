@@ -356,17 +356,43 @@ body.showform:not(.reclaimed):not(.shownew):not(.counting):not(.instrument)
   .err.shown{animation:none!important}
 }
 
+/* ── WHAT ANY CARD MAY ADD (#2172) ────────────────────────────────────────
+   Above the waiting card on purpose: its own notes win where both apply. */
+/* a quiet line under the act */
+:where(.ringcard) .card .note.after{margin:6px 0 0}
+/* the rule line under a field */
+:where(.ringcard) .card .hint{font:0.65625rem var(--mono);color:#8f9bb5;letter-spacing:.05em;
+      margin-top:7px;text-align:center}
+/* a plain sentence where a quiet line would stand: one thought to a line */
+:where(.ringcard) .card .note.said{line-height:1.75}
+:where(.ringcard) .card .note.said span{display:block}
+:where(.ringcard) .card .note.after.said{margin-top:14px}
+/* somebody's address wraps inside the card, however long */
+:where(.ringcard) .card.waiting .note b,
+:where(.ringcard) .card .note.said b{overflow-wrap:anywhere}
+/* a heading takes focus only when its card replaces another (ring-closes.js),
+   to be read out: it is nothing to press, so it wears no frame */
+:where(.ringcard) .card .ask:focus{outline:none}
+
 /* ── THE WAITING CARD (#1033, ADR-0027 §4) ───────────────────────────────
    Sign-in's second screen: a password has been accepted and a link is in the
    post. It has no fields and no act -- the act is happening in a mailbox --
    so all it needs beyond the card it already is, is a heading in the display
    face and a little air under the sentences. The one control it does carry is
-   `.quietline`, which is already the card's voice for an offer. */
+   `.quietline`, which is already the card's voice for an offer. The
+   forgotten-password cards and the dead link wear it too (#2172); Ask has one
+   field and an act. */
 :where(.ringcard) .card.waiting{text-align:center}
 :where(.ringcard) .card.waiting .waiting-head{font:600 0.9375rem var(--display);color:var(--ink);
       letter-spacing:.01em;margin:0 0 14px}
 :where(.ringcard) .card.waiting .note{margin:0 0 14px;line-height:1.9}
 :where(.ringcard) .card.waiting .waiting-resend{margin-bottom:0}
+:where(.ringcard) .card.waiting .field{margin:4px 0 0}
+:where(.ringcard) .card.waiting .act{margin-top:18px}
+:where(.ringcard) .card.waiting .note.after{margin:8px 0 0}
+:where(.ringcard) .card.waiting .note.tight{margin:0 0 6px}
+/* a link stands as tall as the button the other cards have here */
+:where(.ringcard) .card.waiting a.quietline{display:inline-block;line-height:normal}
 /* The countdown reads as the line the button will become, not as a disabled
    button: a greyed-out control invites the press it is refusing. */
 :where(.ringcard) .card.waiting .waiting-wait{color:#6f7b93}
@@ -379,9 +405,6 @@ body.showform:not(.reclaimed):not(.shownew):not(.counting):not(.instrument)
    rules under the first field in the same voice. Lapsed, it is the one state
    with no fields: the note says so, and the quiet "sign in" is the way on. */
 :where(.ringcard) .card.renew .note.why{margin:0 0 18px;line-height:1.9}
-:where(.ringcard) .card.renew .hint{font:0.65625rem var(--mono);color:#8f9bb5;letter-spacing:.05em;
-      margin-top:7px;text-align:center}
-:where(.ringcard) .card.renew .note.after{margin:6px 0 0}
 :where(.ringcard) .card.renew.lapsed .field,
 :where(.ringcard) .card.renew.lapsed .act{display:none}
 :where(.ringcard) .card.renew.lapsed .note.why{margin-bottom:6px}

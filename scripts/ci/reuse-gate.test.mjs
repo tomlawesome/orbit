@@ -204,6 +204,51 @@ describe("evidence of a sharded job (#1546)", () => {
   });
 });
 
+// #1741: the two chunks of launcher_install_compat are each decided on their own verdict.
+describe("the gate of launcher_install_compat in two chunks (#1741)", () => {
+  const CHUNK_1 = "launcher_install_compat 1/2";
+  const CHUNK_2 = "launcher_install_compat 2/2";
+  const SLUG_1 = "launcher-install-compat-1-2";
+
+  it("stops chunk 1 on its own verdict, ORBIT_REUSE_LAUNCHER_INSTALL_COMPAT_1_2, and records under the slug", () => {
+    writeImage([
+      `ORBIT_INPUTS_LAUNCHER_INSTALL_COMPAT_1_2=${KEY}`,
+      "ORBIT_REUSE_LAUNCHER_INSTALL_COMPAT_1_2=8000",
+      "ORBIT_REUSE_LAUNCHER_INSTALL_COMPAT_1_2_PIPELINE=250",
+    ]);
+
+    const result = run("reuse-gate.sh", [CHUNK_1], { CI_JOB_NAME_SLUG: SLUG_1 });
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain("Standing on job 8000 from pipeline 250");
+    expect(evidence(SLUG_1)).toMatchObject({ job: CHUNK_1, stands_on: 8000, stands_on_pipeline: 250 });
+  });
+
+  it("does not let chunk 1's verdict stop chunk 2", () => {
+    writeImage([
+      `ORBIT_INPUTS_LAUNCHER_INSTALL_COMPAT_1_2=${KEY}`,
+      `ORBIT_INPUTS_LAUNCHER_INSTALL_COMPAT_2_2=${KEY}`,
+      "ORBIT_REUSE_LAUNCHER_INSTALL_COMPAT_1_2=8000",
+      "ORBIT_REUSE_LAUNCHER_INSTALL_COMPAT_1_2_PIPELINE=250",
+    ]);
+
+    const result = run("reuse-gate.sh", [CHUNK_2], { CI_JOB_NAME_SLUG: "launcher-install-compat-2-2" });
+
+    expect(result.status).toBe(RUN_FOR_REAL);
+  });
+
+  it("does not let a verdict for the old single job stop either chunk", () => {
+    writeImage([
+      `ORBIT_INPUTS_LAUNCHER_INSTALL_COMPAT_1_2=${KEY}`,
+      `ORBIT_INPUTS_LAUNCHER_INSTALL_COMPAT_2_2=${KEY}`,
+      "ORBIT_REUSE_LAUNCHER_INSTALL_COMPAT=8000",
+    ]);
+
+    expect(run("reuse-gate.sh", [CHUNK_1], { CI_JOB_NAME_SLUG: SLUG_1 }).status).toBe(RUN_FOR_REAL);
+    expect(run("reuse-gate.sh", [CHUNK_2], { CI_JOB_NAME_SLUG: "launcher-install-compat-2-2" }).status).toBe(RUN_FOR_REAL);
+  });
+});
+
 describe("reuse-gate.sh", () => {
   it("tells a job with no verdict to do the work", () => {
     writeClassify([`ORBIT_INPUTS_FAST=${KEY}`]);

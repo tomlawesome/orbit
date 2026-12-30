@@ -35,6 +35,8 @@ const TARGET = "v0.3.6";
 // Newest first, as the manifest lists them; the target itself is not yet a tag.
 const RELEASES = ["v0.3.5", "v0.3.4", "v0.3.3", "v0.3.2", "v0.3.1", "v0.3.0"];
 const TERMINAL = "phase=identity component=image state=failed reason=update-path action=abort";
+// #1990: a stop the target's updateFrom does not hold is not the last one, so the line does not say "then to <target>".
+const NEXT_STOP = "then run the update again from this folder: it names the next release to update to.";
 const NO_VERSION_LINE =
   "This install's .env-orbit does not record an Orbit release version (ORBIT_CONFIG_APPLIED_VERSION), so the installer cannot tell which releases it may update from. Run \"bash scripts/repair.sh --check\" from this directory.";
 
@@ -416,7 +418,34 @@ describe("install.sh --update: the manifest's blockedFrom names the stop (#2113 
 
   it("tells v0.3.5 on v0.3.12's manifest to go through v0.3.7, never the blocked v0.3.8", () => {
     // The position rule names releases[6 - 3], which is v0.3.8.
-    expect(refusalLine(update("v0.3.5", V0312))).toBe("Orbit installer: This install is on v0.3.5. Update to v0.3.7 first, then to v0.3.12.");
+    expect(refusalLine(update("v0.3.5", V0312))).toBe(`Orbit installer: This install is on v0.3.5. Update to v0.3.7 first, ${NEXT_STOP}`);
+  });
+
+  // v0.3.14's lists: v0.3.10, v0.3.8's stop, has left the updateFrom window (#1990).
+  const V0314 = {
+    version: "v0.3.14",
+    releases: ["v0.3.13", "v0.3.12", "v0.3.11", "v0.3.10", "v0.3.9", "v0.3.8", "v0.3.7", "v0.3.6"],
+    updateFrom: ["v0.3.13", "v0.3.12", "v0.3.11"],
+    blockedFrom: { "v0.3.8": "v0.3.10" },
+  };
+
+  it("does not promise v0.3.14 straight after v0.3.10, which v0.3.14's updateFrom no longer holds: the next run names the next stop (#1990)", () => {
+    const line = refusalLine(update("v0.3.8", V0314));
+    expect(line).toBe(
+      `Orbit installer: This install is on v0.3.8. It cannot update straight to v0.3.14: update to v0.3.10 first with ORBIT_VERSION=v0.3.10 ./update.sh from this folder, ${NEXT_STOP}`,
+    );
+    expect(line).not.toContain("then to v0.3.14");
+  });
+
+  it("the same for a release too far back for any updateFrom release (#1990)", () => {
+    expect(refusalLine(update("v0.3.7", V0314))).toBe(`Orbit installer: This install is on v0.3.7. Update to v0.3.10 first, ${NEXT_STOP}`);
+  });
+
+  it("keeps \"then to <target>\" for a stop inside the window, named by blockedFrom or by position (#1990, control)", () => {
+    expect(refusalLine(update("v0.3.8", V0312))).toBe(
+      "Orbit installer: This install is on v0.3.8. It cannot update straight to v0.3.12: update to v0.3.10 first with ORBIT_VERSION=v0.3.10 ./update.sh from this folder, then to v0.3.12.",
+    );
+    expect(refusalLine(update("v0.3.10", V0314))).toBe("Orbit installer: This install is on v0.3.10. Update to v0.3.13 first, then to v0.3.14.");
   });
 
   it("still allows v0.3.12's updateFrom releases", () => {

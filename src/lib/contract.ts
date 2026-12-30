@@ -18,7 +18,7 @@ import type { DocumentHealth as EngineDocumentHealth } from "@/server/document-h
 import type { AlreadyHeld as EngineAlreadyHeld, DocumentSummary as EngineDocumentSummary, ItemDocumentSummary as EngineItemDocumentSummary } from "@/server/document-repository";
 import type { KekRotationStatus } from "@/server/documents/rotation-status";
 import type { requestHouseholdDeletion } from "@/server/household-lifecycle";
-import type { ApiCookies as EngineApiCookies, ApiEvent as EngineApiEvent, ApiHarness as EngineApiHarness, ApprovalView as EngineApprovalView, AvailabilityAnswer as EngineAvailabilityAnswer, HealthAnswer as EngineHealthAnswer, InstanceState as EngineInstanceState, InvitationAnswer as EngineInvitationAnswer, MaintenanceNotice as EngineMaintenanceNotice, SessionAnswer as EngineSessionAnswer, SetupLinkAnswer as EngineSetupLinkAnswer, SignedOutAnswer as EngineSignedOutAnswer, SignInMethodsAnswer as EngineSignInMethodsAnswer } from "@/server/http/types";
+import type { ApiCookies as EngineApiCookies, ApiEvent as EngineApiEvent, ApiHarness as EngineApiHarness, ApprovalView as EngineApprovalView, AvailabilityAnswer as EngineAvailabilityAnswer, HealthAnswer as EngineHealthAnswer, InstanceState as EngineInstanceState, InvitationAnswer as EngineInvitationAnswer, MaintenanceNotice as EngineMaintenanceNotice, SessionAnswer as EngineSessionAnswer, SetupLinkAnswer as EngineSetupLinkAnswer, SetupLinkView as EngineSetupLinkView, SignedOutAnswer as EngineSignedOutAnswer, SignInMethodsAnswer as EngineSignInMethodsAnswer } from "@/server/http/types";
 import type { InstanceContactSettings } from "@/server/instance-contact";
 import type { HouseholdInvitation } from "@/server/invitations";
 import type { ItemDocumentInspectionResult } from "@/server/item-document-inspection";
@@ -194,6 +194,8 @@ export type InstanceState = EngineInstanceState;
 export type MaintenanceNotice = EngineMaintenanceNotice;
 /** `POST /api/invitations/begin` and `/redeem`. */
 export type InvitationAnswer = EngineInvitationAnswer;
+/** `POST /api/auth/local/setup/view`. */
+export type SetupLinkView = EngineSetupLinkView;
 /** `POST /api/auth/approve/view`. */
 export type ApprovalView = EngineApprovalView;
 

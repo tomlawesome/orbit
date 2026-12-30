@@ -37,6 +37,7 @@ chunks:
       paths: []
     tools: [node]
     release: true
+    max_record_age_days: 25
 `;
 
 const vars = (o, n) => Object.entries(o).map(([k, v]) => `${" ".repeat(n)}${k}: ${JSON.stringify(v)}`).join("\n");

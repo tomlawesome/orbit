@@ -27,7 +27,7 @@ import { evidenceSlug, run as lookup } from "./reuse-lookup.mjs";
  */
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, "../..");
-const PIN = "7392eef3ae8e613e642aa42b60f7de07bfbb7a74";
+const PIN = "c89ae490e70c1bcece719aefd8714dbdbdfeb9aa";
 const TEMPLATE_FILE = "scripts/chunks/ci-template.yml";
 
 // Quoted job names unquoted, as the shared readers expect them.
@@ -194,11 +194,11 @@ describe("B. the chunk jobs in ci/chunks-jobs.yml (points 4 to 7)", () => {
     expect(pattern.exec(jobsCode)?.[0] ?? null).toBeNull();
   });
 
-  it("7: chunks:kit gets `tags: [light]` and nothing else", () => {
+  it("7: chunks:kit gets `tags: [orbit-build]` and nothing else (#1741)", () => {
     const kit = jobBlocksOf.get("chunks:kit");
     expect(kit, "chunks:kit").toBeDefined();
     expect(keysOf(kit)).toEqual(["tags"]);
-    expect(topValue(kit, "tags")?.replaceAll(/\s/gu, "")).toBe("[light]");
+    expect(topValue(kit, "tags")?.replaceAll(/\s/gu, "")).toBe("[orbit-build]");
   });
 
   it("7: guard: the file's own default still puts a job on the big runner", () => {
@@ -226,10 +226,17 @@ const verdictFor = (event, job) => {
 };
 
 describe("C. chunks:plan and chunks:run (points 11 to 14)", () => {
-  it("11: chunks:plan runs on the light runner", () => {
+  it("11: chunks:plan runs on the orbit-build runner, as classify does (#1741)", () => {
     const plan = ciBlocks.get("chunks:plan");
     expect(plan, "chunks:plan in .gitlab-ci.yml").toBeDefined();
-    expect(topValue(plan, "tags")?.replaceAll(/\s/gu, "")).toBe("[light]");
+    expect(topValue(plan, "tags")?.replaceAll(/\s/gu, "")).toBe("[orbit-build]");
+  });
+
+  it("11: chunks:plan changes only its tag: it sets stage, tags and rules, and the rules are *chunks_rules (#1741)", () => {
+    const plan = ciBlocks.get("chunks:plan");
+    expect(keysOf(plan)).toEqual(["stage", "tags", "rules"]);
+    expect(topValue(plan, "stage")).toBe("classify");
+    expect(topValue(plan, "rules")).toBe("*chunks_rules");
   });
 
   // Amended: by stage, so that on a promotion nothing long starts before release_readiness has passed (#1860).
@@ -461,12 +468,12 @@ describe("D. fast_coverage (points 16 and 17)", () => {
     });
   }
 
-  it("16: guard: it keeps its lane gate and reuse gate, its merge command, its floor check and the count of 18", () => {
+  it("16: guard: it keeps its lane gate and reuse gate, its merge command, its floor check and the count of 21", () => {
     expect(code).toContain("orbit_lane_admits fast_coverage || exit 0");
     expect(code).toContain("*reuse_gate");
     expect(code).toContain("--merge-reports .vitest/blob");
     expect(code).toContain("scripts/ci/coverage-floor-check.mjs");
-    expect(code).toMatch(/CHUNK_COVERAGE_BLOBS: "18"/u);
+    expect(code).toMatch(/CHUNK_COVERAGE_BLOBS: "21"/u);
     expect(code).toContain('[ "$found" -ne "$CHUNK_COVERAGE_BLOBS" ]');
   });
 
@@ -617,6 +624,62 @@ describe("23: no tool version is read from the repository; the pins are covered 
     const users = [...jobBlocksOf].filter(([, block]) => /^ {4}CHUNK_COSIGN: "true"$/mu.test(block)).map(([name]) => name);
     expect(users.length).toBeGreaterThan(0);
     for (const name of users) expect(patternsSelect(manifestChunks.get(name)?.inputs ?? [], "scripts/ci/ensure-cosign.sh"), name).toBe(true);
+  });
+});
+
+/* ---- G. #2181: max_record_age_days on every coverage chunk ----------------- */
+
+describe("#2181: every chunk that hands on coverage files has max_record_age_days, below their expire_in", () => {
+  // The coverage chunks are the ones the jobs file marks CHUNK_COVERAGE "true": the same marking
+  // scripts/ci/chunk-coverage-blobs.sh reads, so no list is copied here.
+  const coverageJobs = [...jobBlocksOf].filter(([name, block]) => name.startsWith("test:") && /^ {4}CHUNK_COVERAGE: "true"$/mu.test(block));
+  // Each chunk's own text of the manifest, by name (a chunk starts at a two-space name line).
+  const manifest = readFileSync(join(ROOT, "ci/chunks-manifest.yml"), "utf8");
+  const chunkText = new Map();
+  let current = null;
+  for (const line of manifest.slice(manifest.search(/^chunks:/mu)).split("\n").slice(1)) {
+    const head = /^ {2}"([^"]+)":\s*$/u.exec(line);
+    if (head) {
+      current = head[1];
+      chunkText.set(current, []);
+    } else if (current) chunkText.get(current).push(line);
+  }
+  const keyOf = (name) => {
+    const hits = (chunkText.get(name) ?? []).filter((line) => /^ {4}max_record_age_days:/u.test(line));
+    return { count: hits.length, raw: hits[0]?.replace(/^ {4}max_record_age_days:\s*/u, "").replace(/\s+#.*$/u, "").trim() };
+  };
+
+  it("there are coverage chunks to hold (the set is read from the jobs file, 21 today)", () => {
+    expect(coverageJobs.length).toBe(21);
+    for (const [name] of coverageJobs) expect(chunkText.has(name), `${name} is in the manifest`).toBe(true);
+  });
+
+  it("each coverage chunk sets it once, as a whole number from 1 to 29", () => {
+    const bad = [];
+    for (const [name] of coverageJobs) {
+      const { count, raw } = keyOf(name);
+      if (count !== 1 || !/^[0-9]+$/u.test(raw ?? "") || Number(raw) < 1 || Number(raw) > 29) bad.push(`${name}: ${count} key(s), value ${raw}`);
+    }
+    expect(bad).toEqual([]);
+  });
+
+  it("each coverage chunk's value is below the days its job keeps the files (expire_in)", () => {
+    for (const [name, block] of coverageJobs) {
+      const days = Number(/^ {4}expire_in: (\d+) days$/mu.exec(block)?.[1]);
+      expect(days, `${name} expire_in`).toBe(30);
+      expect(Number(keyOf(name).raw), name).toBeLessThan(days);
+    }
+  });
+
+  it("the key is not copied onto chunks that hand on no coverage (an integration chunk is not a coverage chunk)", () => {
+    const names = new Set(coverageJobs.map(([name]) => name));
+    const integration = [...chunkText.keys()].filter((name) => name.startsWith("test:integration:") && !names.has(name));
+    expect(integration.length).toBeGreaterThan(0);
+    for (const name of integration) expect(keyOf(name).count, name).toBe(0);
+  });
+
+  it("the jobs file carries no max_record_age_days: it feeds no chunk's record", () => {
+    expect(jobsText).not.toContain("max_record_age_days");
   });
 });
 

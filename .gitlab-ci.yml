@@ -35,7 +35,9 @@
 # `orbit-build` is the project's own docker-executor runner, registered with
 # `privileged = true` for exactly this. Jobs that need no daemon deliberately
 # stay on the shared runner's `big` or `light` lane (#830), so the one
-# privileged runner is not the queue for the whole pipeline.
+# privileged runner is not the queue for the whole pipeline. The exceptions
+# are `classify`, `chunks:plan` and `chunks:kit`: every test waits for them,
+# so they do not queue behind other projects' jobs (#1741).
 
 # The shared check for personal details (ai/agent-infra#32, #1562): one set of
 # rules for every project, kept on the agent host and mounted read-only into
@@ -81,8 +83,24 @@ include:
   # agent-infra's; what is Orbit's is set at the two jobs below. The jobs file
   # includes the same file: `chunks_inputs_check` fails when the commits differ.
   - project: ai/agent-infra
-    ref: 7392eef3ae8e613e642aa42b60f7de07bfbb7a74
+    ref: c89ae490e70c1bcece719aefd8714dbdbdfeb9aa
     file: scripts/chunks/ci-template.yml
+  # The shared release-record check (#2160, ai/agent-infra#261): its
+  # `release-record` job judges the signed record of a promotion's version
+  # against docs/releasing.md. Pinned by commit, for the reason above; `ref`,
+  # `sha` and RELEASE_RECORD_COMMIT in scripts/release-readiness.mjs, which runs
+  # the same script, are one commit and move together. What is Orbit's is set at
+  # the job below. The version command fetches the tags first: the clone has
+  # none, and without them the version is wrong. `policy` stays off: its rules
+  # are not yet checked against Orbit's release branches (#2160).
+  - project: ai/agent-infra
+    ref: 351f757fd207c086d6ef6545a78aa1e1fc44f207
+    file: scripts/release-record/ci-template.yml
+    inputs:
+      sha: 351f757fd207c086d6ef6545a78aa1e1fc44f207
+      steps: 'What you do, in short'
+      policy: 'off'
+      version_command: 'git fetch --quiet --tags origin && node scripts/calculate-version.mjs --channel preview'
 
 # The template's backmerge-check names gitleaks by tag alone, and it runs on
 # back-merge MRs, which hold the protected publishing tokens. Pin it to the
@@ -237,13 +255,14 @@ workflow:
   when: never
 
 # The nightly browser run (#1412, owner ruling 2026-10-22). Browsers are slow
-# and a merge request into `dev` no longer starts any of them: the ten browser jobs
-# (`smoke`, `smoke_webkit`, `smoke_webkit_mobile`, `smoke_local_only`, and the
+# and a merge request into `dev` no longer starts any of them: the nine browser jobs
+# (#2089's ten, less the second WebKit smoke job folded into the first by #2165:
+# `smoke`, `smoke_webkit`, `smoke_local_only`, and the
 # rig's `rig_chromium`, `rig_firefox`, `rig_webkit`, `rig_webkit_phone`, `film_webkit`, `screens_chromium`;
-# ADR-0039, #1615, #1692, #1546, #2089; the five rig jobs other than `screens_chromium` run as `parallel:` shards)
-# run here, every night on `dev`, and all but those five sharded rig jobs also at
+# ADR-0039, #1615, #1692, #1546, #2089; all six run as `parallel:` shards; #2163)
+# run here, every night on `dev`, and all but the five rig jobs other than `screens_chromium` also at
 # promotion (the `preview` push; owner answer 125, #1763). The
-# nightly alone also runs `pocket_measure`, the full tap-floor measurement,
+# nightly alone also runs `pocket_measure` (two `parallel:` chunks, #2168), the full tap-floor measurement,
 # which never fails the pipeline (#1616).
 #
 # A schedule pushes no commit, which is why `*not_scheduled` stops every
@@ -251,7 +270,7 @@ workflow:
 # ones the browsers need: `classify`, the tests (`chunks:plan`, `chunks:run`,
 # `fast_coverage`), `fast_checks` (it builds the web
 # application the rig serves) and `build_image` (the image the smoke jobs test), then
-# the ten, `pocket_measure`, `backup_drill` (#1927) and `browser_report` (#1546), and `nightly_report` last. Nothing else lists
+# those nine, `pocket_measure`, `backup_drill` (#1927; two chunks, #2167) and `browser_report` (#1546), and `nightly_report` last. Nothing else lists
 # it, so no other job starts.
 #
 # The owner creates the schedule (Settings > CI/CD > Schedules); nothing here
@@ -294,7 +313,7 @@ workflow:
 # issue (`nightly_report`). An empty back-merge never gets here: the
 # back-merge rule above it in each job runs `backmerge-check` alone. Put after
 # `*not_on_hotfix` and before `*no_browsers_on_dev`, in the two lists that hold
-# `smoke`, `smoke_webkit`, `smoke_webkit_mobile` and `screens_chromium`
+# `smoke`, `smoke_webkit` and `screens_chromium`
 # (`acceptance` and `repair_journeys` already run on every merge request).
 .backmerge_to_dev_browsers: &backmerge_to_dev_browsers
   if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME == "preview" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "dev"
@@ -332,9 +351,10 @@ workflow:
 # `hotfix/*` and on the merge request into it alike: the fast, policy,
 # integration, image, image-scan and local-smoke jobs only, plus the launcher
 # build and install check and, on the push, the publish jobs. Put after
-# `*not_scheduled` in the eleven jobs it stops: the ten browser jobs but
-# `smoke_local_only`, and `acceptance` and `repair_journeys` (`smoke`,
-# `smoke_webkit`, `smoke_webkit_mobile`, `rig_chromium`, `rig_firefox`,
+# `*not_scheduled` in the ten jobs it stops: the nine browser jobs
+# (#2089's ten, less the second WebKit smoke job, #2165) less `smoke_local_only`, and
+# `acceptance` and `repair_journeys` (`smoke`,
+# `smoke_webkit`, `rig_chromium`, `rig_firefox`,
 # `rig_webkit`, `rig_webkit_phone`, `film_webkit`, `screens_chromium`, `acceptance`, `repair_journeys`); `record_image` needs
 # them as optional, the five nightly-only sharded rig jobs aside (#1763). One variable is set per event, so the two tests never
 # both match, and neither matches a schedule or a push elsewhere.
@@ -345,7 +365,7 @@ workflow:
 # The browser jobs' rules, one list per tail, each the whole `rules:` value of
 # the jobs that use it (#1362; GitLab takes no list nested in a list, like
 # `.launcher_release_rules`). Order matters: the first rule that matches decides.
-# The three smoke jobs (`smoke`, `smoke_webkit`, `smoke_webkit_mobile`): no
+# The stack smoke jobs (`smoke` and `smoke_webkit`): no
 # browser job on a merge request into `dev` or its push; at promotion and
 # nightly (#1412, `.nightly_browsers`). `smoke_local_only` also runs on a
 # hotfix, so it keeps its own list. `smoke` runs on the release landing too
@@ -374,7 +394,7 @@ workflow:
 
 # `smoke`'s rules (#2122, interim until #2128): `.browser_suite_rules` with
 # `*release_landing_browsers` before `*no_browsers_on_dev`, so the WebKit
-# smoke jobs do not start on the release landing. A second written copy, as
+# smoke job does not start on the release landing. A second written copy, as
 # GitLab takes no list nested in a list; scripts/gitlab-ci-lanes.test.mjs holds
 # the two equal but for that rule. The comments on the shared list hold here.
 .smoke_rules: &smoke_rules
@@ -514,8 +534,7 @@ variables:
   # the content, so both registries serve the same bytes.
   ORBIT_BASE_IMAGE_REGISTRY: registry.tomlawson.io/ai
   # build_launcher's job image (ADR-0031 #3): at least the Go version in
-  # launcher/pin.json's go.mod (go 1.27.4 at the pin this repository
-  # currently carries, v0.4.7). 1.27.3 fixes CVE-2026-111943 (crypto/x509 refuses the
+  # the go.mod of the launcher commit launcher/pin.json names. 1.27.3 fixes CVE-2026-111943 (crypto/x509 refuses the
   # compromised eMudhra intermediates), so the launcher binary built here
   # does not trust certificates forged with them (ai/orbit-launcher#280).
   # A pin bump to a launcher release needing a newer Go needs this bumped
@@ -650,8 +669,9 @@ variables:
 # empty/expired cache -- costs exactly what every run cost before #946:
 # nothing here can fail the job on its own, only fall back to the unwarmed
 # download trivy would have done anyway. Both jobs have bash (the wrapper
-# needs it); scripts/trivy-db-retry.sh retries only a failed database or
-# refused layer download, three attempts in all.
+# needs it); scripts/trivy-db-retry.sh retries only a failed database
+# download, a refused layer download or a refused image lookup, three attempts
+# in all.
 .trivy_db_warm: &trivy_db_warm |
   if [ ! -e "$TRIVY_CACHE_DIR/db/trivy.db" ]; then
     # --timeout 40m: a warm-up gets its own deadline, sized to the download,
@@ -1346,10 +1366,11 @@ variables:
 # Release readiness (#1860, owner 2026-11-16): first on every promotion merge
 # request, and everything else waits for it: `classify`, which has no `needs:`,
 # waits for it by stage, every job rooted at `classify` waits through it, and
-# the other jobs with no `needs:` wait by stage too. The three cheap static
-# checks (gitleaks, private-details, flake_check) keep `needs: []` and start
-# beside it (decided on #1860: under a minute each). Anything else that would
-# start beside it fails scripts/ci/release-readiness-ci.test.mjs. It runs every check scripts/release-readiness.mjs knows in one go and
+# the other jobs with no `needs:` wait by stage too. Four jobs keep `needs: []`
+# and start beside it: the three cheap static checks (gitleaks,
+# private-details, flake_check; decided on #1860: under a minute each) and
+# `release-record` below (#2160). Anything else that would start beside it
+# fails scripts/ci/release-readiness-ci.test.mjs. It runs every check scripts/release-readiness.mjs knows in one go and
 # ends with the list of every failure, so nothing long runs on a promotion that
 # was never ready (v0.3.9 lost two days to checks that only ran at the end).
 # The same script runs locally before the promotion is opened
@@ -1382,16 +1403,44 @@ release_readiness:
     - when: never
   needs: []
   variables:
-    # Full history: the record's signature is read from the last commit that
-    # touched it, and the containment check walks the target branch.
+    # Full history: the shared record check reads the last commit that touched
+    # the record, and the containment check walks the target branch.
     GIT_DEPTH: 0
   script:
     - *docker_cli
     - |
       set -eu
+      # The hotfix branches too: the check looks for a hotfix image's commit on its branch (#2179).
+      # And main: a promotion into preview needs main inside preview (#2186).
       git fetch --quiet --tags origin \
-        "+refs/heads/${CI_MERGE_REQUEST_TARGET_BRANCH_NAME}:refs/remotes/origin/${CI_MERGE_REQUEST_TARGET_BRANCH_NAME}"
+        "+refs/heads/main:refs/remotes/origin/main" \
+        "+refs/heads/${CI_MERGE_REQUEST_TARGET_BRANCH_NAME}:refs/remotes/origin/${CI_MERGE_REQUEST_TARGET_BRANCH_NAME}" \
+        "+refs/heads/hotfix/*:refs/remotes/origin/hotfix/*"
       node scripts/release-readiness.mjs --target "$CI_MERGE_REQUEST_TARGET_BRANCH_NAME" --remote origin
+
+# The shared check of the signed release record (#2160), beside
+# `release_readiness` and on the same merge requests. GitLab merges this block
+# over the template's job of that name, whose script stays the template's; the
+# template forbids a before_script and an after_script here. Its default image
+# has no node, which the version command needs.
+release-record:
+  tags: [light]
+  timeout: 10m
+  image:
+    name: $NODE_IMAGE
+    entrypoint: [""]
+  needs: []
+  rules:
+    - !reference [.dev-landing, job_rule]
+    - !reference [.backmerge-skip, job_rule]
+    - *batch_intake_skip
+    - *hotfix_preview_skip
+    - *promotion_mr
+    - when: never
+  variables:
+    # Full history. With less the template fetches the rest without file
+    # contents, which can break a later job in a checkout the runner reuses.
+    GIT_DEPTH: 0
 
 # The hotfix merge request into `preview` checks that its release tag is still
 # free (#2066, owner 70a): the version is what `publish_channel` will give the
@@ -1660,8 +1709,8 @@ classify:
       printf 'ORBIT_LAUNCHER_COMPAT=%s\n' "$launcher_compat" >> classify.env
       printf 'ORBIT_LANE=%s\n' "$lane" >> classify.env
       cat classify.env
-    # The upgrade matrix's keys (#1665): the newest stable tags per slot and
-    # whether anything install-relevant changed since the last one. Appended to
+    # The upgrade matrix's releases (#1665): the newest stable tag for each
+    # slot, and the newest of them by name. Appended to
     # the file above so they reach the pipeline in the same dotenv report. The
     # tags are fetched because the checkout carries none. With no tags every
     # slot is empty and every cell would SKIP, so on the pipelines that run the
@@ -1678,29 +1727,24 @@ classify:
       fi
       node scripts/ci/upgrade-versions.mjs >> classify.env
       cat classify.env
-    # Whether the cells re-run on this commit (owner 60a, #1665 note 51643):
-    # on the merge request into preview, after a passed run, only a change to
-    # what updates depend on runs them again. The gate never fails this job and
-    # answers `run` on any doubt; a gate that fails or writes nothing counts as
-    # `run` too. Its file is kept as an artefact: later pipelines into preview,
-    # on this merge request or another (#1767), read it to find the commit a
-    # chain of skips relies on and the slot tags the run had. The gate reads
-    # this pipeline's slot tags from its environment, so they are exported from
-    # classify.env first; only its UPGRADE_CELLS lines are appended back, since
-    # the slot lines are in classify.env already and dotenv is capped at twenty.
+    # Which upgrade cells may stand on an earlier pass with the same inputs
+    # (#2152, owner 123c): one line per cell, `run` or `skip`, read in the cell's
+    # job by upgrade-cell-verdict.sh. The gate reads this pipeline's slot tags
+    # from its environment, so they are exported from classify.env first.
+    # Its file travels as an artefact, not in classify.env: eighteen cells do
+    # not fit a dotenv report, which is capped at twenty variables. The gate
+    # answers `run` on any doubt and never fails this job; one that crashes or
+    # writes nothing leaves an empty file, which runs every cell.
     - |
       set -u
       mkdir -p .orbit-upgrade
-      rm -f .orbit-upgrade/gate.env
+      : > .orbit-upgrade/gate.env
       while IFS= read -r line; do
         case "$line" in ORBIT_UPGRADE_SLOT_*=*) export "$line" ;; esac
       done < classify.env
-      if node scripts/ci/upgrade-cells-gate.mjs .orbit-upgrade/gate.env && [ -s .orbit-upgrade/gate.env ]; then
-        sed -n '/^UPGRADE_CELLS/p' .orbit-upgrade/gate.env >> classify.env
-      else
+      if ! node scripts/ci/upgrade-cells-gate.mjs .orbit-upgrade/gate.env; then
         echo "upgrade cells gate: no answer, so the cells run"
-        printf 'UPGRADE_CELLS=run\n' > .orbit-upgrade/gate.env
-        printf 'UPGRADE_CELLS=run\n' >> classify.env
+        : > .orbit-upgrade/gate.env
       fi
     # The reuse keys and, for the jobs whose keys are complete here, the
     # verdict (#898, rekeyed by ADR-0028). A source key per candidate job --
@@ -1790,9 +1834,11 @@ classify:
 
 # In `classify`, not the template's `.pre`: on a promotion it waits, by stage,
 # for release_readiness, so no chunk starts before that has passed (#1860).
+# On orbit's own runner, as `classify` is: every chunk waits for this one-minute
+# job, which queued up to 151 minutes on the shared `light` lane (#1741).
 chunks:plan:
   stage: classify
-  tags: [light]
+  tags: [orbit-build]
   rules: *chunks_rules
 
 # In `fast`, not the template's `test`: `classify` and the other jobs with no
@@ -1854,7 +1900,7 @@ fast_coverage:
       artifacts: false
   variables:
     COREPACK_HOME: $CI_BUILDS_DIR/.corepack
-    CHUNK_COVERAGE_BLOBS: "18"
+    CHUNK_COVERAGE_BLOBS: "21"
     # For the template's download steps in the script.
     CHUNKS_VERSION: !reference [.chunks-tool, variables, CHUNKS_VERSION]
     CHUNKS_SHA256: !reference [.chunks-tool, variables, CHUNKS_SHA256]
@@ -2909,8 +2955,8 @@ rig_chromium:
       # the trace says whether the application was built again.
       node scripts/web-build-stamp.mjs check || echo "the rig will build its own copy"
       # The journeys on rig-desktop and rig-phone. The pixel screens run on
-      # one worker in `screens_chromium`: beside parallel workers their timing
-      # fails (web/playwright.config.js), and one worker cannot shard.
+      # one worker a chunk in `screens_chromium`: beside parallel workers their
+      # timing fails (web/playwright.config.js); three chunks split them (#2163).
       pnpm --filter orbit-web rig:chromium
       # Quarantined tests (agent-infra#30): run and reported, never failing the job.
       # PWTEST_BLOB_DO_NOT_REMOVE keeps the main run's blob in web/blob-report (#1546).
@@ -3147,10 +3193,14 @@ rig_webkit_phone:
     expire_in: 7 days
     when: always
 
-# The Chromium pixel screens (`fidelity` project, 143 tests), split out of
-# `rig_chromium` (#1546). One worker and `fullyParallel: false`: pixel comparison
-# cannot shard, and it must not share a job's CPUs with parallel workers
-# (#1148). `rig_webkit`'s shape, with no `parallel:` and no rig workers.
+# The Chromium pixel screens (`fidelity` project, 184 tests), split out of
+# `rig_chromium` (#1546). Three chunks (`parallel: 3`, #2163), each with one
+# worker and `fullyParallel: false`: the screens must not share a job's CPUs with
+# parallel workers (#1148), but separate jobs do not share them, and a test file
+# is never divided between chunks. web/playwright.config.js turns CI_NODE_INDEX
+# and CI_NODE_TOTAL into `--shard`, as for the rig. The count must equal `shards`
+# in scripts/ci/job-inputs.json. A failed test repeats once by itself in CI. No
+# rig workers.
 screens_chromium:
   stage: acceptance
   tags: [light]
@@ -3158,8 +3208,11 @@ screens_chromium:
   image:
     name: $PLAYWRIGHT_IMAGE
     pull_policy: if-not-present
-  # About 5 minutes of screens plus set-up, with headroom.
+  # All 184 tests in one block took 11.5 to 12.3 minutes when they passed and
+  # ran out of the 15 minutes on a loaded runner (#2163); a third of them is
+  # about 4 minutes of screens plus set-up in each chunk, with headroom.
   timeout: 15m
+  parallel: 3
   # At promotion and nightly (#1412, `.nightly_browsers`), and on the release
   # landing (#2122, `.release_landing_browsers`).
   rules: *rig_rules
@@ -3279,16 +3332,27 @@ browser_report:
     expire_in: 14 days
     when: always
 
-# The full 44 px tap-floor measurement (`pocket-measure`, #1120: about 500
-# boxes, about 11 minutes on four workers), nightly only and never gating
-# (#1616 item 3; owner, 2026-11-01: "every finding that this 11 minute check
-# finds is a low at best"). Off merge requests and off promotion; the tap floor
-# is checked where the code changes instead (the static `--p-hit` rule test in
-# the unit-test chunks, and the per-screen run while building, docs/testing.md). A failed
-# measurement ends this job as a warning (exit 3) and leaves its log;
-# `pocket_measure_filing`, which installs nothing, files the missed screens as
-# one issue labelled `priority: low` (scripts/ci/nightly-browsers.mjs
-# tap-floor), because this job runs `pnpm install` and must never hold the
+# The full 44 px tap-floor measurement (`pocket-measure`, #1120: 528 boxes, about
+# 11 minutes on four workers when one job ran them all), nightly only and never
+# gating (#1616 item 3; owner, 2026-11-01: "every finding that this 11 minute
+# check finds is a low at best"). Off merge requests and off promotion; the tap
+# floor is checked where the code changes instead (the static `--p-hit` rule
+# test in the unit-test chunks, and the per-screen run while building,
+# docs/testing.md).
+#
+# Two chunks (`parallel: 2`, #2168): the one job took 25 of its 30 minutes on
+# the night of 24 Dec on a loaded host. web/playwright.config.js turns
+# CI_NODE_INDEX and CI_NODE_TOTAL into Playwright's own `--shard`; the project
+# is fullyParallel and depends on nothing, so the chunks split by test (264 and
+# 264). The chunks keep the `rig-slot-chromium` group, so they run one after the
+# other. Four workers, the 60 s test limit and no retry stand: a floor miss is a
+# measurement and fails the same way twice.
+#
+# A failed measurement ends a chunk as a warning (exit 3) and leaves its log and
+# a marker named for the chunk, holding the chunk's job address;
+# `pocket_measure_filing`, which installs nothing, files the missed screens of
+# both chunks as one issue labelled `priority: low` (scripts/ci/nightly-browsers.mjs
+# pocket-filing), because a chunk runs `pnpm install` and must never hold the
 # filing token (D-SEC2). A failure that names no screen (install, server,
 # runner) fails the filing job for real, and `nightly_report` files it with
 # the night. No reuse gate or evidence: no other job measures, so nothing
@@ -3300,7 +3364,9 @@ pocket_measure:
   image:
     name: $PLAYWRIGHT_IMAGE
     pull_policy: if-not-present
-  timeout: 30m
+  # Each chunk: about 8 minutes on a quiet host, about 14.5 on the 24 Dec night.
+  timeout: 20m
+  parallel: 2
   interruptible: false
   rules:
     - !reference [.dev-landing, job_rule]
@@ -3322,40 +3388,48 @@ pocket_measure:
     # The main run leaves the quarantined states out (#1670 W-F3); its log is
     # kept so the filer reads the failing screens from it. The quarantined
     # states then run on their own, logged only: they never file anything or
-    # change this job's result (#1670 note 52780).
+    # change this chunk's result (#1670 note 52780). Files carry the chunk's
+    # index and total so the other chunk's do not replace them (#2168).
     - |
+      slug="${CI_NODE_INDEX}-of-${CI_NODE_TOTAL}"
       measured=0
-      pnpm --filter orbit-web pocket-measure > pocket-measure.log 2>&1 || measured=$?
-      cat pocket-measure.log
+      pnpm --filter orbit-web pocket-measure > "pocket-measure-${slug}.log" 2>&1 || measured=$?
+      cat "pocket-measure-${slug}.log"
       quarantined=0
-      pnpm --filter orbit-web pocket-measure:quarantine > pocket-measure-quarantine.log 2>&1 || quarantined=$?
-      echo "quarantined pocket-measure states: exit $quarantined (not filed; see pocket-measure-quarantine.log)"
+      pnpm --filter orbit-web pocket-measure:quarantine > "pocket-measure-quarantine-${slug}.log" 2>&1 || quarantined=$?
+      echo "quarantined pocket-measure states: exit $quarantined (not filed; see pocket-measure-quarantine-${slug}.log)"
       if [ "$measured" -eq 0 ]; then exit 0; fi
       # Filing needs the api-scope token, which this job must never hold
-      # (D-SEC2): `pocket_measure_filing` files from the log.
-      : > pocket-measure.missed
+      # (D-SEC2): `pocket_measure_filing` files from the logs. The marker holds
+      # this chunk's job address for the issue.
+      echo "$CI_JOB_URL" > "pocket-measure-${slug}.missed"
       exit 3
-  # Only the exit above: a miss is a warning (the filing job reads the log); every other failure fails the job.
+  # Only the exit above: a miss is a warning (the filing job reads the logs); every other failure fails the chunk.
   allow_failure:
     exit_codes:
       - 3
   artifacts:
-    name: orbit-pocket-measure
+    name: orbit-pocket-measure-$CI_NODE_INDEX
     paths:
       - web/test-results/
-      - pocket-measure.log
-      - pocket-measure-quarantine.log
-      - pocket-measure.missed
+      - pocket-measure-*-of-*.log
+      - pocket-measure-quarantine-*-of-*.log
+      - pocket-measure-*-of-*.missed
     expire_in: 7 days
     when: always
 
-# Files `pocket_measure`'s misses (D-SEC2). It installs nothing and is the only
-# job that holds SIDECAR_ISSUE_TOKEN for this: the measuring job runs
-# `pnpm install`, so it must not. A green night leaves no marker and files
-# nothing. A log that names no screen, or a failed filing, fails this job for
-# real, and `nightly_report` files it with the night.
+# Files `pocket_measure`'s misses (D-SEC2), from both chunks' logs. It installs
+# nothing and is the only job that holds SIDECAR_ISSUE_TOKEN for this: the
+# chunks run `pnpm install`, so they must not. It asks the chunks' admission
+# question first, so it needs `classify`'s artifacts for ORBIT_LANE: an idle
+# night leaves no logs, and it then says so, files nothing and passes. On a night
+# the lane admits, it fails unless it holds a complete set of logs (every index
+# from 1 to n, one n), after filing what the chunks that did report found. A
+# green night leaves no marker and files nothing. A log that names no screen, or
+# a failed filing, fails this job for real, and `nightly_report` files it with
+# the night.
 pocket_measure_filing:
-  # The measuring job's stage, not `maintenance`: `nightly_report` runs
+  # The chunks' stage, not `maintenance`: `nightly_report` runs
   # `on_failure` in `maintenance` and sees only earlier stages' failures.
   stage: acceptance
   tags: [light]
@@ -3374,49 +3448,70 @@ pocket_measure_filing:
     - !reference [.backmerge-skip, job_rule]
     - *batch_intake_skip
     - *hotfix_preview_skip
-    - *nightly_browsers
+    # `.nightly_browsers`, run even when a chunk broke: the other chunk's misses
+    # are still filed (#2168).
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $ORBIT_NIGHTLY_BROWSERS == "true"
+      when: always
   needs:
     - job: pocket_measure
       artifacts: true
+    - job: classify
+      artifacts: true
   script:
+    - *reach_helpers
+    - orbit_lane_admits pocket_measure || { echo "the chunks did not run, so there is nothing to file"; exit 0; }
     - |
-      [ -e pocket-measure.missed ] || { echo "pocket_measure_filing: no miss to file"; exit 0; }
-      node scripts/ci/nightly-browsers.mjs tap-floor pocket-measure.log
-      echo "pocket_measure_filing: screens under the pocket floors, filed as a Low (#1616; non-blocking)"
+      node scripts/ci/nightly-browsers.mjs pocket-filing .
+      echo "pocket_measure_filing: screens under the pocket floors, filed as a Low if any (#1616; non-blocking)"
 
 # The real-stack backup/restore drill (#1927, owner decision 72a): the old
 # workflow's `scripts/test-backup-restore.sh` step, run with `--own-stack` so it
-# builds an image from this checkout and installs a throwaway deployment of its
-# own (the borrowed-stack path needs the container-validation deployment, which
-# nothing here starts). Nightly only, on the schedule `.nightly_browsers`
-# describes, and never in a merge request or push pipeline. It is not allowed to
-# fail and sits in `acceptance`, before `maintenance`, so a red drill fails the
-# night and `nightly_report` files it like the other nightly checks.
+# installs a throwaway deployment of its own from the image `build_image` built,
+# as `repair_journeys` does (#2167; the borrowed-stack path needs the
+# container-validation deployment, which nothing here starts). Nightly only, on
+# the schedule `.nightly_browsers` describes, and never in a merge request or
+# push pipeline. It is not allowed to fail and sits in `acceptance`, before
+# `maintenance`, so a red chunk fails the night and `nightly_report` files it
+# like the other nightly checks.
 #
 # The in-job daemon rather than the dind service, as for `smoke`: the drill
 # publishes the app and a local registry on 127.0.0.1 and bind-mounts a
 # `mktemp -d` deployment directory, neither of which a dind service can reach.
-# 45m: the image build alone is "several minutes" (the script says so; the
-# `build_image` job gets 20m), then the install, and every restore scenario
-# waits up to 45 s for health.
+#
+# Two chunks (`parallel: 2`, #2167), each a stack of its own and one `--group`
+# of the script's scenario table, so a failure repeats half. They share one
+# resource group and run one after the other: a drill is mostly disk work, and
+# a build slot stays free for `smoke`. 30m a chunk: the whole drill in one job
+# ran past 45m on a loaded night, 14 of them building the image again; at that
+# night's pace a chunk is about 20.
 backup_drill:
   stage: acceptance
   extends: [.privileged_runner, .browser_suite]
-  timeout: 45m
+  timeout: 30m
+  parallel: 2
+  resource_group: heavy-backup_drill
   interruptible: false
+  variables:
+    ORBIT_BACKUP_DRILL_IMAGE: $ORBIT_IMAGE_TAG
   rules:
     - !reference [.dev-landing, job_rule]
     - !reference [.backmerge-skip, job_rule]
     - *batch_intake_skip
     - *hotfix_preview_skip
     - *nightly_browsers
-  needs: *needs_gated
+  needs: *needs_gated_image_checked
   script:
     - *reach_helpers
     - orbit_lane_admits backup_drill || exit 0
+    # No image is a failure, never a reason for the drill to make its own
+    # (#2167). A build that skipped leaves an empty tarball and no tag, and the
+    # script builds when its image variable is empty.
+    - |
+      [ -s image.tar ] && [ -n "${ORBIT_BACKUP_DRILL_IMAGE:-}" ] || { echo "backup_drill: build_image handed over no image (image.tar or its tag is missing)" >&2; exit 1; }
     - *docker_in_job
     - *resource_peak
-    - bash scripts/test-backup-restore.sh --own-stack
+    - docker load --input image.tar
+    - bash scripts/test-backup-restore.sh --own-stack --group "$CI_NODE_INDEX/$CI_NODE_TOTAL"
   after_script:
     # The drill removes its own stack on exit; this stops the daemon and
     # deletes its store, which outlives the job on /builds (#823).
@@ -3470,8 +3565,8 @@ backup_drill:
     variables: { ORBIT_BUILD_FOR_REHEARSAL: "true" }
 
 # Builds the image once and hands it on as a tarball, so `smoke`,
-# `repair_journeys` and `record_image` all exercise and publish the same
-# bytes rather than three builds of the same source. The old workflow rebuilds
+# `repair_journeys`, `backup_drill` and `record_image` all exercise and publish the same
+# bytes rather than a build each of the same source. The old workflow rebuilds
 # instead, because its smoke and publish jobs share one steps anchor.
 .build_image:
   stage: acceptance
@@ -3754,7 +3849,9 @@ backup_drill:
     # `repair_journeys` and `supply_chain_image` read, and the runner reports
     # an upload error on an otherwise green job when a declared artifact is
     # absent -- which is what a skip leaves behind. Nothing reads these
-    # placeholders: all four of those jobs skip on the same condition. They
+    # placeholders: all four of those jobs skip on the same condition, and
+    # `backup_drill` refuses an empty tarball (#2167; the nightly, its only
+    # pipeline, turns every axis on, so the build runs there). They
     # exist so the skip is quiet. A failed build uploads nothing at all, since
     # the artifacts are `on_success`.
     - |
@@ -3925,10 +4022,10 @@ supply_chain_image:
     expire_in: 14 days
     when: always
 
-# What the four browser-suite jobs (`smoke`, `smoke_webkit`, `smoke_webkit_mobile`,
+# What the three browser-suite jobs (`smoke`, `smoke_webkit`,
 # `smoke_local_only`) share (#1362), used as `extends: [.privileged_runner,
 # .browser_suite]`. `extends` merges maps and replaces lists, so only keys
-# every one of the four sets to the same value can be here. The other shared
+# every one of the three sets to the same value can be here. The other shared
 # keys (stage, needs, after_script, the artifacts paths, ORBIT_IMAGE) stay in
 # each job: the script tests read those from the job's own text.
 .browser_suite:
@@ -3953,16 +4050,27 @@ supply_chain_image:
 # iteration path for this same sequence, and it insists on building its own
 # image, on a free 13777/OIDC/SMTP port trio, and on renaming the containers --
 # none of which a job that must test the exact tarball above can give it.
+#
+# Two chunks (#2166), each a job with a stack of its own, running at the same
+# time. tests/e2e/playwright.config.ts reads GitLab's CI_NODE_INDEX and
+# CI_NODE_TOTAL and divides the spec files by their recorded times
+# (tests/e2e/chunk-weights.json); chunk 1 alone runs the checks on an unclaimed
+# instance and the maintenance window. The gate run and the quarantine run after
+# it read the same two variables, so both are the same chunk. The count must
+# equal `shards` in scripts/ci/job-inputs.json: each chunk records and reuses its
+# own evidence.
 smoke:
   stage: acceptance
   extends: [.privileged_runner, .browser_suite]
-  # The suite's own 35m cap + the quarantine run after it (capped at 8m,
-  # agent-infra#30): 43m (#1943 D-F3, owner 83a).
-  timeout: 43m
+  parallel: 2
+  # The suite's own 25m cap + the quarantine run after it (capped at 8m,
+  # agent-infra#30): 33m (#1943 D-F3, owner 83a).
+  timeout: 33m
   needs: *needs_gated_image_checked
-  # One heavy pipeline at a time (#1546, owner 1c): a later pipeline's smoke
-  # queues behind an earlier one's instead of the two slowing each other.
-  resource_group: heavy-smoke
+  # One heavy pipeline at a time (#1546, owner 1c): a later pipeline's chunk
+  # queues behind an earlier one's same chunk instead of the two slowing each
+  # other. A group per chunk, so one pipeline's two chunks run together.
+  resource_group: heavy-smoke-$CI_NODE_INDEX
   variables:
     ORBIT_IMAGE: $ORBIT_IMAGE_TAG
     ORBIT_ACCEPTANCE_OIDC: "true"
@@ -3971,7 +4079,7 @@ smoke:
     COMPOSE_FILES: -f docker-compose.yml -f docker-compose.mail.yml -f compose/docker-compose.acceptance.yml -f compose/docker-compose.ci-cap.yml
   # No browser job on a merge request into `dev` or its push; at promotion and
   # nightly (#1412, `.nightly_browsers`); and on the release landing (#2122,
-  # `.release_landing_browsers`), which the WebKit smoke jobs do not take.
+  # `.release_landing_browsers`), which the WebKit smoke job does not take.
   rules: *smoke_rules
   script:
     - *hotfix_promoted_skip
@@ -3987,9 +4095,30 @@ smoke:
     # configuration is created from ORBIT_IMAGE, the image just loaded.
     - bash scripts/ci/create-test-configuration.sh
     - *stack_diagnostics_on_failure
+    # Early image fetch, step 1 of 2 (#2166 point 17): the stack's images that are
+    # neither built here nor the image under test, fetched while the test services
+    # build below. To remove it, delete this step and step 2; the stack then
+    # fetches them as it starts. Take it out if it saves under 30 s per stack on
+    # three runs. The trap stops a fetch still running when an earlier step fails.
+    - |
+      timeout -k 30s 10m docker compose --env-file .env-orbit $COMPOSE_FILES pull orbit-db orbit-clamav orbit-tika > /tmp/orbit-image-fetch.log 2>&1 &
+      orbit_image_fetch_pid=$!
+      orbit_image_fetch_on_exit() {
+        orbit_image_fetch_status=$?
+        set +e
+        kill "$orbit_image_fetch_pid" 2> /dev/null
+        (exit "$orbit_image_fetch_status")
+        orbit_stack_diagnostics_on_exit
+      }
+      trap orbit_image_fetch_on_exit EXIT
     # The old workflow builds the disposable OIDC provider as a step of its own,
     # before the stack starts. Not extracted, because it is one command.
     - docker compose --env-file .env-orbit $COMPOSE_FILES build orbit-oidc orbit-dkim-dns orbit-greenmail
+    # Early image fetch, step 2 of 2: a failed fetch fails the job here, with what
+    # it printed.
+    - |
+      wait "$orbit_image_fetch_pid" || { rc=$?; echo "smoke: fetching the stack's images failed (exit $rc); its output:"; cat /tmp/orbit-image-fetch.log; exit "$rc"; }
+      trap orbit_stack_diagnostics_on_exit EXIT
     - bash scripts/ci/start-acceptance-stack.sh
     - bash scripts/ci/verify-health-endpoint.sh
     - |
@@ -4020,7 +4149,7 @@ smoke:
         exit 0
       fi
     - |
-      timeout -k 30s 35m bash scripts/test-frontend.sh || { rc=$?; if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then echo "smoke: suite exceeded 35m; the runner is starved (#1921)"; fi; exit "$rc"; }
+      timeout -k 30s 25m bash scripts/test-frontend.sh || { rc=$?; if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then echo "smoke: suite exceeded 25m; the runner is starved (#1921)"; fi; exit "$rc"; }
     # Quarantined tests (agent-infra#30): run and reported, never failing the job.
     - |
       timeout -k 30s 8m bash scripts/test-frontend.sh --quarantine || { echo "smoke: a quarantined test failed (non-blocking, capped at 8 minutes; see the issue named in the test)"; touch .quarantine-failed; }
@@ -4043,7 +4172,8 @@ smoke:
     - bash scripts/ci/stop-acceptance-stack.sh || true
     - *docker_in_job_teardown
   artifacts:
-    name: orbit-playwright-report
+    # Per chunk, so a job that downloads both keeps both reports.
+    name: orbit-playwright-report-$CI_NODE_INDEX
     paths:
       - playwright-report/
       - ci-evidence/
@@ -4053,13 +4183,13 @@ smoke:
 # #1192: WebKit has no Chromium `--host-resolver-rules` switch and no
 # Firefox `network.dns.localDomains`/`network.socket.forcePort` prefs (see
 # firefoxLaunchOptions's #1183 comment in tests/e2e/playwright.config.ts) to
-# send the orbit-oidc redirect anywhere else, so these two jobs resolve it
+# send the orbit-oidc redirect anywhere else, so `smoke_webkit` resolves it
 # the one way left: the job container's own hosts file. The Playwright
-# process they run lives in that same container, alongside the Compose
+# process it runs lives in that same container, alongside the Compose
 # stack's published ports (`.docker_in_job` above runs the daemon IN the job
 # container for exactly this reason -- its own comment), so a browser there
-# that is told orbit-oidc is 127.0.0.1 reaches the real sidecar. Both jobs
-# below pin TEST_OIDC_PORT=4443 so the port in the fixed
+# that is told orbit-oidc is 127.0.0.1 reaches the real sidecar. The job
+# below pins TEST_OIDC_PORT=4443 so the port in the fixed
 # https://orbit-oidc:4443/ issuer URL (compose/docker-compose.acceptance.yml)
 # is always the one Compose actually publishes to -- no port rewrite needed,
 # just the hostname. Writing /etc/hosts needs root, which this job container
@@ -4073,36 +4203,56 @@ smoke:
 .webkit_oidc_hosts: &webkit_oidc_hosts |
   grep -q '[[:space:]]orbit-oidc$' /etc/hosts || echo "127.0.0.1 orbit-oidc" >> /etc/hosts
 
-# #1192: the same suite on WebKit, desktop and phone, each in its own job
+# #2165: chunk 1 of `smoke_webkit` is the desktop device, chunk 2 the phone;
+# anything else fails before the stack is built, never running both or none.
+# ORBIT_E2E_CHUNK=1/1 turns off the config's spec-file split (it would
+# otherwise read CI_NODE_TOTAL=2 and drop `unclaimed` in chunk 2): each chunk
+# is the whole sliver for its device on its own stack. Kept as an anchor so the
+# step reads on its own, as `.webkit_oidc_hosts` does.
+.webkit_chunk_device: &webkit_chunk_device |
+  case "${CI_NODE_INDEX:-}" in
+    1) export ORBIT_E2E_WEBKIT_DEVICES=desktop ;;
+    2) export ORBIT_E2E_WEBKIT_DEVICES=mobile ;;
+    *) echo "smoke_webkit: CI_NODE_INDEX is \"${CI_NODE_INDEX:-}\"; expected 1 (desktop) or 2 (phone)"; exit 1 ;;
+  esac
+  export ORBIT_E2E_CHUNK=1/1
+  echo "smoke_webkit chunk $CI_NODE_INDEX: device $ORBIT_E2E_WEBKIT_DEVICES"
+
+# #1192: the same suite on WebKit, desktop and phone, in a job of its own
 # beside `smoke` -- not inside it. Since #1614 and #1615 (ADR-0039 section 4)
-# both run only the sign-in sliver (tests/e2e/webkit-sliver-specs.txt, chosen
+# it runs only the sign-in sliver (tests/e2e/webkit-sliver-specs.txt, chosen
 # by scripts/test-frontend.sh from ORBIT_E2E_ENGINES=webkit); the rest of
-# WebKit runs on the rig (`rig_webkit`, `rig_webkit_phone`). Desktop and phone
-# together ran close to the same 30m limit that Firefox hit inside `smoke`
-# (#1183), so WebKit splits by device too (ORBIT_E2E_WEBKIT_DEVICES,
-# tests/e2e/playwright.config.ts) rather than sharing one job across both.
-# Everything else is `smoke` exactly -- same gates, `needs`, stack, image,
-# reuse key (scripts/ci/job-inputs.json) and artefacts -- so a red here means
+# WebKit runs on the rig (`rig_webkit`, `rig_webkit_phone`).
+#
+# Two chunks (#2165), one per device, each on a stack of its own and running at
+# the same time: chunk 1 the desktop device, chunk 2 the phone, picked from
+# CI_NODE_INDEX by the step before the stack is built (a chunk number that is
+# not 1 or 2 fails the job). The spec-file split `smoke` uses (#2166) is
+# switched off here with ORBIT_E2E_CHUNK=1/1, so each chunk runs the unclaimed
+# checks, the claim and its whole device. The count must equal `shards` in
+# scripts/ci/job-inputs.json. ORBIT_E2E_WEBKIT_DEVICES
+# (tests/e2e/playwright.config.ts) still picks one device for a run by hand.
+# Everything else is `smoke` but for its early image fetch (#2166) -- same
+# gates, `needs`, stack, image, reuse key and artefacts -- so a red here means
 # the same as a red there.
-# Desktop alone now runs 28-31 minutes (pipelines 2640 and 2643, two jobs cut
-# off at 30m before the suite finished), so its suite is capped at 40m, and
-# the job gets 48m: that cap + the 8m quarantine run (#1943 D-F3, owner 83a).
 smoke_webkit:
   stage: acceptance
   extends: [.privileged_runner, .browser_suite]
-  timeout: 48m
+  parallel: 2
+  # The suite's own 12m cap + the 8m quarantine run (#1943 D-F3, owner 83a;
+  # #2165): 20m.
+  timeout: 20m
   needs: *needs_gated_image_checked
-  # One heavy pipeline at a time (#1546, owner 1c): a later pipeline's smoke_webkit
-  # queues behind an earlier one's instead of the two slowing each other.
-  resource_group: heavy-smoke_webkit
+  # One heavy pipeline at a time (#1546, owner 1c): a later pipeline's chunk
+  # queues behind an earlier one's same chunk instead of the two slowing each
+  # other. A group per chunk, so one pipeline's two chunks run together.
+  resource_group: heavy-smoke_webkit-$CI_NODE_INDEX
   variables:
     ORBIT_IMAGE: $ORBIT_IMAGE_TAG
     ORBIT_ACCEPTANCE_OIDC: "true"
-    # desktop-webkit, plus the unclaimed/setup pair every run needs
-    # (tests/e2e/playwright.config.ts). smoke_webkit_mobile below runs
-    # mobile-webkit instead.
+    # The chunk's device (set by the step before the build), plus the
+    # unclaimed/setup pair every run needs (tests/e2e/playwright.config.ts).
     ORBIT_E2E_ENGINES: webkit
-    ORBIT_E2E_WEBKIT_DEVICES: desktop
     # Pinned, not left to default to the same value, so the /etc/hosts
     # mapping below (.webkit_oidc_hosts) never has to rewrite a port: see its
     # comment.
@@ -4120,6 +4270,7 @@ smoke_webkit:
     - *docker_in_job
     - *resource_peak
     - *webkit_oidc_hosts
+    - *webkit_chunk_device
     - env -u GHCR_PUBLISH_TOKEN -u GITLAB_RELEASE_TOKEN pnpm install --frozen-lockfile
     - docker load --input image.tar
     # configure.sh runs inside the image under test (#1210), so the
@@ -4155,7 +4306,7 @@ smoke_webkit:
         exit 0
       fi
     - |
-      timeout -k 30s 40m bash scripts/test-frontend.sh || { rc=$?; if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then echo "smoke_webkit: suite exceeded 40m; the runner is starved (#1921)"; fi; exit "$rc"; }
+      timeout -k 30s 12m bash scripts/test-frontend.sh || { rc=$?; if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then echo "smoke_webkit: suite exceeded 12m; the runner is starved (#1921)"; fi; exit "$rc"; }
     # Quarantined tests (agent-infra#30): run and reported, never failing the job.
     - |
       timeout -k 30s 8m bash scripts/test-frontend.sh --quarantine || { echo "smoke_webkit: a quarantined test failed (non-blocking, capped at 8 minutes; see the issue named in the test)"; touch .quarantine-failed; }
@@ -4178,108 +4329,8 @@ smoke_webkit:
     - bash scripts/ci/stop-acceptance-stack.sh || true
     - *docker_in_job_teardown
   artifacts:
-    name: orbit-playwright-report-webkit
-    paths:
-      - playwright-report/
-      - ci-evidence/
-    expire_in: 7 days
-    when: always
-
-# #1192: the phone half of smoke_webkit above -- see its comment for why
-# WebKit splits by device. Identical in every other respect.
-smoke_webkit_mobile:
-  stage: acceptance
-  extends: [.privileged_runner, .browser_suite]
-  # The suite's own 25m cap + the 8m quarantine run (#1943 D-F3, owner 83a).
-  timeout: 33m
-  needs: *needs_gated_image_checked
-  # One heavy pipeline at a time (#1546, owner 1c): a later pipeline's smoke_webkit_mobile
-  # queues behind an earlier one's instead of the two slowing each other.
-  resource_group: heavy-smoke_webkit_mobile
-  variables:
-    ORBIT_IMAGE: $ORBIT_IMAGE_TAG
-    ORBIT_ACCEPTANCE_OIDC: "true"
-    # mobile-webkit, plus the unclaimed/setup pair every run needs
-    # (tests/e2e/playwright.config.ts). smoke_webkit above runs
-    # desktop-webkit instead.
-    ORBIT_E2E_ENGINES: webkit
-    ORBIT_E2E_WEBKIT_DEVICES: mobile
-    # Pinned, not left to default to the same value, so the /etc/hosts
-    # mapping below (.webkit_oidc_hosts) never has to rewrite a port: see its
-    # comment.
-    TEST_OIDC_PORT: "4443"
-    COMPOSE_FILES: -f docker-compose.yml -f docker-compose.mail.yml -f compose/docker-compose.acceptance.yml -f compose/docker-compose.ci-cap.yml
-  # No browser job on a merge request into `dev` or its push; at promotion and
-  # nightly (#1412, `.nightly_browsers`).
-  rules: *browser_suite_rules
-  script:
-    - *hotfix_promoted_skip
-    - *reach_helpers
-    - orbit_lane_admits smoke_webkit_mobile || exit 0
-    - *system_lane_gate
-    - *reuse_gate
-    - *docker_in_job
-    - *resource_peak
-    - *webkit_oidc_hosts
-    - env -u GHCR_PUBLISH_TOKEN -u GITLAB_RELEASE_TOKEN pnpm install --frozen-lockfile
-    - docker load --input image.tar
-    # configure.sh runs inside the image under test (#1210), so the
-    # configuration is created from ORBIT_IMAGE, the image just loaded.
-    - bash scripts/ci/create-test-configuration.sh
-    - *stack_diagnostics_on_failure
-    # The old workflow builds the disposable OIDC provider as a step of its own,
-    # before the stack starts. Not extracted, because it is one command.
-    - docker compose --env-file .env-orbit $COMPOSE_FILES build orbit-oidc orbit-dkim-dns orbit-greenmail
-    - bash scripts/ci/start-acceptance-stack.sh
-    - bash scripts/ci/verify-health-endpoint.sh
-    - |
-      set -eu
-      TESTED_IMAGE_VERSION="$ORBIT_IMAGE_VERSION" \
-      PUBLICATION_CHANNEL="$ORBIT_RELEASE_STAGE" \
-      ORBIT_REVISION="${ORBIT_IMAGE_REVISION:-$CI_COMMIT_SHA}" \
-        bash scripts/ci/verify-startup-banner.sh
-    - bash scripts/ci/verify-nonroot-runtime.sh
-    - bash scripts/ci/verify-privacy-boundary.sh
-    # The image ships the browser build that matches its Playwright version, so
-    # nothing is downloaded here: the image's WebKit build is the one this
-    # Playwright version expects. Gated on ORBIT_E2E alone, as `smoke` is
-    # (#1078, #1181): the four verify-*.sh calls above prove runtime
-    # properties of the image that any change can break and stay
-    # unconditional, but the click-through suite is what this axis answers for.
-    #
-    # A skip ends the job here, before *reuse_evidence (#1187): evidence from a
-    # run that never clicked through would let a later pipeline with the same
-    # key -- the promotion among them -- stand on it and skip the suite too.
-    - |
-      if [ "${ORBIT_E2E:-true}" != "true" ]; then
-        echo "skipped: no change to the v19 front end or the browser suite; no reuse evidence recorded"
-        exit 0
-      fi
-    - |
-      timeout -k 30s 25m bash scripts/test-frontend.sh || { rc=$?; if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then echo "smoke_webkit_mobile: suite exceeded 25m; the runner is starved (#1921)"; fi; exit "$rc"; }
-    # Quarantined tests (agent-infra#30): run and reported, never failing the job.
-    - |
-      timeout -k 30s 8m bash scripts/test-frontend.sh --quarantine || { echo "smoke_webkit_mobile: a quarantined test failed (non-blocking, capped at 8 minutes; see the issue named in the test)"; touch .quarantine-failed; }
-    - *reuse_evidence
-    # #1447 (owner 13a): a failed quarantined test shows as "passed with
-    # warnings", after the gate passed and its evidence was written.
-    - if [ -f .quarantine-failed ]; then exit 3; fi
-  # Only the exit above; every other failure still fails the job.
-  allow_failure:
-    exit_codes:
-      - 3
-  after_script:
-    # No diagnostics here: this shell has no daemon to ask (#1100), so the
-    # stack's logs are captured by *stack_diagnostics_on_failure above. The
-    # teardown call stays because it costs nothing and reads plainly; what
-    # actually disposes of the stack either way is *docker_in_job_teardown,
-    # which kills the daemon and removes its store. It reads COMPOSE_FILES and
-    # ORBIT_IMAGE, which are job variables and so are still set in this second
-    # shell.
-    - bash scripts/ci/stop-acceptance-stack.sh || true
-    - *docker_in_job_teardown
-  artifacts:
-    name: orbit-playwright-report-webkit-mobile
+    # Per chunk, so a job that downloads both keeps both reports.
+    name: orbit-playwright-report-webkit-$CI_NODE_INDEX
     paths:
       - playwright-report/
       - ci-evidence/
@@ -4626,16 +4677,23 @@ acceptance:
 # `preview` promotion; owner 59a, which overrides #1546's quick-checks-only rule
 # for these two jobs), on a push to `hotfix/*`, and on a merge request into
 # `dev` that changes a path in `.upgrade_cell_paths` (#1752, owner 126a), where
-# GitLab's `changes:` decides at pipeline creation and the gate answers `run`.
+# GitLab's `changes:` decides at pipeline creation.
 # Never on the `preview` push, a schedule, `main` or a merge request into any
-# other branch. On a merge request into `preview` a new commit re-runs the
-# cells only when it touches what updates depend on (owner 60a): `classify`
-# writes UPGRADE_CELLS=run|skip, and each job's first step honours a skip.
+# other branch.
 #
-# `classify` supplies the slot's tag as ORBIT_UPGRADE_SLOT_<SLOT> and the skip
-# flag ORBIT_UPGRADE_MATRIX through its dotenv file; an empty slot or a diff
-# that touched nothing install-relevant makes the cell print a SKIP verdict and
-# end green. The SLOT list is the one place in this file that repeats
+# A cell whose inputs already passed is skipped (#2152, owner 123c). `classify`
+# decides per cell (scripts/ci/upgrade-cells-gate.mjs); each job's first step,
+# upgrade-cell-verdict.sh, honours a skip only on the Docker version the pass
+# ran on, and its last step, upgrade-cell-record.sh, records a pass. The proof is
+# upgrade-cells/, kept without expiry because a pass counts for as long as its
+# proof is held. GitLab gives a job one expiry, so nothing bulky may be added to
+# these jobs' artefacts. On a merge request into `preview` four of the cells
+# stand only on a pass from a merge request into `preview`; a push to `hotfix/*`
+# runs them all.
+#
+# `classify` supplies the slot's tag as ORBIT_UPGRADE_SLOT_<SLOT> through its
+# dotenv file; an empty slot makes the cell print a SKIP verdict and end green.
+# The SLOT list is the one place in this file that repeats
 # UPGRADE_FROM_COUNT (scripts/ci/upgrade-versions.mjs); a test fails when the
 # two differ. Same in-job daemon as `acceptance`, for the same reason: the
 # candidate registry publishes on 127.0.0.1:5000 and the installed stack
@@ -4688,16 +4746,11 @@ upgrade_cell:
   script:
     - *reach_helpers
     - orbit_lane_admits upgrade_cell || exit 0
-    - |
-      if [ "${UPGRADE_CELLS:-}" = "skip" ]; then
-        slot_key="ORBIT_UPGRADE_SLOT_$(printf '%s' "${SLOT:-}" | tr 'a-z-' 'A-Z_')"
-        eval "slot_tag=\${${slot_key}:-}"
-        echo "upgrade-cell SKIP version=${slot_tag:--} shape=${SHAPE:-plain} reason=\"nothing update-relevant changed since ${UPGRADE_CELLS_SINCE:-?} (#1665)\""
-        exit 0
-      fi
+    - if bash scripts/ci/upgrade-cell-verdict.sh upgrade_cell "$SLOT" "$SHAPE"; then exit 0; fi
     - *docker_in_job
     - mkdir -p "$RUNNER_TEMP"
     - bash scripts/ci/upgrade-cell.sh
+    - bash scripts/ci/upgrade-cell-record.sh upgrade_cell "$SLOT" "$SHAPE"
   after_script:
     - *docker_in_job_teardown
   artifacts:
@@ -4705,7 +4758,7 @@ upgrade_cell:
       - upgrade-cells/
     reports:
       junit: upgrade-cells/*.xml
-    expire_in: 7 days
+    expire_in: never
     when: always
 
 # The two-hop cell (#2113): latest-3 is a blocked starting release, so its
@@ -4755,16 +4808,11 @@ upgrade_cell_two_hop:
   script:
     - *reach_helpers
     - orbit_lane_admits upgrade_cell_two_hop || exit 0
-    - |
-      if [ "${UPGRADE_CELLS:-}" = "skip" ]; then
-        slot_key="ORBIT_UPGRADE_SLOT_$(printf '%s' "${SLOT:-}" | tr 'a-z-' 'A-Z_')"
-        eval "slot_tag=\${${slot_key}:-}"
-        echo "upgrade-cell SKIP version=${slot_tag:--} shape=${SHAPE:-plain} reason=\"nothing update-relevant changed since ${UPGRADE_CELLS_SINCE:-?} (#1665)\""
-        exit 0
-      fi
+    - if bash scripts/ci/upgrade-cell-verdict.sh upgrade_cell_two_hop "$SLOT" "$SHAPE"; then exit 0; fi
     - *docker_in_job
     - mkdir -p "$RUNNER_TEMP"
     - bash scripts/ci/upgrade-cell.sh
+    - bash scripts/ci/upgrade-cell-record.sh upgrade_cell_two_hop "$SLOT" "$SHAPE"
   after_script:
     - *docker_in_job_teardown
   artifacts:
@@ -4772,7 +4820,7 @@ upgrade_cell_two_hop:
       - upgrade-cells/
     reports:
       junit: upgrade-cells/*.xml
-    expire_in: 7 days
+    expire_in: never
     when: always
 
 # The rollback cell (#1987, note 74182 decision 10): latest-1 x plain, updated
@@ -4823,16 +4871,11 @@ upgrade_cell_rollback:
   script:
     - *reach_helpers
     - orbit_lane_admits upgrade_cell_rollback || exit 0
-    - |
-      if [ "${UPGRADE_CELLS:-}" = "skip" ]; then
-        slot_key="ORBIT_UPGRADE_SLOT_$(printf '%s' "${SLOT:-latest-1}" | tr 'a-z-' 'A-Z_')"
-        eval "slot_tag=\${${slot_key}:-}"
-        echo "upgrade-cell SKIP version=${slot_tag:--} shape=rollback reason=\"nothing update-relevant changed since ${UPGRADE_CELLS_SINCE:-?} (#1665)\""
-        exit 0
-      fi
+    - if bash scripts/ci/upgrade-cell-verdict.sh upgrade_cell_rollback "$SLOT" "$SHAPE"; then exit 0; fi
     - *docker_in_job
     - mkdir -p "$RUNNER_TEMP"
     - bash scripts/ci/upgrade-cell-rollback.sh
+    - bash scripts/ci/upgrade-cell-record.sh upgrade_cell_rollback "$SLOT" "$SHAPE"
   after_script:
     - *docker_in_job_teardown
   artifacts:
@@ -4840,7 +4883,7 @@ upgrade_cell_rollback:
       - upgrade-cells/
     reports:
       junit: upgrade-cells/*.xml
-    expire_in: 7 days
+    expire_in: never
     when: always
 
 # The launcher half of the matrix (#1647f, #1666): the plain shape updated
@@ -4891,20 +4934,9 @@ upgrade_cell_launcher:
   script:
     - *reach_helpers
     - orbit_lane_admits upgrade_cell_launcher || exit 0
+    - if bash scripts/ci/upgrade-cell-verdict.sh upgrade_cell_launcher latest-1 launcher; then exit 0; fi
     - |
       set -eu
-      if [ "${UPGRADE_CELLS:-}" = "skip" ]; then
-        echo "upgrade-cell SKIP version=${ORBIT_UPGRADE_SLOT_LATEST_1:--} shape=launcher reason=\"nothing update-relevant changed since ${UPGRADE_CELLS_SINCE:-?} (#1665)\""
-        exit 0
-      fi
-      if [ "${ORBIT_UPGRADE_LAUNCHER:-true}" = "false" ]; then
-        echo "upgrade-cell SKIP version=${ORBIT_UPGRADE_SLOT_LATEST_1:--} shape=launcher reason=\"ORBIT_UPGRADE_LAUNCHER=false: no launcher-relevant change since ${ORBIT_UPGRADE_SINCE:-?} (#1647)\""
-        exit 0
-      fi
-      if [ "${ORBIT_UPGRADE_MATRIX:-true}" = "false" ]; then
-        echo "upgrade-cell SKIP version=${ORBIT_UPGRADE_SLOT_LATEST_1:--} shape=launcher reason=\"ORBIT_UPGRADE_MATRIX=false: the upgrade matrix is off\""
-        exit 0
-      fi
       if [ -z "${ORBIT_UPGRADE_SLOT_LATEST_1:-}" ]; then
         echo "upgrade-cell SKIP version=- shape=launcher reason=\"ORBIT_UPGRADE_SLOT_LATEST_1 is empty: no latest-1 release to upgrade from\""
         exit 0
@@ -4957,6 +4989,7 @@ upgrade_cell_launcher:
       export UPGRADE_CELL_LAUNCHER_SRC="$CI_PROJECT_DIR/.orbit-launcher-src"
       export UPGRADE_CELL_OLD_TREE="$CI_PROJECT_DIR/.orbit-upgrade-old"
       setpriv --reuid=orbit-ci --regid=orbit-ci --init-groups -- env HOME=/home/orbit-ci bash scripts/ci/upgrade-cell-launcher.sh
+    - bash scripts/ci/upgrade-cell-record.sh upgrade_cell_launcher latest-1 launcher
   after_script:
     - *docker_in_job_teardown
   artifacts:
@@ -4964,7 +4997,7 @@ upgrade_cell_launcher:
       - upgrade-cells/
     reports:
       junit: upgrade-cells/*.xml
-    expire_in: 14 days
+    expire_in: never
     when: always
 
 # Live evidence for the repair journeys (#532): a real stack, broken for real,
@@ -5192,9 +5225,11 @@ launcher_install_compat:
   stage: acceptance
   extends: .privileged_runner
   image: $ORBIT_ACCEPTANCE_IMAGE
-  # The live suite's own -timeout is 30m; the job must outlive it so a slow
-  # run fails with the suite's report rather than GitLab's.
-  timeout: 35m
+  # Two chunks side by side (#1741, #2176): chunk 1 runs two named tests, chunk 2
+  # everything else. The suite's own -timeout is 15m; the job's 23m is that plus
+  # 8 (owner 83a), so a slow run fails with the suite's report rather than GitLab's.
+  parallel: 2
+  timeout: 23m
   # Takes the image this pipeline built: the launcher installs *it*, served
   # from the same loopback registry the acceptance job uses, so the candidate
   # install.sh and the image it verifies really are one generation (#736).
@@ -5280,6 +5315,24 @@ launcher_install_compat:
     - *reuse_gate
     - *docker_in_job
     - *step_outputs
+    # Which tests this chunk runs. The two names are written here once: chunk 1
+    # runs them (-run), chunk 2 runs everything else (-skip), so a test the
+    # launcher adds later always runs somewhere. Anchored, so a longer name that
+    # merely contains one of them is not caught.
+    - |
+      set -eu
+      case "${CI_NODE_TOTAL:-}" in
+        2) ;;
+        *) echo "launcher_install_compat: CI_NODE_TOTAL is \"${CI_NODE_TOTAL:-}\", expected 2 (#2176)"; exit 1 ;;
+      esac
+      chunk_one_tests="TestLive_InstallHealthyEndpointThenRemove TestLive_InstallPortConflictFailsCleanly"
+      chunk_one_pattern="^($(printf '%s' "$chunk_one_tests" | tr ' ' '|'))\$"
+      case "${CI_NODE_INDEX:-}" in
+        1) go_select_flag=-run ;;
+        2) go_select_flag=-skip ;;
+        *) echo "launcher_install_compat: CI_NODE_INDEX is \"${CI_NODE_INDEX:-}\", expected 1 or 2 (#2176)"; exit 1 ;;
+      esac
+      echo "launcher_install_compat chunk $CI_NODE_INDEX: go test $go_select_flag $chunk_one_pattern"
     # The tested image, into a disposable loopback registry, exactly as the
     # acceptance job does it: the installer must resolve it through a real
     # registry round trip, the way an operator's does.
@@ -5362,7 +5415,7 @@ launcher_install_compat:
       export ORBIT_LAUNCHER_LIVE_BINARY="$CI_PROJECT_DIR/.orbit-launcher-bin/orbit-launcher"
       # #1560: inside .orbit-launcher-live/, the one place orbit-ci may write
       # in the checkout (made above); it was $CI_PROJECT_DIR/.orbit-launcher-live-raw.log.
-      export ORBIT_LAUNCHER_LIVE_RAW_LOG="$CI_PROJECT_DIR/.orbit-launcher-live/live-raw.log"
+      export ORBIT_LAUNCHER_LIVE_RAW_LOG="$CI_PROJECT_DIR/.orbit-launcher-live/live-raw-$CI_NODE_INDEX.log"
       # The candidate configuration tree -- this commit's own install.sh plus
       # the configuration scripts and .env-orbit.example beside it -- served
       # from the checkout on loopback. Fetching it from the repository-files API
@@ -5462,7 +5515,9 @@ launcher_install_compat:
         done
       ) &
       collector=$!
-      status=0
+      go_log="$CI_PROJECT_DIR/.orbit-launcher-live/go-test-$CI_NODE_INDEX.log"
+      go_status_file="$CI_PROJECT_DIR/.orbit-launcher-live/go-test-$CI_NODE_INDEX.status"
+      rm -f "$go_status_file"
       # #1560: as orbit-ci, with its own home for the Go caches and Docker's
       # client config. setpriv keeps the exports above, PATH included. The job
       # token and every project secret a protected-branch pipeline hands this
@@ -5471,13 +5526,23 @@ launcher_install_compat:
       # new project secret here too. This is
       # leak hygiene, not a security boundary: orbit-ci is in the docker group
       # of a root daemon, which is root in all but name.
-      (cd .orbit-launcher-src && setpriv --reuid=orbit-ci --regid=orbit-ci --init-groups -- env -u CI_JOB_TOKEN -u CI_BUILD_TOKEN -u CI_REGISTRY_PASSWORD -u CI_DEPENDENCY_PROXY_PASSWORD -u CI_REPOSITORY_URL -u CI_DEPLOY_PASSWORD -u GITLAB_RELEASE_TOKEN -u GHCR_PUBLISH_TOKEN -u BASE_REPIN_TOKEN -u DOOR_IMPORT_TOKEN -u RENOVATE_TOKEN -u GITHUB_COM_TOKEN -u SIDECAR_ISSUE_TOKEN -u ORBIT_REGISTRY_TOKEN -u ORBIT_READ_TOKEN -u GITHUB_HANDOFF_TOKEN HOME=/home/orbit-ci go test -tags live -count=1 -v -timeout 30m ./test/live/...) || status=$?
+      { (cd .orbit-launcher-src && setpriv --reuid=orbit-ci --regid=orbit-ci --init-groups -- env -u CI_JOB_TOKEN -u CI_BUILD_TOKEN -u CI_REGISTRY_PASSWORD -u CI_DEPENDENCY_PROXY_PASSWORD -u CI_REPOSITORY_URL -u CI_DEPLOY_PASSWORD -u GITLAB_RELEASE_TOKEN -u GHCR_PUBLISH_TOKEN -u BASE_REPIN_TOKEN -u DOOR_IMPORT_TOKEN -u RENOVATE_TOKEN -u GITHUB_COM_TOKEN -u SIDECAR_ISSUE_TOKEN -u ORBIT_REGISTRY_TOKEN -u ORBIT_READ_TOKEN -u GITHUB_HANDOFF_TOKEN HOME=/home/orbit-ci go test -tags live -count=1 -v -timeout 15m "$go_select_flag" "$chunk_one_pattern" ./test/live/...) && echo 0 > "$go_status_file" || echo "$?" > "$go_status_file"; } 2>&1 | tee "$go_log"
+      status="$(cat "$go_status_file" 2>/dev/null || echo 1)"
       kill "$collector" 2>/dev/null || :
       wait "$collector" 2>/dev/null || :
       # Not `exit "$status"`: the reuse evidence below is the job's last line
       # precisely so it is reached only when everything before it passed (#898),
       # and this block used to leave the job whatever the suite did.
       [ "$status" -eq 0 ] || exit "$status"
+      # go exits 0 for a selection that matched nothing, and a renamed test
+      # would then pass unseen: require a top-level pass, and in chunk 1 both
+      # named tests (-v prints one `--- PASS` line each). Skips elsewhere are fine.
+      grep -Eq '^--- PASS: ' "$go_log" || { echo "launcher_install_compat chunk $CI_NODE_INDEX: no test ran (#2176)"; exit 1; }
+      if [ "$CI_NODE_INDEX" = 1 ]; then
+        for name in $chunk_one_tests; do
+          grep -Eq "^--- PASS: $name " "$go_log" || { echo "launcher_install_compat chunk 1: $name did not run and pass (renamed? #2176)"; exit 1; }
+        done
+      fi
     - *reuse_evidence
   after_script:
     # Never fails the job: this only gathers evidence for the next person to
@@ -5516,7 +5581,7 @@ launcher_install_compat:
       # Nothing further to collect for that half.
     - *docker_in_job_teardown
   artifacts:
-    name: orbit-launcher-compat-live-raw-log
+    name: orbit-launcher-compat-live-raw-log-$CI_NODE_INDEX
     paths:
       # #1560: the raw log moved into a directory orbit-ci owns.
       - .orbit-launcher-live/
@@ -5594,17 +5659,15 @@ record_image:
   needs:
     - job: build_image_release
       artifacts: true
-    # Owner decision 48 (#1636): a `hotfix/*` push skips the ten browser and
+    # Owner decision 48 (#1636): a `hotfix/*` push skips the five browser and
     # acceptance jobs marked `optional: true` below (`*not_on_hotfix`).
     # GitLab refuses a pipeline whose job needs a job its rules excluded,
-    # unless the need is optional; on a `preview` push all ten still run
+    # unless the need is optional; on a `preview` push all five still run
     # and still gate this job.
     - job: smoke
       optional: true
     # #1192: WebKit, desktop and phone, gates publication the same way.
     - job: smoke_webkit
-      optional: true
-    - job: smoke_webkit_mobile
       optional: true
     - job: acceptance
       optional: true
@@ -6588,7 +6651,8 @@ install_bootstrap_latest:
 #                       evidence. Environment scope `ci-read-tokens` (owner,
 #                       2026-10-28), as are ORBIT_BASE_IMAGE_PULL_USER/_TOKEN:
 #                       only the jobs declaring that environment -- classify,
-#                       build_image, release_readiness (owner 50a, #1860)
+#                       build_image, build_image_release, release_readiness
+#                       (owner 50a, #1860), hotfix_tag_free
 #                       and signing_image_age -- receive them;
 #                       scripts/gitlab-ci-lanes.test.mjs keeps that list
 #                       and the readers equal.

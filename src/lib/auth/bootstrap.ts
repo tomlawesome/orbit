@@ -253,7 +253,7 @@ export async function verifyClaim(input: string): Promise<ClaimVerdict> {
 }
 
 export function claimCookieName(config: AuthConfig): string {
-  return config.secureCookies ? "__Secure-orbit-claim" : "orbit-claim";
+  return config.secureCookies ? "__Host-orbit-claim" : "orbit-claim";
 }
 
 /**

@@ -70,9 +70,11 @@ describe("the guard's own rule", () => {
 });
 
 // chunk-inputs: scripts/**/*.sh
+// Not the test fixtures: release-record.sh there is agent-infra's file, copied
+// unchanged and never shipped (#2160); its bare returns are inside awk programs.
 const shipped = execFileSync("/usr/bin/git", ["-C", ROOT, "ls-files", "scripts/*.sh"], { encoding: "utf8" })
   .split("\n")
-  .filter(Boolean);
+  .filter((file) => file !== "" && !file.startsWith("scripts/test-support/fixtures/"));
 
 describe("no shipped shell script passes a status on by a bare `return` (#2035)", () => {
   it("finds the shell scripts", () => {

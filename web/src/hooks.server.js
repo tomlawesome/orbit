@@ -347,7 +347,7 @@ export async function handle({ event, resolve }) {
     if (answer !== null) return answer;
   }
 
-  if (event.request.body === null) return gated(event, resolve);
+  if (event.request.body === null) return withoutReferrer(event, await gated(event, resolve));
 
   /* The request body limit (#1285), ahead of every other step, for a page or
      an address nobody serves, and afterwards a drain of what was left unread
@@ -358,11 +358,28 @@ export async function handle({ event, resolve }) {
     const held = await holdBody(event.request, event.route.id, context);
     if (held instanceof Response) return held;
     replaceRequest(event, held);
-    return await gated(event, resolve);
+    return withoutReferrer(event, await gated(event, resolve));
   } finally {
     /* In a `finally`, because a redirect or an error is thrown, not returned. */
     drainUnread(event.request);
   }
+}
+
+/**
+ * The setup link's answer, told never to pass its own address on (#2172,
+ * ADR-0055 §5): the address holds a one-use secret. Set here rather than in the
+ * page's load, so that the locked and maintenance screens answered at that
+ * address carry it too, and it says nothing about whether the link works. Any
+ * other page is returned as it is. Rebuilt for the reason `neverStored` gives.
+ *
+ * @param {import("@sveltejs/kit").RequestEvent} event
+ * @param {Response} page
+ */
+function withoutReferrer(event, page) {
+  if (event.route.id !== "/setup/[token]") return page;
+  const headers = new Headers(page.headers);
+  headers.set("referrer-policy", "no-referrer");
+  return new Response(page.body, { status: page.status, statusText: page.statusText, headers });
 }
 
 /**

@@ -245,6 +245,8 @@ export const configurationSettings = [
   "ai",
   /* OPERATOR_ALERT_ADDRESS (#1405): where Orbit writes when it cannot run safely. */
   "alerts",
+  /* ORBIT_TRUSTED_PROXIES (ADR-0054): the proxies Orbit takes a client's address from. */
+  "trusted-proxies",
 ] as const;
 export type ConfigurationSetting = typeof configurationSettings[number];
 
@@ -273,6 +275,12 @@ export const operationalEvents = {
      was involved — and an operator reading the log should be able to tell the
      three apart at a glance. */
   "auth.local": "authentication",
+  /* What became of one forgotten-password request (ADR-0055 §9), as one word
+     in the detail. Never an address or a user id. */
+  "auth.reset": "authentication",
+  /* The limits on wrong passwords by visitor address (ADR-0054 section 7), as
+     one word in the detail: `ban_started` or `store_full`. Never an address. */
+  "auth.address_limit": "authentication",
   "notification.worker": "notification",
   "document.worker": "document",
   "document.job": "document",

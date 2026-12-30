@@ -131,16 +131,17 @@ Merge requests into `dev` and pushes to `dev` run:
   journeys (`repair_journeys`) against that build.
 
 The nine browser jobs run elsewhere (#1412). They are the stack suite in
-three jobs side by side -- `smoke` in Chromium, desktop and phone, and
-`smoke_webkit` / `smoke_webkit_mobile` running the WebKit sign-in sliver,
-desktop and phone (#1192, ADR-0039 section 4) -- plus `smoke_local_only` and
+two jobs side by side -- `smoke` in Chromium, desktop and phone, in two chunks
+with a stack each (#2166), and
+`smoke_webkit` running the WebKit sign-in sliver, desktop and phone in two chunks
+with a stack each (#1192, #2165, ADR-0039 section 4) -- plus `smoke_local_only` and
 the rig on the no-Docker runners (#1615): `rig_chromium` (journeys on desktop
 and phone), `rig_firefox` (desktop), `rig_webkit` (desktop) and
 `rig_webkit_phone` (phone, one test at a time, #2089), each a set of
 `parallel:` shards (3, 2, 4 and 5; #1546). `film_webkit` (the phone
 film, #1692) also runs there, in 2 shards; it is a job of its own, split out of
 `rig_webkit`, not a rig job (ADR-0042). So does `screens_chromium` (the pixel
-screens, one worker), split out of `rig_chromium` (#1546). The tap-floor measurement is
+screens, three chunks of one worker each, #2163), split out of `rig_chromium` (#1546). The tap-floor measurement is
 `pocket_measure`, nightly only. They run every night on `dev` when `dev` has moved since the last
 nightly run, and a red night opens an issue; at promotion, meaning the merge
 requests into `preview` and `main` and pushes to `preview` and `hotfix/*`
@@ -170,12 +171,12 @@ the run reported; do not use broad Docker prune or delete commands.
 
 ## What the accessibility checks cover
 
-The `smoke`, `smoke_webkit` and `smoke_webkit_mobile` jobs run the
+The `smoke` and `smoke_webkit` jobs run the
 Playwright suite in `tests/e2e/` against the production container just built,
 with the throwaway OIDC profile. In CI the suite runs on desktop Chromium and
 mobile Chromium (a Pixel 7 profile) in `smoke`, and desktop WebKit (Safari)
-and mobile WebKit (an iPhone 15 profile) in `smoke_webkit` and
-`smoke_webkit_mobile`, which run only the sign-in sliver
+and mobile WebKit (an iPhone 15 profile) in `smoke_webkit`,
+which runs only the sign-in sliver
 (`tests/e2e/webkit-sliver-specs.txt`); Firefox runs the rig instead
 (`rig_firefox`, ADR-0039 section 4, #1615). The two Chromium projects cover both of Orbit's
 layouts, and Firefox and WebKit repeat them on their own engines (#1183,
@@ -184,8 +185,8 @@ one project at a time, for the Chromium and Firefox projects only -- WebKit
 has no maintenance pass of its own yet. Locally, `scripts/test-e2e-local.sh`
 runs all five unless told otherwise; `ORBIT_E2E_ENGINES=chromium`, `=firefox`
 or `=webkit` picks one engine the way the jobs do, and
-`ORBIT_E2E_WEBKIT_DEVICES=desktop` or `=mobile` narrows WebKit further the
-way `smoke_webkit` and `smoke_webkit_mobile` do. On the development host the
+`ORBIT_E2E_WEBKIT_DEVICES=desktop` or `=mobile` narrows WebKit to
+one device. On the development host the
 WebKit projects run inside the CI Playwright image rather than on the host,
 which lacks WebKit's system packages (#1235). The automated checks are
 deliberately representative, not device certification:
@@ -397,13 +398,13 @@ Each script's own header holds its full usage.
 | `scripts/test-backend.sh` | Static analysis and the fast Vitest suite. |
 | `scripts/test-frontend.sh` | Playwright against a running instance. It leaves out tests tagged `@quarantine` (flaky at three sightings, agent-infra#30), which `--quarantine` runs on their own: CI's browser jobs and the rig jobs (`rig_chromium`, `rig_firefox`, `rig_webkit`, `rig_webkit_phone`, `film_webkit`) run their quarantined tests after the gate; a failure there marks the job "passed with warnings" (exit 3, the only failure it allows; #1447), and a run so marked is not reused. In a file that runs in serial order, the tests after a quarantined one usually use its state, so they are tagged too and move with it. |
 | `pnpm --filter orbit-web rig` | The rig (#1614, ADR-0039): browser specs in `web/tests/rig/` against the fixture app, in parallel (`ORBIT_RIG_WORKERS`, default half the CPUs, at least two). `rig` is Chromium desktop and phone; `rig:firefox` and `rig:webkit` (desktop and phone; `rig:webkit:desktop` and `rig:webkit:phone` one each) are their own commands, as WebKit needs the CI Playwright image on this host; `rig:all` runs all five. |
-| `pnpm --filter orbit-web fidelity` | The v19 visual gate: stands up the adapter-node build and the mockup host, compares every screen in `SCREENS` against the committed baselines. In CI it runs as `screens_chromium` (it left `rig_chromium` in #1546), pinned to the Playwright image the baselines were proven against; run it locally the same way if a diff disagrees. |
+| `pnpm --filter orbit-web fidelity` | The v19 visual gate: stands up the adapter-node build and the mockup host, compares every screen in `SCREENS` against the committed baselines. In CI it runs as `screens_chromium` (it left `rig_chromium` in #1546), in three chunks, repeating a failed test once (#2163), pinned to the Playwright image the baselines were proven against; run it locally the same way if a diff disagrees. |
 | `scripts/test-integration.mjs` | Integration suite against a real database. |
 | `scripts/test-e2e-local.sh` | Local stack with disposable OIDC and GreenMail sidecars, then Playwright. `--profile local-only` swaps them for an Orbit with no identity provider and runs the short list in `tests/e2e/local-only-specs.txt`, which is what CI's `smoke_local_only` runs too (#916). `--reuse PROJECT` skips the build and `compose up` and runs Playwright against a stack a prior `--keep` run left up, identified by Compose's project/service labels and health-checked first; it never tears that stack down (#947). `--ci-cap` adds the cpu/memory overlay CI's acceptance stack runs under, so a local timing measurement transfers; off by default because an uncapped stack is the faster loop (#1080). **WebKit runs on this host only inside the CI Playwright image** (`mcr.microsoft.com/playwright:v1.63.0-noble`, already pulled): the host lacks WebKit's system packages, and that is not a reason to leave the check to a pipeline. The script does this itself for any run that includes a WebKit project (#1235); `--project desktop-webkit --spec <file>` with `--reuse` runs one file in WebKit alone. A change to a WebKit-affected e2e test is run locally on both WebKit projects before it is pushed; the pipeline is the second check, not the first (owner, 2026-10-06). |
 | `scripts/test-install-acceptance.sh` | Real fresh install to a healthy `/api/health`, asserting `docs/installer-guarantees.md`; OIDC discovery is a fixture, so no provider credentials are needed. |
 | `scripts/test-install-bootstrap.sh` | The direct bootstrap path (not a supported install entry since ADR-0031's 2026-10-04 amendment; `get-orbit.sh` is): fetches `install.sh` over the network from a branch, pipes it to bash, and proves the channel tag resolved to the digest the registry serves right now. Real network and registry; only OIDC discovery is redirected, to the `tests/oidc` sidecar. Non-interactive path only; `--red` proves the digest assertion fires. Runs two ways (#724): weekly, via the `install_bootstrap` job in `.gitlab-ci.yml` (maintenance stage, `INSTALL_BOOTSTRAP=true`), `--red` then the green run in that one job; and green-only, via `verify_bootstrap` in `.github/workflows/publish-from-gitlab.yml`, right after that workflow's `publish` job moves GHCR's `preview` tag, the publication path that can actually invalidate what the harness asserts. |
-| `scripts/test-backup-restore.sh` | Backup and restore acceptance drill. Locally run it with `--own-stack`: it builds the working tree, installs a throwaway deployment (Compose project `orbit-backup-drill`) and removes it on every exit (#1273). Needs a host with no Orbit stack and no `*orbit-db-data` volume. With `--own-stack` it also uploads a real document through the app (`scripts/ci/upgrade-seed.sh seed`) and downloads it after every restore the drill expects to succeed and after the recovery-bundle import, so a document is proved to decrypt (#1199); needs `jq`. Without the flag it borrows the deployment `.env-orbit` names and never removes it; that path needs a deployment already running, which CI does not start. CI's nightly `backup_drill` job runs it with `--own-stack` (#1927; the borrowed path was #1241's). |
-| `scripts/test-repair-journeys.sh` | Live repair journeys: installs a real stack, breaks it, and proves `repair.sh` recovers it (`--list` shows which journeys are live and which are still absent). |
+| `scripts/test-backup-restore.sh` | Backup and restore acceptance drill. Locally run it with `--own-stack`: it builds the working tree, installs a throwaway deployment (Compose project `orbit-backup-drill`) and removes it on every exit (#1273). Needs a host with no Orbit stack and no `*orbit-db-data` volume. With `--own-stack` it also uploads a real document through the app (`scripts/ci/upgrade-seed.sh seed`) and downloads it after every restore the drill expects to succeed and after the recovery-bundle import, so a document is proved to decrypt (#1199); needs `jq`. Without the flag it borrows the deployment `.env-orbit` names and never removes it; that path needs a deployment already running, which CI does not start. `--list-scenarios` prints the names of its scenarios, `--group 1/2` or `--group 2/2` runs one half of them, and the log gives each one's seconds. CI's nightly `backup_drill` job runs it with `--own-stack` in two chunks, one group each, on the image `build_image` built (`ORBIT_BACKUP_DRILL_IMAGE`) instead of building its own (#1927, #2167; the borrowed path was #1241's). |
+| `scripts/test-repair-journeys.sh` | Live repair journeys: installs a real stack, breaks it, and proves `repair.sh` recovers it (`--list` shows the journeys, and any still absent). The last, `exact-image-prior-version` (#680), tears that stack down and installs the newest published release with its own installer, then repairs, backs up and restores it with this checkout's `repair.sh`, `backup.sh` and `restore.sh`; it needs github.com and ghcr.io, and `--journey exact-image-prior-version` runs it alone without building an image. |
 | `scripts/test-malware-scanner.sh` | ClamAV detection. |
 | `scripts/test-scanner-container.sh` | By hand, not in CI: the ClamAV service from `docker-compose.yml` on its own, under its own names. Proves the container comes back when clamd is killed, keeps running when the updater dies, starts offline and stops quickly (#2123). Offline and without pulling; `--online` adds the first download into an emptied volume. |
 | `scripts/test-secret-scan.sh` | Proves the `gitleaks` CI job's full-history scan fires: plants a synthetic secret in a throwaway `mktemp -d` git repo (never committed to Orbit) and asserts detection and redaction. |
@@ -636,11 +637,13 @@ code that sets a tap size changes, cheapest first (ADR-0039 §6, #1616):
    title. A route that names no screen fails and lists the ones that exist.
 3. **Everything, nightly only.** `web/tests/fidelity/pocket-measure.spec.js`
    (`MIN_HIT`, #1120) is the geometry proof: about 500 boxes, about 11
-   minutes. It runs nightly only, in its own job (`pocket_measure`), and never
+   minutes as one run. It runs nightly only, in its own job (`pocket_measure`,
+   two chunks, `parallel: 2`, #2168), and never
    gates a merge request or a promotion (owner, 2026-11-01; see [the quality
    strategy](quality-strategy.md)): a miss is a Low (a cosmetic defect, fixed
    when convenient), so the job files one issue labelled `priority: low`
-   naming the screens and ends as a warning instead of failing the pipeline
-   (#1616). The quarantined states run after it on their own
-   (`pocket-measure:quarantine`), logged only: they never file anything or
-   change the job's result (#1670).
+   naming the screens of both chunks and ends a chunk as a warning instead of
+   failing the pipeline (#1616). By hand, `pnpm --filter orbit-web
+   pocket-measure` still runs all of it. The quarantined states run after it
+   on their own (`pocket-measure:quarantine`), logged only: they never file
+   anything or change a chunk's result (#1670).

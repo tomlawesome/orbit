@@ -246,6 +246,42 @@ describe("a missing or unusable ORIGIN injects nothing and warns once (#1565)", 
   });
 });
 
+/** The lines of the child's output that name APP_URL. */
+function appUrlWarnings(output) {
+  return output.split("\n").filter((line) => line.includes("APP_URL"));
+}
+
+describe("an ORIGIN that is not APP_URL's origin is warned about once, naming both settings (#2151 API-R4)", () => {
+  it.each([
+    ["another host", "https://orbit.example", "https://other.example"],
+    ["another scheme", "http://orbit.example", "https://orbit.example"],
+    ["another port", "https://orbit.example:8443", "https://orbit.example"],
+  ])("%s", async (_name, origin, appUrl) => {
+    const run = start({ origin, env: { APP_URL: appUrl } });
+    const { port } = await run.ready;
+
+    const lines = appUrlWarnings(run.output());
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain("ORIGIN");
+    /* The server still starts and still holds ORIGIN's headers: the line is a hint, not a refusal. */
+    expect(await run.request(port)).toMatchObject({ host: new URL(origin).host });
+  });
+
+  it.each([
+    ["the same origin", "https://orbit.example", "https://orbit.example"],
+    ["APP_URL with a trailing slash", "https://orbit.example", "https://orbit.example/"],
+    ["APP_URL with a path, as the entrypoint reads it", "https://orbit.example", "https://orbit.example/orbit"],
+    ["a default port written out", "https://orbit.example", "https://orbit.example:443"],
+    ["an upper-case host", "https://orbit.example", "https://Orbit.Example"],
+    ["APP_URL unset", "https://orbit.example", undefined],
+  ])("says nothing for %s", async (_name, origin, appUrl) => {
+    const run = start({ origin, env: appUrl === undefined ? {} : { APP_URL: appUrl } });
+    await run.ready;
+
+    expect(appUrlWarnings(run.output())).toEqual([]);
+  });
+});
+
 describe("the shim sets X-Frame-Options: DENY on every response, whatever ORIGIN is (#1411)", () => {
   it.each([
     ["a good ORIGIN", "https://orbit.example"],

@@ -5,6 +5,7 @@ import { documentKeyProblem, getDocumentConfig } from "@/server/documents/config
 import { getNotificationWorkerSettings } from "@/server/notification-worker";
 import { resolvePushKeys } from "@/server/push-keys";
 import { setConfigurationProblems } from "@/lib/configuration-problems";
+import { parseTrustedProxies } from "@/lib/trusted-proxies";
 import {
   log,
   logFormats,
@@ -168,6 +169,11 @@ export function validateStartupConfiguration(environment: NodeJS.ProcessEnv = pr
   const alertAddress = environment.OPERATOR_ALERT_ADDRESS?.trim();
   if (alertAddress && !z.email().safeParse(alertAddress).success) {
     issues.push({ field: "alerts", code: "configuration_optional" });
+  }
+  /* ORBIT_TRUSTED_PROXIES (ADR-0054): a value that does not parse trusts no
+     proxy and is reported without the value; it never stops the start. */
+  if (parseTrustedProxies(environment.ORBIT_TRUSTED_PROXIES) === null) {
+    issues.push({ field: "trusted-proxies", code: "configuration_optional" });
   }
   /* Outgoing mail is the Mail card's sending row (#1629); a leftover SMTP_*
      line is only read once, by the import, so it is not checked here. The

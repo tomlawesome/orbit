@@ -142,6 +142,9 @@ The event groups you will see:
 | Application and configuration | `application.startup` and `configuration.problem` | an invalid or optional setting is blocked or degraded with a safe fallback and a fixed remediation |
 | Encryption key | `encryption.key` (`state=ready`, naming the key id held) | `state=blocked reason=key_unavailable`: no usable key, the instance is locked (see "Restoring the document key-encryption key"); also each refused sign-in, at most ten a minute, and what happened to the operator alert |
 | Authentication | `auth.configuration`, `auth.provider` | discovery, token and callback failures block sign-in without provider detail |
+| Sign-in limits by address | none | `auth.address_limit` with `state=degraded`, and one word as the detail. `ban_started`: a visitor's address has failed 100 password sign-ins in 24 hours and is refused for the next 24 hours. Several bans that start within a minute write one line, so an attack cannot fill the log; the health answer counts them all. `store_full`: Orbit holds as many addresses as it can, and 100 that still had a count or a ban were pushed out to make room, all within 60 minutes of each other (any hour, not only a clock hour). It is written at most once an hour. Neither line holds an address. A restart clears the limits. See "Putting Orbit behind a proxy" |
+| Forgotten password | `auth.reset` (`state=completed`): a request was dealt with. The detail is one word: `sent`, `link_live` (the account already has a link that works, so no new mail) or `not_eligible` (no account that may be mailed; it does not say why, and administrators are never mailed a reset link). Repeats are not logged. `state=stopping` with `dropped_at_shutdown`: Orbit stopped while requests were waiting, and they can be made again | `state=degraded`: a member may not have got a link that works. `mail_not_configured`: outgoing mail is not set up, or its stored password cannot be read. `send_failed`: the mail did not go. `send_unconfirmed`: the mail server did not say whether it took the mail; the link works if it arrives, and the account gets no other for up to 20 minutes. `send_paused`: Orbit leaves that account alone for a minute after `send_failed`. `database_slow`: the database did not answer within five seconds, or an address could not be looked up, so that request was given up. `queue_full`: a request was dropped because too many were waiting, in all or from one network address; it can be made again. Check the outgoing mail settings for the first four, the database for `database_slow` |
+| Password change notice | none; a notice that went is not logged | `auth.local` with `setting=mail` and `password_notice_failed`: somebody's password was changed through a link, and the mail telling them did not go, or the server did not say whether it took it. The new password works and the notice is not tried again. Check the outgoing mail settings |
 | Database and migrations | `database.connection`, `database.migration` | notices, unavailable connections and migration integrity failures stay bounded |
 | Document, scanner and parser | `document.lifecycle`, `document.scan`, `document.parse`, `document.worker` | required scanning fails closed; retries, recovery and exhaustion name the safe action |
 | Notifications and delivery | `notification.worker`, `delivery.smtp`, `delivery.push` | provider failures are categorised and retried or exhausted, without recipients |
@@ -296,12 +299,15 @@ created, the account still exists. A red line under the button names the
 person ("Ned wasn't emailed"), says why, and has a **send again** button, so
 nothing needs recreating.
 
-A local user who has forgotten their password gets the same treatment. Open
+A local user who has forgotten their password can reset it from the sign-in
+page while outgoing mail is set up (see [Resetting a forgotten
+password](authentication.md#resetting-a-forgotten-password)). Administrators
+cannot, and you can always send a link yourself. Open
 their row in **People** and press **Send a new setup link**. The form says
 where it goes ("Goes to … Any older link stops working."). Set the days, type
 your password if asked, and press **send the link**. It asks for the same
 proof as any other sensitive action. Sending a new link cancels any earlier one
-for that user. Nobody but the primary administrator can send one for the
+for that user. A disabled account must be enabled first. Nobody but the primary administrator can send one for the
 primary administrator's own account (see [Recovering the primary
 administrator](#recovering-the-primary-administrator)). A setup link also signs the person
 in without waiting for an approval email, so it is the way in for someone
@@ -476,6 +482,7 @@ key-encryption key" is the master key that protects each document's own key.
 | `COMPOSE_PROFILES` | Compose | Optional services to run: `processing` for the document text reader, `ai` for the private model server, or both. Empty runs the standard stack. | `processing,ai` |
 | `ORBIT_BIND_ADDRESS` | Compose | Host interface that publishes Orbit. Use loopback when a reverse proxy is on the same host. | `0.0.0.0` |
 | `ORBIT_PORT` | Compose | Host TCP port mapped to container port 3000. | `3000` |
+| `ORBIT_TRUSTED_PROXIES` | Orbit | The reverse proxy in front of Orbit, named so that Orbit can tell visitors apart. Comma-separated IP addresses or ranges, at most 32; no range wider than `/16` (IPv4) or `/64` (IPv6); no host names. Unset or empty means no proxy is named, and wrong passwords are not limited by address. A value Orbit cannot read is reported and ignored. It is not in the generated `.env-orbit`; add it only after reading [Putting Orbit behind a proxy](#putting-orbit-behind-a-proxy). | `192.0.2.10` |
 | `ORBIT_MEMORY_LIMIT` | Compose | Memory limit for the Orbit application container. It must cover the memory that cannot be reclaimed while checking or importing a maximum-size archive: the app's own memory plus the archive scratch file, the 256 MiB quarantine space (about 350 MB for the import check and 700 MB to import, measured on 2026-10-31 with four 50 MB documents; #1566), and Node's own overhead; 2 GB is the default, which fits that with room to spare, so raise it (for example to `3g`) only on a large household. Exporting one peaks near 0.25 GB. Node's heap is set to 70% of the limit automatically, unless `NODE_OPTIONS` sets `--max-old-space-size`. | `2g` |
 | `SESSION_SECRET` | Orbit | Direct session-signing secret. Leave empty when `SESSION_SECRET_FILE` is set. | `<64-character-random-hex>` |
 | `SESSION_SECRET_FILE` | Orbit | File containing the session-signing secret. The Compose stack sets this to `/run/orbit-secrets/orbit-session-secret`. | `.orbit-secrets/session-secret` |
@@ -560,6 +567,93 @@ key, so Orbit cannot read them then. The sending password is encrypted under
 it too, so while the key is missing nothing can be mailed: the fault shows on
 Administration and in the launcher's health check, and this address is told
 once the key is back.
+
+### Putting Orbit behind a proxy
+
+Orbit serves plain HTTP, so every real install has a reverse proxy in front of
+it. Seen from Orbit, every visitor then comes from the proxy. Orbit limits
+wrong passwords by the visitor's address ([Authentication](authentication.md#limits-on-wrong-passwords)),
+and it can only do that if you tell it which proxy to believe. Until you do,
+wrong passwords are not limited by address, and nobody is refused because of
+somebody else's.
+
+Set `ORBIT_TRUSTED_PROXIES` in `.env-orbit` to the proxy's address, for
+example `192.0.2.10`, or to a list: `192.0.2.10,192.0.2.11`. Write it without
+quotes and with no comment on the same line. A proxy in a container may change
+its address each time it starts. Give it a fixed address if you can. Otherwise
+put the proxy and Orbit on a Docker network that holds nothing else, and name
+that network's range, which `docker network inspect` shows under `Subnet`. Do
+not use the network Orbit shares with its database and other services. A range may be no wider than `/16` for IPv4 or `/64` for IPv6, and
+host names are not accepted. An empty entry, such as a trailing comma, makes
+the whole setting unreadable. A range written with extra bits, as `ip addr`
+prints it (`198.51.100.1/16`), means its whole range.
+
+Name the address your proxy connects from. Take it from the proxy's side, never
+from what Orbit seems to see: under rootless Docker, for example, every
+visitor can look like the same gateway.
+
+Your proxy must send the visitor's address in the `X-Forwarded-For` header.
+Caddy and Traefik send it by themselves; nginx needs the line
+`proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`.
+Orbit reads that header only for a request that comes from a named proxy. It
+reads the list from the right, skips every address you named, and takes the
+first one left. If the proxy adds a port, Orbit ignores it. For IPv6, have the
+proxy send the address in square brackets or without a port.
+
+Orbit reads the setting when it starts, so a change needs the same step as any
+other change to `.env-orbit`. If you name a value it cannot read, Orbit still
+starts and trusts no proxy. It then shows an optional configuration problem on
+the administrator's operations answer, and `bash scripts/configure.sh --check`
+prints a `warning ORBIT_TRUSTED_PROXIES` line without stopping an install or an
+update. The line never holds the value.
+
+Read these warnings before you set it. Orbit believes every address you name,
+so a wrong entry gives a device the power to say it is somebody else.
+
+- **Name only the proxy, or a container network that holds only it and Orbit.** Never
+  name a network with people's devices on it, such as your home network. A
+  device inside a named range can put any address in the header.
+- **Name a proxy only if Orbit's port can be reached through that proxy alone.**
+  Set `ORBIT_BIND_ADDRESS` to loopback when the proxy is on the same host. If
+  visitors can reach the port directly and appear to come from a named
+  address, they can forge the header. A Docker network's range includes its
+  gateway, and requests to a published port can arrive from there.
+- **If a CDN or another proxy you do not run sits in front of yours, leave the
+  setting unset.** Its addresses would be counted as if they were visitors.
+
+In every case the worst that a forged address can do is let somebody avoid
+these limits, get another address refused for a day, or show a false address on
+the sign-in approval page. It cannot sign anybody in.
+
+What Orbit keeps is small. It holds the failures in memory only, never on
+disk. A failure stops counting after 24 hours and a ban ends after 24 hours.
+A sweep every 10 minutes clears what has ended from memory. A restart clears everything. There is no list of banned
+addresses, and the only way to lift a ban is to restart Orbit.
+
+#### Checking that it works
+
+The administrator's health answer, `GET /api/admin/health`, has an
+`addressLimits` entry with three fields: `state`, `reason` and `banned`.
+`banned` is how many address groups are banned right now (an IPv6 `/64` counts
+as one). The answer never holds an address, a range or the setting's text. The
+Administration screen does not show it yet.
+
+Orbit looks at the request for the answer first, so open the answer the usual
+way, through your proxy. A request that comes around the proxy gets the state
+the last request through it left.
+
+| `state` | `reason` | What it means and what to do |
+| --- | --- | --- |
+| `off` | `not_named` | The setting is unset or empty. No proxy is named, so wrong passwords are not limited by address. Name your proxy to turn the limits on. |
+| `off` | `unreadable` | The setting has a value Orbit cannot read, so no proxy is named. Write it as described above and run `bash scripts/configure.sh --check`. |
+| `warn` | `not_seen` | A proxy is named, but nothing has reached Orbit from it since Orbit started, this request included. Either the address in the setting is not the one your proxy connects from, or you did not come through the proxy. Open the answer through your proxy and look again; if it stays, correct the address. Until then the limits do nothing. |
+| `warn` | `not_forwarded` | The last request from the named proxy gave no usable address: the `X-Forwarded-For` header was missing or was not an address. Set the proxy to send it. Until then the limits do nothing. |
+| `ok` | `null` | The last request from the named proxy gave an address. Orbit can tell visitors apart. |
+
+`reason` is `null` only when `state` is `ok`. A visitor on your home network
+reaches Orbit with a private address. That counts as `ok`, because the proxy
+passes addresses on, but such a visitor is never counted or refused, since many
+devices share one such address.
 
 ## Outgoing mail
 

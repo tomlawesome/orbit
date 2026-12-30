@@ -185,6 +185,36 @@ describe("reading", () => {
   });
 });
 
+describe("the short-lived proof cookies are host-bound (#2151 API-R5)", () => {
+  const secure = configuration(true);
+  const plain = configuration(false);
+  const SETTERS = [
+    ["the provider sign-in", "oidc", (cookies, config) => authCookies.setTransactionCookie(cookies, VALUE, config), (cookies, config) => authCookies.clearTransactionCookie(cookies, config), 600],
+    ["the step-up proof", "step-up", (cookies, config) => setStepUpProofCookie(cookies, VALUE, config), (cookies, config) => clearStepUpProofCookie(cookies, config), 120],
+    ["the claim proof", "claim", (cookies, config) => setClaimCookie(cookies, VALUE, config), (cookies, config) => clearClaimCookie(cookies, config), 300],
+  ];
+
+  it.each(SETTERS)("%s: on HTTPS, set as __Host-orbit-%s with Path=/, no Domain", async (_what, name, set, _clear, seconds) => {
+    const [line] = await reference((cookies) => set(cookies, secure));
+    expect(line.split(";")[0]).toBe(`__Host-orbit-${name}=${VALUE}`);
+    const parts = line.split("; ");
+    expect(parts).toEqual(expect.arrayContaining([`Max-Age=${seconds}`, "Path=/", "HttpOnly", "Secure", "SameSite=Lax"]));
+    expect(parts.some((part) => /^domain=/iu.test(part))).toBe(false);
+  });
+
+  it.each(SETTERS)("%s: on HTTPS, cleared as __Host-orbit-%s with Path=/ and Max-Age=0", async (_what, name, _set, clear) => {
+    const [line] = await reference((cookies) => clear(cookies, secure));
+    expect(line).toBe(`__Host-orbit-${name}=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Lax`);
+  });
+
+  it.each(SETTERS)("%s: on plain HTTP, set as orbit-%s with Path=/ and no Secure", async (_what, name, set, clear, seconds) => {
+    const [line] = await reference((cookies) => set(cookies, plain));
+    expect(line).toBe(`orbit-${name}=${VALUE}; Max-Age=${seconds}; Path=/; HttpOnly; SameSite=Lax`);
+    const [cleared] = await reference((cookies) => clear(cookies, plain));
+    expect(cleared).toBe(`orbit-${name}=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax`);
+  });
+});
+
 describe("a browser that comes back after the upgrade, with cookies the old stack wrote", () => {
   const config = configuration(true);
   /** The Cookie header a browser makes of the old stack's Set-Cookie lines. */
@@ -199,7 +229,7 @@ describe("a browser that comes back after the upgrade, with cookies the old stac
     const cookies = jar(header);
     expect(cookies.get("__Host-orbit-session")).toBe(VALUE);
     expect(cookies.get("__Host-orbit-pending")).toBe(`${VALUE}-pending`);
-    expect(cookies.get("__Secure-orbit-step-up")).toBe(`${VALUE}..${VALUE}.${VALUE}`);
+    expect(cookies.get("__Host-orbit-step-up")).toBe(`${VALUE}..${VALUE}.${VALUE}`);
   });
 
   it("a sealed value still opens: the claim, and the sign-in under way", async () => {
@@ -211,7 +241,7 @@ describe("a browser that comes back after the upgrade, with cookies the old stac
       authCookies.setTransactionCookie(sink, sealed, config);
     }));
     expect(await hasClaimProof(cookies, config)).toBe(true);
-    expect(await openLoginTransaction(cookies.get("__Secure-orbit-oidc"), config)).toMatchObject(transaction);
+    expect(await openLoginTransaction(cookies.get("__Host-orbit-oidc"), config)).toMatchObject(transaction);
   });
 });
 

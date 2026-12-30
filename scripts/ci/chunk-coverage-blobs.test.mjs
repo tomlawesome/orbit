@@ -14,7 +14,7 @@ import { CHUNKS_JOBS_PATH, chunkJobsText, jobBlocks, jobNamesOf } from "../test-
  * fast_coverage as `bash scripts/ci/chunk-coverage-blobs.sh <plan>`, reads the
  * plan `chunks plan` wrote and makes sure .vitest/blob/<CHUNK_SLUG>.json exists
  * exactly once for every coverage chunk. Every coverage chunk must be a SKIP
- * whose reason names the green job, and its file is fetched from that job, even
+ * whose `job_id` (tool 0.2.0) is the green job, and its file is fetched from that job, even
  * when the chunk ran in this pipeline. Anything else is reported, and the
  * script exits 1 after reporting all of it. Written from the specification
  * alone; the real script runs against a local fake GitLab and a curl wrapper
@@ -48,7 +48,7 @@ const jobsYml = (chunks) =>
   chunks
     .map(({ name, kind, coverage }) => {
       const vars = [`CHUNK_SLUG: "${slugOf(name)}"`];
-      if (kind === "node") vars.push(`CHUNK_COVERAGE: "${coverage}"`, 'CHUNK_COSIGN: "false"');
+      if (kind === "node" || kind === "node_light") vars.push(`CHUNK_COVERAGE: "${coverage}"`, 'CHUNK_COSIGN: "false"');
       if (kind === "docker") vars.push('CHUNK_GREENMAIL: "false"');
       if (kind === "integration") vars.push('CHUNK_WEB_BUILD: "false"');
       return `"${name}":\n  extends: .chunk_${kind}\n  variables:\n${vars.map((v) => `    ${v}`).join("\n")}\n  script:\n    - echo hi\n`;
@@ -68,12 +68,21 @@ const green = (job) => `green: job ${job}, pipeline ${job + 1000}, commit 012345
 const JOB = { "test:node:alpha": 101, "test:node:beta": 202, "test:node:gamma": 303, "test:node:plain": 404 };
 // A plan in which every .chunk_node chunk is SKIP on a green record, the others as `chunks plan` would leave them.
 const planEntry = (chunk, decision, reason) => ({ chunk, decision, reason, base: "a".repeat(64), unknown_tools: [] });
+// Tool 0.2.0 (SPEC 9.3): a SKIP row carries `job_id`, a JSON number, next to the reason; a RUN, CHECK or OUTSIDE row has none.
+const skipEntry = (chunk, job) => ({ ...planEntry(chunk, "SKIP", green(job)), final: "b".repeat(64), job_id: job });
 const goodPlan = () => [
-  ...Object.entries(JOB).map(([name, job]) => planEntry(name, "SKIP", green(job))),
+  ...Object.entries(JOB).map(([name, job]) => skipEntry(name, job)),
   planEntry("test:node:docker", "RUN", "no green record"),
   planEntry("test:integration:db", "OUTSIDE", "not run on merge requests"),
 ];
-const withEntry = (entries, name, patch) => entries.map((e) => (e.chunk === name ? { ...e, ...patch } : e));
+// A patch that makes a row something other than SKIP drops its job_id, as the tool leaves it out there.
+const withEntry = (entries, name, patch) =>
+  entries.map((e) => {
+    if (e.chunk !== name) return e;
+    const next = { ...e, ...patch };
+    if (next.decision !== "SKIP") delete next.job_id;
+    return next;
+  });
 const without = (entries, name) => entries.filter((e) => e.chunk !== name);
 
 let root;
@@ -175,7 +184,7 @@ const fetched = () => seen.map((s) => s.job).sort((a, b) => a - b);
 const slugFiles = (names) => names.map((n) => `${slugOf(n)}.json`).sort();
 
 describe("chunk-coverage-blobs.sh: the plan decides, every file is fetched (point 18)", () => {
-  it("fetches each coverage chunk's file from the job its SKIP reason names, with the job token, and nothing else", async () => {
+  it("fetches each coverage chunk's file from the job its SKIP row's job_id names, with the job token, and nothing else", async () => {
     writePlan(goodPlan());
     const r = await run({ args: [PLAN] });
     expect(r.status, r.all).toBe(0);
@@ -213,7 +222,7 @@ describe("chunk-coverage-blobs.sh: the plan decides, every file is fetched (poin
     const missing = await run();
     expect(missing.status).toBe(1);
     expect(missing.all).toContain("test:node:delta");
-    writePlan([...goodPlan(), planEntry("test:node:delta", "SKIP", green(505))]);
+    writePlan([...goodPlan(), skipEntry("test:node:delta", 505)]);
     const ok = await run();
     expect(ok.status, ok.all).toBe(0);
     expect(blobs()).toContain("test-node-delta.json");
@@ -268,12 +277,49 @@ describe("chunk-coverage-blobs.sh: the plan decides, every file is fetched (poin
       expect(r.all).toContain("test:node:plain");
       expect(r.all).toContain(decision);
     }
-    writePlan(withEntry(goodPlan(), "test:node:plain", { reason: "green: job 4x4, pipeline 9, commit 0123456789ab" }));
-    expect((await run()).status).toBe(1);
+    const noJob = goodPlan().map((e) => (e.chunk === "test:node:plain" ? (({ job_id: _gone, ...rest }) => rest)(e) : e));
+    writePlan(noJob);
+    const plain = await run();
+    expect(plain.status).toBe(1);
+    expect(plain.all).toContain("test:node:plain");
     writePlan(without(goodPlan(), "test:node:plain"));
     const gone = await run();
     expect(gone.status).toBe(1);
     expect(gone.all).toContain("test:node:plain");
+  });
+
+  // #1741: a chunk on the light lane extends .chunk_node_light, which extends .chunk_node; the rule is the same.
+  it("holds a chunk that extends .chunk_node_light but writes no coverage to the same rule (#1741)", async () => {
+    writeFileSync(join(root, "ci", "chunks-jobs.yml"), jobsYml([...CHUNKS, { name: "test:node:lightplain", kind: "node_light", coverage: "false" }]));
+    const base = [...goodPlan(), skipEntry("test:node:lightplain", 606)];
+    writePlan(base);
+    const ok = await run();
+    expect(ok.status, ok.all).toBe(0);
+    expect(fetched()).not.toContain(606);
+    for (const decision of ["RUN", "CHECK", "OUTSIDE"]) {
+      writePlan(withEntry(base, "test:node:lightplain", { decision, reason: "no green record" }));
+      const r = await run();
+      expect(r.status, decision).toBe(1);
+      expect(r.all).toContain("test:node:lightplain");
+      expect(r.all).toContain(decision);
+    }
+    writePlan(base.map((e) => (e.chunk === "test:node:lightplain" ? (({ job_id: _gone, ...rest }) => rest)(e) : e)));
+    const noJob = await run();
+    expect(noJob.status).toBe(1);
+    expect(noJob.all).toContain("test:node:lightplain");
+    writePlan(without(base, "test:node:lightplain"));
+    const gone = await run();
+    expect(gone.status).toBe(1);
+    expect(gone.all).toContain("test:node:lightplain");
+  });
+
+  it("fetches the file of a green .chunk_node_light chunk that writes coverage (#1741)", async () => {
+    writeFileSync(join(root, "ci", "chunks-jobs.yml"), jobsYml([...CHUNKS, { name: "test:node:lightcov", kind: "node_light", coverage: "true" }]));
+    writePlan([...goodPlan(), skipEntry("test:node:lightcov", 707)]);
+    const r = await run();
+    expect(r.status, r.all).toBe(0);
+    expect(fetched()).toContain(707);
+    expect(blobs()).toContain("test-node-lightcov.json");
   });
 
   it("does not fetch a file for a node chunk that writes no coverage, and leaves no file for it", async () => {
@@ -284,38 +330,82 @@ describe("chunk-coverage-blobs.sh: the plan decides, every file is fetched (poin
     expect(blobs()).not.toContain("test-node-plain.json");
   });
 
-  const BAD_REASONS = [
-    ["text after it", "green: job 12, pipeline 34, commit 0123456789ab and more"],
-    ["text before it", "see green: job 12, pipeline 34, commit 0123456789ab"],
-    ["a trailing space", "green: job 12, pipeline 34, commit 0123456789ab "],
-    ["letters in the job id", "green: job 1x2, pipeline 34, commit 0123456789ab"],
-    ["no job id", "green: job , pipeline 34, commit 0123456789ab"],
-    ["letters in the pipeline id", "green: job 12, pipeline 3x, commit 0123456789ab"],
-    ["a commit of 11 characters", "green: job 12, pipeline 34, commit 0123456789a"],
-    ["a commit of 13 characters", "green: job 12, pipeline 34, commit 0123456789abc"],
-    ["a commit in capitals", "green: job 12, pipeline 34, commit 0123456789AB"],
-    ["a commit that is not hexadecimal", "green: job 12, pipeline 34, commit 0123456789ag"],
-    ["another reason of the plan", "no green record"],
-    ["an empty reason", ""],
+  // #2181: the job comes from `job_id` and from nothing else; the reason is text for people. The script no
+  // longer reads a job number out of it.
+  it("takes the job from job_id, whatever the reason says: a reason that names no job still fetches from job_id", async () => {
+    writePlan(withEntry(goodPlan(), "test:node:gamma", { reason: "green" }));
+    const r = await run();
+    expect(r.status, r.all).toBe(0);
+    expect(fetched()).toContain(JOB["test:node:gamma"]);
+    expect(blobs()).toContain("test-node-gamma.json");
+  });
+
+  it("takes the job from job_id when the reason names another job: the reason is not read", async () => {
+    writePlan(withEntry(goodPlan(), "test:node:gamma", { job_id: 4711, reason: green(99) }));
+    const r = await run();
+    expect(r.status, r.all).toBe(0);
+    expect(fetched()).toContain(4711);
+    expect(fetched()).not.toContain(99);
+    expect(fetched()).not.toContain(JOB["test:node:gamma"]);
+    expect(JSON.parse(readFileSync(join(root, BLOB, "test-node-gamma.json"), "utf8")).job).toBe(4711);
+  });
+
+  it("fetches from the job_id of a row with no reason at all", async () => {
+    const entries = goodPlan().map((e) => (e.chunk === "test:node:gamma" ? { chunk: e.chunk, decision: "SKIP", base: e.base, job_id: e.job_id } : e));
+    writePlan(entries);
+    const r = await run();
+    expect(r.status, r.all).toBe(0);
+    expect(fetched()).toContain(JOB["test:node:gamma"]);
+  });
+
+  // A SKIP row with no usable job_id is a failure that names the chunk, even with a perfect "green: job N" reason
+  // beside it: a smaller merge would measure the floors on part of the suite.
+  const MISSING = (() => {
+    const row = (name) => goodPlan().find((e) => e.chunk === name);
+    const { job_id: _ignored, ...noJobId } = row("test:node:gamma");
+    return noJobId;
+  })();
+  it("fails naming the chunk and job_id when a coverage chunk's SKIP row has no job_id, and keeps no file", async () => {
+    writePlan(goodPlan().map((e) => (e.chunk === "test:node:gamma" ? MISSING : e)));
+    const r = await run();
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("test:node:gamma");
+    expect(r.stderr).toContain("job_id");
+    expect(blobs()).toEqual([]);
+  });
+  const BAD_JOB_IDS = [
+    ["zero", 0],
+    ["a negative number", -7],
+    ["a fraction", 1.5],
+    ["null", null],
+    ["text", "abc"],
+    ["text that starts with digits", "12abc"],
+    ["true", true],
+    ["an empty string", ""],
+    ["a list", [303]],
+    ["an object", { id: 303 }],
   ];
-  for (const [label, reason] of BAD_REASONS) {
-    it(`fails naming the chunk, the decision and the reason for a SKIP with ${label}`, async () => {
-      writePlan(withEntry(goodPlan(), "test:node:gamma", { reason }));
+  for (const [label, value] of BAD_JOB_IDS) {
+    it(`fails naming the chunk and job_id when a coverage chunk's job_id is ${label}, and fetches nothing for it`, async () => {
+      writePlan(withEntry(goodPlan(), "test:node:gamma", { job_id: value }));
       const r = await run();
       expect(r.status).toBe(1);
-      expect(r.all).toContain("test:node:gamma");
-      expect(r.all).toContain("SKIP");
-      if (reason.trim() !== "") expect(r.all).toContain(reason);
-      expect(blobs()).not.toContain("test-node-gamma.json");
+      expect(r.stderr).toContain("test:node:gamma");
+      expect(r.stderr).toContain("job_id");
+      expect(blobs()).toEqual([]);
+      // nothing was asked of the server for a job that was never named
+      expect(fetched()).not.toContain(0);
+      expect(fetched()).not.toContain(-7);
     });
   }
-
-  it("fails for a SKIP whose entry has no reason at all", async () => {
-    const entries = goodPlan().map((e) => (e.chunk === "test:node:gamma" ? { chunk: e.chunk, decision: "SKIP", base: e.base } : e));
+  it("names every chunk whose row has no usable job_id, not only the first", async () => {
+    let entries = withEntry(goodPlan(), "test:node:alpha", { job_id: 0 });
+    entries = entries.map((e) => (e.chunk === "test:node:beta" ? (({ job_id: _gone, ...rest }) => rest)(e) : e));
     writePlan(entries);
     const r = await run();
     expect(r.status).toBe(1);
-    expect(r.all).toContain("test:node:gamma");
+    expect(r.stderr).toContain("test:node:alpha");
+    expect(r.stderr).toContain("test:node:beta");
   });
 
   it("fails naming a coverage chunk the plan does not hold", async () => {
@@ -335,9 +425,9 @@ describe("chunk-coverage-blobs.sh: the plan decides, every file is fetched (poin
   });
 
   it("reports every fault in one run, then exits 1", async () => {
-    // alpha: not SKIP; beta: a reason that does not match; gamma: gone from the plan;
+    // alpha: not SKIP; beta: a job_id that is not a number; gamma: gone from the plan;
     // plain: job 404 answers 404; and a stray file in the folder.
-    const entries = withEntry(withEntry(without(goodPlan(), "test:node:gamma"), "test:node:alpha", { decision: "RUN", reason: "no green record" }), "test:node:beta", { reason: "green: job 20x, pipeline 1, commit 0123456789ab" });
+    const entries = withEntry(withEntry(without(goodPlan(), "test:node:gamma"), "test:node:alpha", { decision: "RUN", reason: "no green record" }), "test:node:beta", { job_id: "20x" });
     writePlan(entries);
     behaviour[JOB["test:node:plain"]] = { status: 404, body: "{}" };
     present();
@@ -610,17 +700,17 @@ describe("chunk-coverage-blobs.sh on the repository's own ci/chunks-jobs.yml", (
     });
 
   const coverage = real.filter((c) => c.coverage);
-  const entries = real.map((c, i) => (c.kind === "node" ? planEntry(c.name, "SKIP", green(5000 + i)) : planEntry(c.name, "RUN", "no green record")));
+  const entries = real.map((c, i) => (c.kind === "node" || c.kind === "node_light" ? skipEntry(c.name, 5000 + i) : planEntry(c.name, "RUN", "no green record")));
 
   // One run of the script in each of these two: both in one test took over 5 s on a busy host.
-  it("reads 18 coverage chunks, and fetches one file for each, from the job the plan names", async () => {
+  it("reads 21 coverage chunks, and fetches one file for each, from the job the plan names", async () => {
     writeFileSync(join(root, "ci", "chunks-jobs.yml"), readFileSync(CHUNKS_JOBS_PATH, "utf8"));
-    expect(coverage).toHaveLength(18);
+    expect(coverage).toHaveLength(21);
     writePlan(entries);
     const r = await run();
     expect(r.status, r.all).toBe(0);
     expect(blobs()).toEqual(coverage.map((c) => `${c.slug}.json`).sort());
-    expect(seen).toHaveLength(18);
+    expect(seen).toHaveLength(21);
   });
 
   it("fails on a coverage chunk of the real file that is not SKIP, naming it", async () => {

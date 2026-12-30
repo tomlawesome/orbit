@@ -59,6 +59,7 @@ export const ADMIN_HEALTH_FIXTURE = {
       },
       { id: "document-parser", state: "ok", checkedAt: "2026-09-08T08:00:00.000Z" },
     ],
+    addressLimits: { state: "off", reason: "not_named", banned: 0 },
   },
 };
 
@@ -147,6 +148,7 @@ export const SIGN_IN_METHODS_FIXTURES = {
         issuer: "https://id.harlow-home.example/",
         linkedAt: "2026-06-02T18:40:00.000Z",
         lastLoginAt: "2026-09-08T07:55:00.000Z",
+        current: true,
       },
     ],
   },
@@ -158,6 +160,7 @@ export const SIGN_IN_METHODS_FIXTURES = {
         issuer: "https://id.harlow-home.example/",
         linkedAt: "2026-06-02T18:40:00.000Z",
         lastLoginAt: "2026-09-08T07:55:00.000Z",
+        current: true,
       },
     ],
   },

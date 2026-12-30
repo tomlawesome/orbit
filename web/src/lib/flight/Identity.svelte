@@ -17,7 +17,9 @@
    *   `signin` — a claimed instance where local accounts are a way in: email
    *     (or username — the field accepts the account's email) and password.
    *     The ring holds it outright on a local-only instance; in mixed mode
-   *     the quiet "local login" line under the ratified gate opens it.
+   *     the quiet "local login" line under the ratified gate opens it. Under
+   *     its act stands the way on for a forgotten password (#2172): a quiet
+   *     line that opens Forgot.svelte, or whom to ask when no mail can go.
    *
    *   `create` — straight after a successful claim: the identity of the first
    *     administrator, which is email, display name and password. When an
@@ -27,7 +29,8 @@
    *
    *   `setup` — `/setup/<token>`: password, and password again. The address
    *     itself is the authorisation, so the card asks who nobody is; the
-   *     server knows whose token it is and never says.
+   *     server knows whose token it is and never says. The length rule stands
+   *     under the first. A link that no longer works is DeadLink.svelte's.
    *
    *   `renew` — the fifth mode (#1881, design/v19/password-after-refusal/
    *     round-1/r-the-card-again.html, owner verdict 2026-11-17): the setup
@@ -44,8 +47,7 @@
    * WHAT THIS CARD NEVER SAYS. Which field was wrong — the sign-in route
    * answers an unknown address, a wrong password, a disabled account and an
    * account with no password identically on purpose, and a card that narrowed
-   * that down would hand back exactly what the route refused. Whether a setup
-   * link was unknown, spent or expired, for the same reason.
+   * that down would hand back exactly what the route refused.
    *
    * This component is the form and only the form: the host owns the stage,
    * the ring, the POST and where the reader lands — the same division
@@ -63,7 +65,9 @@
    *   message?: string,
    *   onsubmit?: () => void,
    *   onprovider?: () => void,
-   *   signInLine?: boolean,
+   *   forgot?: "mail" | "administrator" | null,
+   *   contactAddress?: string,
+   *   onforgot?: () => void,
    *   refusedAt?: string | null,
    *   lapsed?: boolean,
    *   saved?: boolean,
@@ -85,9 +89,11 @@
     message = "",
     onsubmit = () => {},
     onprovider = () => {},
-    /* setup mode, once the link has been refused: the way on is to sign in,
-       so the card offers it under the refusal (#1120, proposal §2.14) */
-    signInLine = false,
+    /* signin mode: what to offer for a forgotten password (door-state.js's
+       passwordHelpOf), and the address to name when it is a person ("" for none) */
+    forgot = null,
+    contactAddress = "",
+    onforgot = () => {},
     /* renew mode: when the sign-in was refused, as the server sent it (ISO);
        null, or anything not a moment, leaves the sentence without it */
     refusedAt = null,
@@ -154,7 +160,7 @@
          §2.13: the heading stands where `orbit` stood). On the desk the
          ratified card carries no visible heading, so there it is read, not
          seen (door-phone.css). -->
-    <h2 class="ask asklabel" id="cardask">{heading}</h2>
+    <h2 class="ask asklabel" id="cardask" tabindex={mode === "signin" ? -1 : undefined}>{heading}</h2>
     <!-- WHEN, AND WHY (#1881). The refusal's moment in the mail's own words;
          nothing about who, where or how often. Lapsed, the same place says
          so, and the quiet "sign in" under the card is the way on. -->
@@ -197,7 +203,7 @@
                autocomplete={mode === "signin" ? "current-password" : "new-password"}
                enterkeyhint={asksAgain ? "next" : "go"}
                aria-label={renew ? "New password" : "Password"}
-               aria-describedby={renew ? "idrule" : undefined} bind:value={password} />
+               aria-describedby={asksAgain ? "idrule" : undefined} bind:value={password} />
         <button type="button" class="reveal" aria-pressed={revealed}
                 aria-label={revealed ? "Hide password" : "Show password"}
                 onmousedown={(event) => event.preventDefault()}
@@ -206,6 +212,8 @@
       {#if renew}
         <!-- the two rules the server holds, said before it has to -->
         <p class="hint" id="idrule">at least 12 characters · not the old one</p>
+      {:else if asksAgain}
+        <p class="hint" id="idrule">at least 12 characters</p>
       {/if}
       {#if !asksAgain}
         <p class="err" class:shown={Boolean(said)} role="alert">{said}</p>
@@ -224,9 +232,6 @@
                   onclick={() => (revealed = !revealed)}>{revealed ? "hide" : "show"}</button>
         </div>
         <p class="err" class:shown={Boolean(said)} role="alert">{said}</p>
-        {#if signInLine}
-          <p class="note after"><a class="quietline" href={resolve("/login")}>sign in</a></p>
-        {/if}
       </div>
     {/if}
 
@@ -241,6 +246,16 @@
     {/if}
 
     <button class="act" id="idbtn" type="submit" disabled={!ready || busy}>{label}</button>
+    {#if mode === "signin" && forgot === "mail"}
+      <p class="note after">
+        <button type="button" class="quietline" disabled={busy} onclick={onforgot}>forgot your password?</button>
+      </p>
+    {:else if mode === "signin" && forgot === "administrator"}
+      <p class="note after said">
+        <span>forgot your password?</span>
+        {#if contactAddress}<span>ask <b>{contactAddress}</b> to reset it</span>{:else}<span>ask your administrator to reset it</span>{/if}
+      </p>
+    {/if}
     {#if renew && lapsed}
       <p class="note after">
         {#if onsignin}

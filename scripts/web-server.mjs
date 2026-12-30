@@ -44,6 +44,16 @@ if (match) {
   ({ scheme, authority } = match);
   process.env.PROTOCOL_HEADER = PROTOCOL_HEADER;
   process.env.HOST_HEADER = HOST_HEADER;
+  // The app holds every write to APP_URL's origin, the invitation and approval
+  // pages' own included, so an ORIGIN that differs breaks them (#2151). An
+  // APP_URL that is not a URL is the application's own config check to refuse.
+  const appOrigin = URL.canParse(process.env.APP_URL ?? "") ? new URL(process.env.APP_URL).origin : null;
+  if (appOrigin !== null && appOrigin !== `${scheme}://${authority}`) {
+    console.warn(
+      `orbit web server: ORIGIN (${scheme}://${authority}) is not APP_URL's origin (${appOrigin}); ` +
+        "invitation and approval links will not work until they match",
+    );
+  }
 } else {
   console.warn(
     `orbit web server: ORIGIN is ${origin ? `not a plain http(s) origin (${JSON.stringify(origin)})` : "unset"}; ` +

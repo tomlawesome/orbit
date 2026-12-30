@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -10,9 +10,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // src/lib/host-ownership.ts); this records each hand-over.
 
 const handedOver: string[] = [];
+const handedOverInodes = new Set<number>();
 vi.mock("./host-ownership", () => ({
   applyHostOwnership: (path: string) => {
     handedOver.push(path);
+    handedOverInodes.add(lstatSync(path).ino);
   },
 }));
 
@@ -71,5 +73,21 @@ describe("InstallTransaction hands what it creates to the host operator (#1212, 
     transaction.rollback();
     transaction.dispose();
     expect(handedOver).toContain(sign);
+  });
+
+  it("hands the files the undo puts back to the operator, each file of a folder too (#1990 L9a)", () => {
+    const kept = [".env-orbit", ".orbit-secrets", ".orbit-secrets/session-secret"];
+    writeFileSync(join(targetDir, ".env-orbit"), "APP_URL=https://orbit.example.invalid\n", { mode: 0o600 });
+    mkdirSync(join(targetDir, ".orbit-secrets"), { mode: 0o700 });
+    writeFileSync(join(targetDir, ".orbit-secrets", "session-secret"), "s".repeat(64), { mode: 0o600 });
+    const transaction = InstallTransaction.begin(targetDir, [
+      { path: ".env-orbit", type: "file" },
+      { path: ".orbit-secrets", type: "directory" },
+    ]);
+    handedOverInodes.clear();
+    transaction.rollback();
+    const notHanded = kept.filter((path) => !handedOverInodes.has(lstatSync(join(targetDir, path)).ino));
+    transaction.dispose();
+    expect(notHanded, "put back as a new copy that was never handed over").toEqual([]);
   });
 });

@@ -12,7 +12,8 @@
 //   exits 1 and writes none (D). The plan run is always the real engine.
 // - "The rollback ends incomplete" is: restore.sh fails (B, a `started` record
 //   restores data), the volume is missing (C), or the previous build never
-//   reports ready (D, a `committed` record restores nothing).
+//   reports ready and the close cannot be recorded (D, a `committed` record
+//   restores nothing; since #2050 a recorded close is not-ready, not incomplete).
 // - "The next update run finishes the rollback instead of refusing" is the
 //   finishing run's `update rollback result=complete` line and the record gone,
 //   with the "does not match its record" refusal not printed.
@@ -42,7 +43,8 @@ beforeAll(buildInterruptedTemplate);
 const APPLY_FAILS = { FAKE_ENGINE_EXIT: "1", FAKE_ENGINE_OUTCOME: "status=failed\nreason=failure\naction=retry\nmessage=The install engine failed.\n" };
 /** The apply run ends with no outcome at all. */
 const APPLY_NO_OUTCOME = { FAKE_ENGINE_EXIT: "1" };
-const PREVIOUS_NEVER_READY = { FAKE_HEALTH_ANSWERS: JSON.stringify({ "*": [answer(503, { status: "starting", service: "orbit" })] }), ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "3" };
+/** The previous build is never ready and the close cannot be recorded: #2050 closes the first alone as not-ready. */
+const PREVIOUS_NOT_READY_NOT_CLOSED = { FAKE_HEALTH_ANSWERS: JSON.stringify({ "*": [answer(503, { status: "starting", service: "orbit" })] }), ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "3", FAKE_MV_FAIL_RECORD_STATE: "rolled-back" };
 
 const rollbackLines = (result) => lines(result.stdout).filter((line) => line.startsWith("update rollback "));
 
@@ -108,7 +110,7 @@ describe("a resumed update keeps the record's database-volume= line (#1988, #202
     expect(volume, "the plan run's real engine reports this name").toMatch(/_orbit-db-data$/u);
     writeRecord(folder, { state: "backed-up", "database-volume": null });
     expect(readRecord(folder)["database-volume"]).toBeUndefined();
-    const result = update(folder.dir, { ...APPLY_NO_OUTCOME, ...PREVIOUS_NEVER_READY });
+    const result = update(folder.dir, { ...APPLY_NO_OUTCOME, ...PREVIOUS_NOT_READY_NOT_CLOSED });
     expect(result.status).toBe(1);
     expect(rollbackLines(result)[0]).toMatch(/^update rollback result=incomplete /u);
     const left = readRecord(folder);
@@ -121,7 +123,7 @@ describe("a resumed update keeps the record's database-volume= line (#1988, #202
     const folder = stoppedFolder();
     writeRecord(folder, { state: "backed-up", "database-volume": null });
     expect(readRecord(folder)["database-volume"]).toBeUndefined();
-    const result = update(folder.dir, { ...APPLY_NO_OUTCOME, ...PREVIOUS_NEVER_READY, FAKE_PLAN_OUTCOME_PATCH: JSON.stringify({ "database-volume": "" }) });
+    const result = update(folder.dir, { ...APPLY_NO_OUTCOME, ...PREVIOUS_NOT_READY_NOT_CLOSED, FAKE_PLAN_OUTCOME_PATCH: JSON.stringify({ "database-volume": "" }) });
     expect(result.status).toBe(1);
     expect(rollbackLines(result)[0]).toMatch(/^update rollback result=incomplete /u);
     const left = readRecord(folder);

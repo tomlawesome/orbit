@@ -57,34 +57,20 @@ Then, still before step 1 (#1860):
    checked off on the release's acceptance issue. The update through the
    launcher on Ubuntu is proven by `upgrade_cell_launcher`, the matrix's
    launcher cell on the `dev` -> `preview` merge request (#1666; see
-   [Upgrade matrix](#upgrade-matrix)). Link that merge request's green
-   pipeline on the acceptance issue. Green is not enough: the job also exits
-   green when it does not run the cell. Open the job log and find the cell's
-   own `upgrade-cell PASS … shape=launcher` line. That line is the proof. An
-   `upgrade-cell SKIP` line, a lane's `skipped: …` line, or no verdict line at
-   all means the cell did not prove the update. If the gate skipped it
-   (#1665), the SKIP line names the commit of the earlier passed run on the
-   same merge request that it stands on: link that pipeline's job instead,
-   and check that it shows the PASS line. For any other SKIP (nothing
-   update-relevant changed, `ORBIT_UPGRADE_LAUNCHER` or `ORBIT_UPGRADE_MATRIX`
-   is `false`, or the latest-1 slot is empty), fix the cause (set the variable
-   back to `true`, or fill the slot), re-run the pipeline, and link the run
-   that shows the PASS line. The
-   matrix does not cover Fedora, so the
-   launcher's `live-fedora` update leg is still run by hand (#1601). Start an
-   `ai/orbit-launcher` pipeline by hand on `dev` with `RUN_LIVE=true` and four
-   `ai/orbit` job IDs:
-   - `ORBIT_TO_RECORD_IMAGE_JOB` and `ORBIT_TO_SIGN_EVIDENCE_JOB`: this
-     preview's `record_image` and `sign_evidence` jobs.
-   - `ORBIT_FIRST_RECORD_IMAGE_JOB` and `ORBIT_FIRST_SIGN_EVIDENCE_JOB`: the
-     same two jobs of the release it updates from.
-
-   Set all four: without the `FIRST` pair the "from" release is the launcher
-   branch's own previous build. `RUN_LIVE=true` starts both live legs; the
-   one this step needs is `live-fedora`. It installs the earlier release,
-   seeds a household, an item and a document, updates to this preview, and
-   fails naming anything that changed. Link the green `live-fedora` job on
-   the acceptance issue.
+   [Upgrade matrix](#upgrade-matrix)). That cell always runs on the promotion,
+   so its own `upgrade-cell PASS … shape=launcher` line is normally in this
+   release's pipeline. Link that merge request's green pipeline on the
+   acceptance issue. Green is not enough: the job also exits green when it
+   does not run the cell. Open the job log and find the cell's PASS line. That
+   line is the proof. A lane's `skipped: …` line, or no verdict line at all,
+   means the cell did not prove the update. An `upgrade-cell SKIP` line (see
+   [What a SKIP line means](#what-a-skip-line-means)) names the job it stands
+   on: open that job, link its pipeline instead, and check that it shows the
+   PASS line. On the promotion it may stand only on a pass from an earlier
+   merge request into `preview`. A SKIP that names no job (the latest-1 slot
+   is empty) proves nothing: fill the slot, re-run the pipeline, and link the
+   run that shows the PASS line. Updates
+   on Fedora are not tested before a release (owner, 2026-12-27, #2184).
 3. Update [the roadmap](roadmap.md) for the release: set each row's status
    and evidence to what the accepted code does, mark kept promises
    `delivered`, and add a row for any promise found anywhere new. A promise
@@ -123,6 +109,9 @@ For a promotion into `preview` (`--target preview`):
   `src/release-notes/index.ts` imports it and lists it in `releaseNotes`.
 - `contains-target`: the source branch contains the target branch, so the
   semi-linear merge is not refused as needing a rebase.
+- `main-in-preview`: `preview` contains `main`, so the last release's
+  `main` → `preview` back-merge (step 4) was made and `main` can later take
+  this promotion (#2186).
 - `base-image`: `scripts/check-base-image-current.sh` could run. A moved tag or
   stale packages only warn (exit 3; the readiness check passes and prints the
   warning), because the scan of the built image blocks HIGH and CRITICAL
@@ -143,10 +132,9 @@ For a promotion into `preview` (`--target preview`):
   its files (exit 1), or an image that could not be checked (exit 2).
   For a moved or behind tag, move the pin first, then run
   `node scripts/sidecar-pins.mjs sync`, and merge the re-pin before promoting.
-- `upgrade-matrix`: neither `ORBIT_UPGRADE_MATRIX` nor
-  `ORBIT_UPGRADE_LAUNCHER` is `false` (the CI/CD variable or
-  `scripts/ci/upgrade-versions.mjs`'s answer), and `updateFrom` is the newest
-  three stable tags on GitLab.
+- `upgrade-matrix`: `updateFrom` is the newest three stable tags on GitLab
+  (less any blocked starting release), and `blockedFrom` is the stops of the
+  blocked releases among the stable tags.
 - `slow-gates-green`: on the newest `dev` pipeline (nightly or merge request)
   whose commit has the same tree as the source branch and that ran them,
   `screens_chromium`, `smoke` and `fast_coverage` (which runs after every unit
@@ -157,7 +145,9 @@ For a promotion into `preview` (`--target preview`):
   does not count as run, and the check looks at an older pipeline. A browser
   gate or `rig_*` job that failed with `allow_failure` true (the quarantine
   exit 3) counts as passed, and the result names it as passed with quarantined
-  failures; `fast_coverage` gets no such pass. The browser gates (`screens_chromium` and
+  failures; `fast_coverage` gets no such pass. `smoke` runs in two chunks (#2166):
+  `smoke 1/2` and `smoke 2/2` must both be there and green, and an undivided
+  `smoke` does not count. The browser gates (`screens_chromium` and
   `smoke`) may instead stand on an earlier `dev` pipeline from the last 7 days
   when every file changed since it is one the browsers cannot see
   ([ADR-0050](adr/0050-readiness-accepts-earlier-browser-run.md)); a merged
@@ -170,7 +160,7 @@ For a promotion into `preview` (`--target preview`):
 
   The release landing is the usual evidence (#2122; interim until the #2128
   chunk skipping is live): a merge request into `dev` whose description has a
-  line `Cut: release` runs `smoke` and `screens_chromium` for real on its own
+  line `Cut: release` runs `smoke` (both chunks) and `screens_chromium` for real on its own
   tree, whatever its diff holds, so the promotion that follows needs no
   separate browser run. Put the line in the description when you open the
   landing. The description is read when a pipeline is created, so a line added
@@ -187,8 +177,11 @@ For a promotion into `preview` (`--target preview`):
   "fetch dev". It reads the
   pipelines API with the read-only `ORBIT_REUSE_TOKEN` in CI (the job declares
   the `ci-read-tokens` environment, as `classify` does; owner 50a on #1860);
-  locally, set `GITLAB_TOKEN` to a `read_api` token first.
-- `release-record`: the signed record below.
+  locally, set `GITLAB_TOKEN` to a `read_api` token first. That token must also
+  be able to read ai/agent-infra, for the next check.
+- `release-record`: the signed record below, judged by ai/agent-infra's shared
+  check, which the script fetches at a pinned commit (#2160). The
+  `release-record` job on the same merge requests runs the same check.
 
 For a promotion into `main` (`--target main`): `tag-free`, `changelog`,
 `in-app-notes` and `release-record` again for the version on `preview`, and:
@@ -196,45 +189,91 @@ For a promotion into `main` (`--target main`): `tag-free`, `changelog`,
 - `main-tree-equals-preview`: `main` is contained in `preview`, and the merge
   result's files equal the `preview` tip's (what
   `scripts/stable-promotion-policy.mjs` requires after the merge).
-- `ghcr-image`: GHCR holds `:sha-<preview tip>`, `:preview` points at it, and
-  the `handoff-<preview tip>` release exists in the handoff repository
-  (#1821, #1824). The repository's name comes from
+- `ghcr-image`: GHCR holds `:sha-<tested commit>`, `:preview` points at it, and
+  the `handoff-<tested commit>` release exists in the handoff repository
+  (#1821, #1824). The tested commit is the `preview` tip when GHCR has its
+  image; after a merged hotfix or an empty back-merge it is the commit
+  `promote_stable` would find: the first one with an image along identical-tree
+  second parents, at most two hops from the tip (`promote_stable` allows three,
+  counted from `main`'s merge commit, one above the tip; #2179). The repository's name comes from
   `.github/workflows/publish-from-gitlab.yml`, never from the protected
   variable.
-- `evidence-window`: the `preview` tip's validation evidence is no more than
-  7 days old (`scripts/ci/verify-validation-evidence.sh`).
+- `evidence-window`: the same tested commit's validation evidence is no more
+  than 7 days old (`scripts/ci/verify-validation-evidence.sh`). When that is not
+  the tip itself, the image's labels must name that commit and `preview` or a
+  `hotfix/*` branch, and that branch must still hold the commit on GitLab.
+- `upgrade-proof`: every upgrade cell shows a real pass on exactly the files
+  `preview` holds (#2152, #2178, [ADR-0053](adr/0053-upgrade-cells-stand-on-earlier-pass.md)).
+  The cells are read from the newest pipeline, for its final commit, of the
+  merged merge request whose merge commit is the `preview` tip, when that
+  pipeline ran cells. When it ran none, a `hotfix/*` merge request's cells are
+  read from that branch's own push pipeline, where each must show its own PASS,
+  and a back-merge from `main` is read as the `preview` tip beneath it, each
+  only if the merge changed no file (at most three such merges, a hotfix's
+  merge counted). In that pipeline, each of the 18 cells'
+  latest job must be `success` and show its own PASS line, or a SKIP line whose
+  named job is `success`, has that cell's name, the pipeline and commit the
+  line names, and holds a PASS line for the same release and shape and a proof
+  with the same key. The named job must come from a merge-request pipeline,
+  and for the four cells that always run, from one into `preview`. The release
+  in the line must be the one in the cell's slot now, so a stable release
+  tagged after the promotion fails this check. The lines are read from the
+  jobs' `upgrade-cells/` artefacts, not the logs. One SKIP names no job and
+  is accepted: `upgrade_cell_rollback: [latest-3, rollback]` when latest-3 is
+  not a blocked starting release. Anything missing, unreadable or an API error
+  fails, naming each cell at fault and its job. There is no age limit. The fix,
+  before running the check again, depends on what the message says:
+  - **A promotion's pipeline**, also when a back-merge sits on it: retry the job
+    there (retry `build_image` first if its image has expired, as it keeps
+    `image.tar` for only 4 hours). Make a new promotion if the job is missing,
+    skips again, or ran for another release; if `dev` has nothing new, merge
+    `preview` back into `dev` first, which gives `dev` a commit to promote.
+  - **A hotfix's push pipeline:** retry a failed job there. If the branch was deleted
+    at the merge, restore it at the same commit first with
+    `git push -o ci.skip`; retry `build_image_release` first if its image has
+    expired (7 days). A retry cannot help if the job is missing or ran for
+    another release: bring the hotfix branch up to the `preview` tip, push a new
+    commit on it (an empty one will do), which runs all 18 again, and merge it
+    into `preview` again. If `sign_evidence` is what is not green, wait for it
+    or retry it.
+  - **No cell ran on these files** (a hotfix merged onto an unreleased
+    promotion, or a conflict resolved in the merge), or their run cannot be
+    found: merge `preview` back into `dev`, run
+    `release-readiness.mjs --target preview`, and promote `dev` into `preview`.
 
 ### The signed release record
 
 Running the checks is not proof that the guide was read, so the agent running
 the release signs a record for the version: a pre-flight checklist sign-off
 (DCO-style sign-off bound to this guide's content; owner design ruling on
-#1860). Copy [docs/releases/TEMPLATE.md](releases/TEMPLATE.md) to
+#1860). The rules for the record are those of the shared check,
+[`scripts/release-record/`](https://gitlab.tomlawson.io/ai/agent-infra/-/tree/primary/scripts/release-record)
+in ai/agent-infra. Copy [docs/releases/TEMPLATE.md](releases/TEMPLATE.md) to
 `docs/releases/vX.Y.Z.md` and fill it in:
 
 - `version:` the version, `vX.Y.Z`.
 - `guide-blob:` this guide's git blob id, `git rev-parse HEAD:docs/releasing.md`,
   and `guide-commit:` the last commit that changed it,
-  `git log -1 --format=%H -- docs/releasing.md` (for people; the check
-  verifies the blob id, which a rebase does not change).
+  `git log -1 --format=%H -- docs/releasing.md`. Both lines are required, once
+  each. The commit is for people: the check compares the blob id, which a
+  rebase does not change.
 - One `step N:` line for every numbered step of "What you do, in short", in
   order: `done: <link or job id>`, `not-needed: <the owner decision that says
-  so>`, or `after-merge` for a step that comes after the promotion.
+  so>`, or `after-merge` for a step that comes after the promotion. Each line
+  starts in the first column, in lowercase, exactly `step N: `: no bullet, no
+  indent. No other line may start with "step ". The evidence may not hold
+  `<...>` anywhere, so replace every one, brackets included.
 - `Signed-off-by: <name>`: a name only, no email (the private-details check
   refuses an email in a file or a commit message), equal to the commit's
   author name. Commit it with
   `git commit --trailer "Signed-off-by: <name>"`, which adds the same trailer
-  (`git commit -s` would add the email).
+  (`git commit -s` would add the email). The trailer must stand in the
+  message's last paragraph, and that paragraph may hold only trailers.
 
-The `release-record` check fails when the record is missing; when its
-`Signed-off-by` line is not the author name and a `Signed-off-by` trailer of the
-last commit that touched it; when `guide-blob` is not this guide's blob id in
-the tree being promoted ("guide changed; re-read docs/releasing.md and
-regenerate the record": any edit to this guide needs a new record); or when it
-leaves out, repeats or reorders a step, or a step's evidence is empty or a
-placeholder. The record is written once, on `dev`, before step 1: the
-promotion into `main` cannot change a file (step 4), so its check reads the
-same record from `preview`. Steps that come later say `after-merge`, and their
+The check lists every problem it finds and what to write instead. Any edit to
+this guide changes its blob id, so it needs a new record. The record is written
+once, on `dev`, before step 1: the promotion into `main` cannot change a file
+(step 4), so its check reads the same record from `preview`. Steps that come later say `after-merge`, and their
 evidence goes where each step says (the acceptance issue, the merge request).
 
 ### What the job cannot check
@@ -244,7 +283,7 @@ record names each one's evidence:
 
 - Release acceptance on the deployed preview (step 2): the release agent
   does it on the acceptance issue, with the `upgrade-cell PASS … shape=launcher`
-  line and the `live-fedora` leg; only the owner waives it.
+  line; only the owner waives it.
 - The roadmap update (step 3): the release agent.
 - Checking the notes against the issues merged since the last release
   (step 4): the promotion merge request's reviewer.
@@ -282,7 +321,7 @@ record names each one's evidence:
   then merged back into `dev`. Its push, and the merge request into it, run a
   short gate (owner decision 48, #1636): the fast, policy, integration, image,
   image-scan, local-smoke and launcher jobs and, on the push, the publish
-  jobs; both skip `smoke`, `smoke_webkit`, `smoke_webkit_mobile`,
+  jobs; both skip `smoke`, `smoke_webkit`,
   `rig_chromium`, `rig_firefox`, `rig_webkit`, `rig_webkit_phone`, `film_webkit`, `screens_chromium`, `acceptance` and
   `repair_journeys`.
 - After every promotion, back-merge (`preview` into `dev`, `main` into
@@ -307,6 +346,8 @@ request: that makes a new commit nothing tested.
 A `hotfix/*` branch can also go through `preview` before `main` (owner
 decisions 70a and 71a). The hotfix branch's own pipeline is the full hotfix
 gate and it signs the evidence; the steps after it only avoid repeating that.
+The hotfix branch carries the changelog section, the in-app notes and the signed
+release record for its version; step 4's readiness checks need them.
 
 1. **Merge request `hotfix/*` into `preview`.** It runs `build_image`,
    `gitleaks`, `private-details`, `smoke_local_only` (the app boots and
@@ -314,7 +355,8 @@ gate and it signs the evidence; the steps after it only avoid repeating that.
    (`calculate-version.mjs --channel hotfix`) already exists. Nothing else
    starts, and `release_readiness` is not one of them: it stays for the
    promotions (`dev` into `preview`, `preview` into `main`), and its
-   `slow-gates-green` check is unchanged. You approve and merge by hand.
+   `slow-gates-green` check is unchanged. You approve and merge by hand. Keep the hotfix branch: leave
+   the merge request's delete-source-branch option off.
 2. **The `preview` push after the merge.** `hotfix_promotion_gate` runs first.
    It says the push is a promoted hotfix only if all of these hold, read from
    git and the registry (never the merge message or the merge request API):
@@ -350,10 +392,19 @@ gate and it signs the evidence; the steps after it only avoid repeating that.
    image), then the hotfix tip (the image). `promote-stable` finds the
    signed release manifest by commit, not by branch, for every source: it looks
    up the tested commit's pipeline and fetches the manifest from its successful
-   `record_image` job. A hotfix branch is deleted when it merges, and the newest
-   `preview` pipeline has no manifest after an empty back-merge.
+   `record_image` job. The newest `preview` pipeline has no manifest after an
+   empty back-merge.
+   Keep the hotfix branch until `promote_stable` has finished: it refuses
+   unless the branch still holds the tested commit. If the branch is gone,
+   restore it at that commit with
+   `git push -o ci.skip <remote> <commit>:refs/heads/hotfix/<name>`. A plain push
+   would run the whole hotfix gate again, and its new build can move the digest.
+   `upgrade-proof` reads the 18 cells from the hotfix branch's own push
+   pipeline, so link that pipeline on the acceptance issue for the launcher
+   cell. If the merge into `preview` changed any file, promote through `dev`
+   instead (see `upgrade-proof`).
 5. **Back-merge `preview` into `dev`.** If it changes any file it runs `smoke`,
-   `smoke_webkit`, `smoke_webkit_mobile`, `acceptance`, `repair_journeys` and
+   `smoke_webkit`, `acceptance`, `repair_journeys` and
    `screens_chromium`, the suites the hotfix skipped. A failure files the same
    issue, titled for the back-merge and naming its merge request and head commit (`nightly_report`, the existing token); it never touches the nightly issue. An
    empty back-merge still runs only `backmerge-check`.
@@ -990,12 +1041,18 @@ When it fails, the message names the cause:
 The matrix jobs exist (#1665): `upgrade_cell` (one job per slot and shape:
 latest-1 and latest-2, 10 cells, 8 minutes each), `upgrade_cell_two_hop`
 (latest-3, whose 5 cells update twice through the stop, 12 minutes each: owner
-decision 89a, #2113) and `upgrade_cell_launcher`. They start only on
-the `dev` -> `preview` merge request (owner decision 59a) and on `hotfix/*`
-pushes, in the `acceptance` stage, after `classify` and the build (`build_image`, or `build_image_release` on a
-push). `classify` fetches the
-tags and adds the `ORBIT_UPGRADE_*` keys to its dotenv file. The launcher job
-runs the launcher update cell (#1666) as an unprivileged user. The decision is ADR-0040.
+decision 89a, #2113), `upgrade_cell_rollback` (latest-1 and latest-3) and
+`upgrade_cell_launcher`: 18 cells in all. They start on a merge request into
+`preview` (from any branch but `hotfix/*`), on `hotfix/*` pushes, and, all but
+`upgrade_cell_launcher`, on a merge request into `dev` that changes a path in
+`.upgrade_cell_paths` (owner decision 126a). The launcher cell runs only into
+`preview` and on `hotfix/*` pushes. They run in the
+`acceptance` stage, after `classify` and the build (`build_image`, or
+`build_image_release` on a push). `classify` fetches the tags and adds the
+`ORBIT_UPGRADE_*` slot keys to its dotenv file. The launcher job runs the
+launcher update cell (#1666) as an unprivileged user. The decision is
+[ADR-0040](adr/0040-upgrade-matrix-fresh-install-per-cell.md), and the skip
+rule is [ADR-0053](adr/0053-upgrade-cells-stand-on-earlier-pass.md).
 
 A failed job in a `preview` or `hotfix/*` push pipeline can be retried for 7
 days without a new commit (#2063). On those two pushes the image is built by
@@ -1004,19 +1061,42 @@ days without a new commit (#2063). On those two pushes the image is built by
 `build_image` and keeps the image 4 hours, as before (#832).
 
 The matrix checks that an existing install can be updated to the candidate. It
-runs once per train: on the promotion merge request into `preview` and on
-`hotfix/*` pushes. It never runs on the `preview` push, a schedule, `main` or a
-merge request into `dev` or `hotfix/*`.
+never runs on the `preview` push, a schedule, `main` or a merge request into
+any other branch.
 
-On the promotion merge request the cells run on its first pipeline. A later
-commit re-runs them only if, since the last commit whose cells passed, it
-changes something updates depend on: the installer scripts, the compose files,
-the database migrations, the settings and env templates, or the matrix's own
-scripts (owner decision 60a). Otherwise each cell prints
-`upgrade-cell SKIP ... reason="nothing update-relevant changed since <sha> (#1665)"`
-and ends green. `classify` decides this with `scripts/ci/upgrade-cells-gate.mjs`
-and runs the cells whenever it cannot tell. To force a run, add the `ci: rerun`
-label to the merge request.
+A cell may stand on an earlier pass (#2152, owner decision 123c). `classify`
+gives each cell a key: a hash of every tracked file except `docs/**`, root
+`*.md`, `.github/**` and the `*.test.ts` and `*.test.tsx` files, plus each
+slot's release tag and commit and the list of stable releases. A cell whose key
+matches an earlier cell of the same name that passed in a merge-request
+pipeline prints a SKIP line and ends green. A new stable release, a retraction
+or any other change to a tracked file gives a new key, so the cell runs. A
+release commit that adds only the changelog and release record does not.
+
+- **Four cells always run on the promotion:** `upgrade_cell: [latest-1, plain]`,
+  `upgrade_cell_rollback: [latest-1, rollback]`, `upgrade_cell_two_hop:
+  [latest-3, plain]` and `upgrade_cell_launcher`. On a merge request into
+  `preview` each stands only on a pass from a merge request into `preview`
+  with the same key, so a re-push that changes no input does not repeat it.
+  The other 14 may stand on a pass from any merge-request pipeline.
+- **A push to `hotfix/*` runs all 18**, every time, and those passes are what
+  `upgrade-proof` reads for a hotfix.
+- **There is no age limit.** With the same key nothing has changed, so time
+  does not matter. The jobs keep `upgrade-cells/` without expiry, and a pass
+  counts as long as GitLab holds it. Seven days still applies to everything
+  else in this guide.
+- **The cell's own Docker counts, the host's does not.** The cells test with the
+  Docker inside their pinned job image. A change to that image changes the key,
+  and the Docker version is compared too: a pass stands only on the same
+  version. Docker on the runner's host is neither visible nor counted.
+- **Any doubt means run:** no token, a GitLab or git error, a job that is not
+  `success`, a missing or unreadable proof, or a different key.
+- **To force a full run,** add the `ci: rerun` label to the merge request
+  (`ORBIT_REUSE=off` does the same).
+
+A record of a pass in the package registry is only a pointer. The reader
+believes GitLab's own answer for the job it names, and works out the key again
+from that job's commit.
 
 Each cell is one old release times one configuration shape. The old releases
 are the last three stable tags (`UPGRADE_FROM_COUNT`, in
@@ -1046,11 +1126,28 @@ the job (`SLOT`, `SHAPE` and the `ORBIT_UPGRADE_*` values from `classify.env`).
 A failure is an update that real operators would hit, so fix the candidate; do
 not rerun until it passes.
 
-### When it skips
+### What a SKIP line means
 
-A cell prints a `SKIP` line and exits 0 when nothing install-relevant changed
-since the newest stable tag, or when its version slot is empty. If the diff
-cannot be read, the matrix runs.
+A cell prints a `SKIP` line and exits 0 in two cases. The first is a pass it
+stands on:
+
+```text
+upgrade-cell SKIP version=v0.3.12 shape=mail reason="same inputs passed in job 1234, pipeline 567, commit 0123456789ab, key 0123456789ab"
+```
+
+The next line is that job's URL, and both are in
+`upgrade-cells/<slot>-<shape>.line`. To follow it, open the URL: the job must be
+green, have the same name and show the cell's PASS line in its log (or in its
+`upgrade-cells/` artefacts). `classify` prints one line per cell, `run` or
+`skip`, with the reason, so a cell that ran when you expected a skip says why.
+
+The second names no job: a slot with no release to update from, or
+`upgrade_cell_rollback: [latest-3, rollback]`, which runs only when latest-3 is
+a blocked starting release (#2113). `upgrade-proof` accepts only the second.
+
+`release-readiness.mjs --target main` checks all of this
+(`upgrade-proof`, above), so a promotion cannot reach `main` on a SKIP that
+does not lead to a real pass.
 
 ### The release list
 
@@ -1069,6 +1166,10 @@ no longer the newest three stable tags less blocked ones, when its
 the manifest cannot be had. A rerun after the release's own tag exists leaves
 that tag out of the list (#2107). `release-readiness.mjs`'s upgrade-matrix
 check compares the same way.
+
+The Repair journeys keep their own starting release: once a release is
+published, set `prior_version_default` in `scripts/test-repair-journeys.sh` to
+it, so the journeys start from the release most operators are on.
 
 ### Blocked starting releases (required upgrade stops)
 
@@ -1442,7 +1543,7 @@ so no other job receives them.
 
 Promotion to `preview` does not wait on the nightly browser run, and does not
 run the full browser set either (owner answer 125, #1763): the push to
-`preview` runs smoke, the kept journeys and `screens_chromium`, and that run is
+`preview` runs `smoke` in its two chunks, the kept journeys and `screens_chromium`, and that run is
 the promotion proof. `rig_chromium`, `rig_firefox`, `rig_webkit`,
 `rig_webkit_phone` and `film_webkit` run in the nightly browser pipeline only. The `dev -> preview`
 merge request runs the quick checks only. `ORBIT_REUSE_TOKEN`

@@ -46,6 +46,10 @@ html body{margin:0;overflow-y:auto;overflow-x:hidden;background:var(--bg);color:
 .inbox-page .dish span{position:absolute;inset:0;border:1px solid var(--ok);border-radius:50%;
            animation:inbox-signal 3s ease-out infinite;opacity:0}
 .inbox-page .dish span:nth-child(2){animation-delay:1s}.inbox-page .dish span:nth-child(3){animation-delay:2s}
+/* #1990: Settings' tones. Still, the relay is not collecting: a steady warm dot. Off, there is nothing to read: a hollow dim one. */
+.inbox-page .dish.still i{background:var(--warm)}
+.inbox-page .dish.off i{background:none;border:1px solid var(--ink-quiet)}
+.inbox-page .dish.still span,.inbox-page .dish.off span{display:none}
 @keyframes inbox-signal{from{opacity:.7;scale:.3}to{opacity:0;scale:1.4}}
 .inbox-page .relaybar .alias{flex:1;min-width:0}
 .inbox-page .relaybar .alias b{display:block;font:0.78125rem var(--mono);color:var(--accent-text);
@@ -59,6 +63,7 @@ html body{margin:0;overflow-y:auto;overflow-x:hidden;background:var(--bg);color:
 .inbox-page .relaybar .alias .copy:disabled{cursor:default}
 .inbox-page .relaybar .alias span{font:0.65625rem var(--mono);color:var(--ink-mid)}
 .inbox-page .relaybar .alias .live{color:var(--ok-text)}
+.inbox-page .relaybar .alias [data-tone=warm] .said{color:var(--warm-text)}
 .inbox-page .relaybar a{font:0.6875rem var(--mono);color:var(--ink-mid);text-decoration:none;
             border:1px solid var(--line);border-radius:9px;padding:7px 13px;flex:none}
 .inbox-page .relaybar a:hover{border-color:var(--accent);color:var(--accent-text)}
@@ -166,6 +171,9 @@ html body{margin:0;overflow-y:auto;overflow-x:hidden;background:var(--bg);color:
   font:0.65625rem/1 var(--mono);color:var(--ink-mid);white-space:pre}
 .inbox-page .relay .closedline .state i{width:6px;height:6px;margin-right:7px;border-radius:50%;background:var(--ok)}
 .inbox-page .relay .closedline .state .live{color:var(--ok-text)}
+.inbox-page .relay .closedline .state[data-tone=warm] i{background:var(--warm)}
+.inbox-page .relay .closedline .state[data-tone=warm] .said{color:var(--warm-text)}
+.inbox-page .relay .closedline .state[data-tone=quiet] i{box-sizing:border-box;background:none;border:1px solid var(--ink-quiet)}
 .inbox-page .relay .relaydrawer{display:grid;grid-template-rows:0fr;transition:grid-template-rows .3s ease}
 .inbox-page .relay .relaydrawer.open{grid-template-rows:1fr}
 .inbox-page .relay .drawerin{min-height:0;overflow:hidden;visibility:hidden;transition:visibility 0s .3s}

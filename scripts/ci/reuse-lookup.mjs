@@ -378,15 +378,21 @@ export async function run({
       return "";
     }
     const lines = [];
-    for (const job of candidates) {
+    // `classify` publishes one source key per job, under the job's own name; a
+    // sharded job (#2166, `smoke`) has one key for all its shards, written out
+    // under each shard's name, which is what reuse-gate.sh and
+    // reuse-evidence.sh read.
+    for (const job of jobsOnArtefact(config, artefact)) {
       const source = declared.get(sourceVariable(job));
       if (!source) {
         log(`${job}: classify published no source key, so it runs`);
         continue;
       }
       const key = compositeKey(job, source, artefactId);
-      keys.set(job, key);
-      lines.push(`${inputsVariable(job)}=${key}`);
+      for (const shard of shardNames(config, job)) {
+        keys.set(shard, key);
+        lines.push(`${inputsVariable(shard)}=${key}`);
+      }
     }
     if (lines.length > 0 && destination) appendFileSync(destination, `${lines.join("\n")}\n`);
   } else {

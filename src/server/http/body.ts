@@ -4,7 +4,7 @@
  * limit that declared no length, and JSON that is no object all count as no
  * fields, so they get the answer a missing field gets.
  */
-export async function readLenientJson(request: Request): Promise<Record<string, unknown>> {
+export async function readLenientJson(request: Pick<Request, "json">): Promise<Record<string, unknown>> {
   const body: unknown = await request.json().catch(() => null);
   return body && typeof body === "object" ? (body as Record<string, unknown>) : {};
 }

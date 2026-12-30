@@ -101,6 +101,8 @@ const actionLabels: Record<string, string> = {
   recovery_link_issued: "Recovery link issued",
   // #1869: an administrator set a member's address; the payload never carries it.
   email_address_set: "Email address set by an administrator",
+  // #2151: the mail for an invitation provably never left.
+  invitation_not_sent: "Invitation email not sent",
 };
 
 /** Maps persisted actions to a bounded administrator-facing label. */

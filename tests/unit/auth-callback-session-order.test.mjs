@@ -174,13 +174,41 @@ describe("GET /api/auth/callback hands the ID token to the new session (#1316)",
 
   it("creates no session on a link", async () => {
     mocks.transactionKind.mockReturnValue("link");
+    mocks.openLoginTransaction.mockResolvedValue({ state: "s", returnTo: "/settings", linkUserId: "u1", linkSessionId: "s-1" });
+
+    const { GET } = await import("../../src/server/http/routes/auth/callback.ts");
+    const response = await GET(event());
+
+    expect(response.status).toBe(303);
+    expect(mocks.linkIdentity).toHaveBeenCalledWith("u1", verifiedIdentity, { sessionId: "s-1" });
+    expect(mocks.createSession).not.toHaveBeenCalled();
+  });
+
+  it("refuses a link sealed without a session id as invalid_state, and links nothing", async () => {
+    mocks.transactionKind.mockReturnValue("link");
     mocks.openLoginTransaction.mockResolvedValue({ state: "s", returnTo: "/settings", linkUserId: "u1" });
 
     const { GET } = await import("../../src/server/http/routes/auth/callback.ts");
     const response = await GET(event());
 
     expect(response.status).toBe(303);
-    expect(mocks.linkIdentity).toHaveBeenCalledWith("u1", verifiedIdentity);
+    expect(String(response.headers.get("location"))).toBe("https://orbit.example/auth/error?code=invalid_state");
+    expect(mocks.linkIdentity).not.toHaveBeenCalled();
+    expect(mocks.createSession).not.toHaveBeenCalled();
+  });
+
+  it("lands a link the repository refuses as invalid_state where the callback's other refusals land", async () => {
+    const { AuthError } = await import("../../src/lib/auth/errors.ts");
+    mocks.transactionKind.mockReturnValue("link");
+    mocks.openLoginTransaction.mockResolvedValue({ state: "s", returnTo: "/settings", linkUserId: "u1", linkSessionId: "s-1" });
+    mocks.linkIdentity.mockRejectedValue(new AuthError("invalid_state", "The sign-in transaction is invalid or has expired", 400));
+
+    const { GET } = await import("../../src/server/http/routes/auth/callback.ts");
+    const response = await GET(event());
+
+    expect(response.status).toBe(303);
+    expect(String(response.headers.get("location"))).toBe("https://orbit.example/auth/error?code=invalid_state");
+    expect(mocks.clearTransactionCookie).toHaveBeenCalled();
     expect(mocks.createSession).not.toHaveBeenCalled();
   });
 });

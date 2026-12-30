@@ -1,10 +1,11 @@
 <script>
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import Grain from "$lib/Grain.svelte";
   import { image } from "$lib/door-host.js";
   import Dawn from "./Dawn.svelte";
   import Claim from "./Claim.svelte";
   import Identity from "./Identity.svelte";
+  import Forgot from "./Forgot.svelte";
   import Waiting from "./Waiting.svelte";
   import { clearLaunch, markLaunch } from "./arrival.js";
   import { fetchFlightAhead } from "./fetch-ahead.js";
@@ -13,8 +14,10 @@
   import {
     APPROVAL_BACKSTOP_MS, CLAIM, RENEW_HOLD_MS, DOOR, LOCAL, LOCKED, STARTING, STARTING_BACKSTOP_MS, STARTING_POLL_MS, UNREACHED,
     applyStartingBackstop, availabilityOf, cardMessageFor, claimFromHash, doorMessageFor,
-    doorModeOf, nextDoorState, phaseOf, readinessOf,
+    doorModeOf, nextDoorState, passwordHelpOf, phaseOf, readinessOf,
   } from "./door-state.js";
+  import { headingTakesFocus } from "./ring-closes.js";
+  import { STAGED_PAGE_TIMEOUT_MS } from "$lib/data/staged-page.js";
   import RingCard from "./RingCard.svelte";
   import "$lib/ringcard.css";
   import { prefersReducedMotion } from "$lib/motion.js";
@@ -122,8 +125,8 @@
    * and no card at all — which is also why a claim card can never be a
    * screen a reader reaches by an instance being unwell.
    *
-   * `card` is the empty string for the ratified door and one of "claim",
-   * "create", "signin" otherwise. The empty default matters as much as the
+   * `card` is the empty string for the ratified door and otherwise names the
+   * card: "claim", "create", "signin", "ask", "sent", "waiting" or "renew". The empty default matters as much as the
    * others: this route is prerendered static HTML, so the very first paint is
    * always the door, and a card only ever arrives once the server has said so.
    */
@@ -150,6 +153,12 @@
 
   /** Whether an identity provider is configured, for the create card's one line. */
   let providerOffered = $state(false);
+  /** What the sign-in card offers for a forgotten password, and whom it names (#2172). */
+  let passwordHelp = $state(/** @type {"mail" | "administrator" | null} */ (null));
+  let contactAddress = $state("");
+  /** The address the last reset request was sent with. Kept on this page only:
+      never in the address bar, in storage or in a log (ADR-0055 §9). */
+  let sentTo = $state("");
   let busy = $state(false);
   /** Orbit's own words for a refusal — never the server's. */
   let message = $state("");
@@ -257,7 +266,7 @@
   /**
    * POSTs a card's answers and reports back in Orbit's own words.
    *
-   * Same-origin and no CSRF token, because none of these four routes has a
+   * Same-origin and no CSRF token, because none of these routes has a
    * session to derive one from: they assert same-origin instead, which is the
    * boundary that applies to a signed-out write (see each route's own note).
    *
@@ -274,9 +283,10 @@
    *
    * @param {string} url
    * @param {Record<string, string>} body
+   * @param {AbortSignal} [signal] when to give up; a request without one waits
    * @returns {Promise<Record<string, any> | null>} the answer, or null if it did not work
    */
-  async function present(url, body) {
+  async function present(url, body, signal) {
     busy = true;
     message = "";
     try {
@@ -286,6 +296,7 @@
         cache: "no-store",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(body),
+        signal,
       });
       if (response.ok) {
         try {
@@ -531,6 +542,28 @@
     showCard(true);
   }
 
+  /** Puts one of the forgotten-password cards, or the sign-in card, in the place
+   *  of the card that was pressed. The password and any refusal stay behind; the
+   *  address goes with the reader. @param {"ask" | "sent" | "signin"} next */
+  async function turnTo(next) {
+    password = "";
+    message = "";
+    card = next;
+    await tick();
+    headingTakesFocus();
+  }
+
+  /** Asks for a link (#2172). The server gives every address the same answer,
+   *  so there is one Sent card, and one line for anything else. */
+  async function submitForgot() {
+    const address = email.trim();
+    if (busy || !address) return;
+    if (await present("/api/auth/local/reset", { email: address }, AbortSignal.timeout(STAGED_PAGE_TIMEOUT_MS))) {
+      sentTo = address;
+      await turnTo("sent");
+    } else message = cardMessageFor(undefined);
+  }
+
   /** The sign-in card's one provider line, on a mixed door (#1278): the
    *  gate's own way out, launch marker and all, so the arrival flies. */
   function toProviderFromSignIn() {
@@ -580,6 +613,7 @@
          (#914): which face an OPEN door wears is a different question from
          whether it may open, and `doorModeOf` answers only the first. */
       face: doorModeOf(availabilityBody),
+      body: availabilityBody,
     };
   }
 
@@ -598,26 +632,30 @@
      * rewrites the entry in place, so there is no history step carrying it
      * either — and the fragment never reached a server to begin with, which
      * is why the notice puts the code there rather than in a query string.
+     * The entry keeps its own state: SvelteKit finds its place in it, and
+     * Back and Forward break without it (#2172).
      *
      * The code is held in a local, not in `claimCode`, until the door knows
      * the instance is actually unclaimed: filling a field on a claimed
      * instance would put a secret back on a screen it has no business on.
      */
     const linkClaim = claimFromHash(location.hash);
-    if (linkClaim) history.replaceState(null, "", location.pathname + location.search);
+    if (linkClaim) history.replaceState(history.state, "", location.pathname + location.search);
 
     /* A provider sign-in for a marked account comes back here with the hold
        already in its cookie (#1881): `password=new`, and the refusal's moment
-       for the card. Both are taken out of the address bar before anything is
-       drawn, so a reload or a bookmark is the plain door. */
+       for the card. A dead setup link's "send me a new one" comes with
+       `password=forgot` (#2172). All are taken out of the address bar before
+       anything is drawn, so a reload or a bookmark is the plain door. */
     const asked = new URLSearchParams(location.search);
     const renewAsked = asked.get("password") === "new";
+    const forgotAsked = asked.get("password") === "forgot";
     const renewRefusedAt = asked.get("refusedAt");
-    if (renewAsked) {
+    if (renewAsked || forgotAsked) {
       asked.delete("password");
       asked.delete("refusedAt");
       const rest = asked.toString();
-      history.replaceState(null, "", location.pathname + (rest ? `?${rest}` : ""));
+      history.replaceState(history.state, "", location.pathname + (rest ? `?${rest}` : ""));
     }
 
     /** @type {ReturnType<typeof setTimeout>[]} */
@@ -699,10 +737,16 @@
      * "local login" line under the gate is the only thing added to it, only
      * when a local credential actually exists.
      *
-     * @param {{ mode: string, localAccounts: boolean, oidc: boolean }} face
+     * `password=forgot` opens the Ask card on either claimed face, when this
+     * instance can mail a link; otherwise the ordinary face shows (#2172).
+     *
+     * @param {Awaited<ReturnType<typeof checkOnce>>} answer
      */
-    function wearFace(face) {
+    function wearFace(answer) {
+      const { face } = answer;
       providerOffered = face.oidc;
+      passwordHelp = passwordHelpOf(answer.body);
+      contactAddress = answer.contactAddress?.trim() ?? "";
       if (face.mode === CLAIM) {
         card = "claim";
         localLine = false;
@@ -712,6 +756,9 @@
           claimCode = linkClaim;
           submitClaim();
         }
+      } else if (forgotAsked && passwordHelp === "mail") {
+        card = "ask";
+        localLine = false;
       } else if (face.mode === LOCAL) {
         card = "signin";
         localLine = false;
@@ -734,7 +781,7 @@
       }
       if (first.state === DOOR) {
         if (renewAsked) chooseNewPassword(renewRefusedAt, Date.now() + RENEW_HOLD_MS);
-        else wearFace(first.face);
+        else wearFace(first);
         readyWhenDrawn();
         return;
       }
@@ -764,7 +811,7 @@
         if (resolved === DOOR) {
           /* The instance finished waking: whichever face it woke up wearing
              is the one the released dawn hands over to. */
-          wearFace(next.face);
+          wearFace(next);
           recoverToDoor();
           readyWhenDrawn();
         } else showState(resolved, next.contactAddress);
@@ -853,6 +900,9 @@
       <Claim bind:claim={claimCode} {busy} {message} onsubmit={submitClaim} />
     {:else if card === "waiting"}
       <Waiting phase={pendingState} {canResendAt} {limited} {busy} {message} onresend={resendApproval} />
+    {:else if card === "ask" || card === "sent"}
+      <Forgot sent={card === "sent"} bind:email {sentTo} {contactAddress} provider={providerOffered}
+              {busy} {message} onsubmit={submitForgot} onprovider={toProviderFromSignIn} onback={() => turnTo("signin")} />
     {:else if card === "renew"}
       <Identity mode="renew" bind:password bind:again {busy} {message} {refusedAt}
                 lapsed={renewLapsed || renewSaved} saved={renewSaved} onsignin={signInAgain} onsubmit={submitNewPassword} />
@@ -862,7 +912,8 @@
                 onsubmit={submitCreate} onprovider={toProvider} />
     {:else}
       <Identity mode="signin" bind:email bind:password {busy} {message} onsubmit={submitSignIn}
-                provider={providerOffered} onprovider={toProviderFromSignIn} />
+                provider={providerOffered} onprovider={toProviderFromSignIn}
+                forgot={passwordHelp} {contactAddress} onforgot={() => turnTo("ask")} />
     {/if}
   </div>
 {/if}

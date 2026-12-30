@@ -69,6 +69,7 @@ function scratchDir(prefix) {
 }
 
 const gitEnv = {
+  GIT_CONFIG_GLOBAL: "/dev/null",
   GIT_CONFIG_NOSYSTEM: "1",
   GIT_TERMINAL_PROMPT: "0",
   GIT_AUTHOR_NAME: "Test",
@@ -77,10 +78,9 @@ const gitEnv = {
   GIT_COMMITTER_EMAIL: "test@example.invalid",
 };
 
-// Fixture repositories are built with the host's own HOME, so its global git
-// config (and the commit gates it points at) runs on every fixture commit
-// instead of being sidestepped (#1526, the #1523 pattern). Only system config
-// is switched off.
+// Fixture repositories are throwaway, so the host's git settings, and the
+// commit gate they point at, stay out of them (#1990, owner decision 139a;
+// this replaces #1526, which ran that gate on every fixture commit).
 const fixtureGitEnv = { PATH: process.env.PATH, HOME: process.env.HOME ?? tmpdir(), ...gitEnv };
 
 function git(cwd, args, { buffer = false, input } = {}) {
@@ -217,8 +217,7 @@ function deployOrbit({ extraFiles = {} } = {}) {
   git(dir, ["config", "user.name", "Test"]);
   // Everything but scripts/: the scripts must be on disk to run (they find
   // their repository from BASH_SOURCE), never tracked, and the import stages
-  // only the door copy and its record. Committing a copy of them put their own
-  // lines in front of the host's commit gates (#1526, the #1523 pattern).
+  // only the door copy and its record.
   git(dir, ["add", "--", ".", ":(exclude)scripts"]);
   git(dir, ["commit", "--quiet", "-m", "initial"]);
   return dir;
@@ -342,8 +341,7 @@ function runImport({ orbit, upstream, bare, api, branch = "dev" }) {
     env: {
       PATH: process.env.PATH,
       // The job's environment: no global git config, as on a CI runner, so the
-      // script cannot lean on the host's settings (#1371). Not a way round the
-      // commit gates: every fixture commit is made by git() with the gates on.
+      // script cannot lean on the host's settings (#1371).
       HOME: scratchDir("orbit-door-home-"),
       ...gitEnv,
       DOOR_IMPORT_UPSTREAM_URL: upstream,
@@ -411,7 +409,7 @@ function mergedOrbit(world, branch = onlyImportBranch(world)) {
   git(dir, ["checkout", "--quiet", "-B", "dev"]);
   git(dir, ["config", "user.email", "test@example.invalid"]);
   git(dir, ["config", "user.name", "Test"]);
-  placeScripts(dir); // tracked in the real dev; kept off the fixture's commits (#1526)
+  placeScripts(dir); // tracked in the real dev; kept off the fixture's commits
   return dir;
 }
 

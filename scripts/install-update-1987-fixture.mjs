@@ -236,6 +236,11 @@ export function expectIncompleteRollback(result, { fields, command, terminal }) 
   return backup;
 }
 
+export const MAY_RUN = "may still be running";
+/** #1990: the state line says Orbit is stopped only when its containers are known to be. */
+export const stateLine = ({ files, containers, data }) =>
+  `Orbit installer: ${containers === MAY_RUN ? "Orbit may still be running" : "Orbit is stopped"}. Files: ${files}. Containers: ${containers}. Data: ${data}.`;
+
 /**
  * The four stderr lines after the `failed:` line when the rollback could not finish (decision 7), then (#1988 ruling S)
  * AGAIN_LINE when the record is left `rolling-back` (`again`, the default), and no AGAIN_LINE at all when it is not (the
@@ -248,12 +253,71 @@ export function expectStoppedLines(result, { message, whatFailed, files, contain
   expect(at, `the failed: line in\n${said.join("\n")}`).toBeGreaterThanOrEqual(0);
   expect(said.slice(at + 1, at + 5)).toEqual([
     `Orbit installer: the previous version, ${FROM}, could not be put back: ${whatFailed}.`,
-    `Orbit installer: Orbit is stopped. Files: ${files}. Containers: ${containers}. Data: ${data}.`,
+    stateLine({ files, containers, data }),
     "Orbit installer: run this in a terminal, from this folder:",
     `Orbit installer:   ${command}`,
   ]);
   if (again) expect(said[at + 5], "the line that sends the person back to the update (ruling S)").toBe(AGAIN_LINE);
   else expect(said, "no AGAIN_LINE where the record is not left rolling-back").not.toContain(AGAIN_LINE);
+}
+
+// --- #2050: the undo is complete, the previous version did not start -----------------------------
+// (issue #2050, section 3 "The lines"): the record is closed, result=not-ready, the way out is Repair.
+
+export const NOT_READY_N1 = `Orbit installer: the update to ${TO} that failed earlier has now been undone, but the previous version did not start.`;
+export const NOT_READY_N1P = `Orbit installer: the update to ${TO} that did not finish earlier has now been undone, but the previous version did not start.`;
+export const NOT_READY_N4 = "Orbit installer: nothing is left for the update to finish. To see why Orbit is not starting, and to start it, run Repair in a terminal, from this folder:";
+export const NOT_READY_N5 = `Orbit installer:   ${REPAIR_LINE}`;
+/** N2: the data restored (`backup`), or unchanged (`backup` null); #1990: "not ready" when the containers may still run. */
+export const notReadyN2 = (whatFailed, backup, state = "running") =>
+  backup === null
+    ? `Orbit installer: the previous version, ${FROM}, is back in this folder with your settings and data as they were before the update, but it is not ${state}: ${whatFailed}.`
+    : `Orbit installer: the previous version, ${FROM}, is back in this folder with your settings and data as they were before the update (data restored from ${backup}), but it is not ${state}: ${whatFailed}.`;
+const escapeRe = (text) => text.replaceAll(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+
+/**
+ * The machine side of a closed rollback (result=not-ready): the running event and no completed one, the `update rollback`
+ * line, the repair command, the terminal event with action=repair right after it. Returns the backup.
+ */
+export function expectNotReadyRollback(result, { data, backup = backupPathOf(result.stdout), terminal, containers = "stopped" } = {}) {
+  const all = events(result.stdout);
+  expect(all, "the rollback running event").toContain(ROLLBACK_RUNNING);
+  expect(all.some((line) => ROLLBACK_COMPLETED.test(line)), "no rollback completed event").toBe(false);
+  expect(rollbackLineOf(result.stdout)).toBe(rollbackLine(`result=not-ready files=restored containers=${containers} data=${data} backup=${backup}`));
+  const out = lines(result.stdout);
+  const commands = out.filter((line) => line.startsWith("recovery-command: "));
+  expect(commands).toEqual([`recovery-command: ${REPAIR_LINE}`]);
+  const terminalLine = terminalFailure(result.stdout);
+  expect(terminalLine, "a terminal failed event").toBeDefined();
+  if (terminal) expect(terminalLine).toMatch(terminal);
+  expect(terminalLine).toMatch(/ action=repair /u);
+  expect(terminalLine.endsWith(" recovery=command")).toBe(true);
+  const rollbackAt = out.indexOf(rollbackLineOf(result.stdout));
+  const commandAt = out.indexOf(commands[0]);
+  expect(rollbackAt).toBeLessThan(commandAt);
+  expect(out[commandAt + 1]).toBe(terminalLine);
+  return backup;
+}
+
+/**
+ * The stderr side: `first` (default: the update's unchanged `failed:` line), then N2 to N5, N5 the last line; no line
+ * says "run the update again" or "keep Orbit stopped". `whatFailed` and `containers` are pinned when given.
+ */
+export function expectNotReadyLines(result, { first, whatFailed, data, backup, containers, said = orbitLines(result.stderr) }) {
+  const at = first === undefined ? said.findIndex((line) => line.startsWith(`Orbit installer: the update to ${TO} failed: `)) : said.indexOf(first);
+  expect(at, `the first line in\n${said.join("\n")}`).toBeGreaterThanOrEqual(0);
+  const restored = data === "restored";
+  const [n2, n3, n4, n5] = said.slice(at + 1, at + 5);
+  if (whatFailed === undefined) {
+    const head = notReadyN2("", restored ? backup : null).slice(0, -1);
+    expect(n2?.startsWith(head), `N2 in\n${said.join("\n")}`).toBe(true);
+  } else expect(n2).toBe(notReadyN2(whatFailed, restored ? backup : null, containers === MAY_RUN ? "ready" : "running"));
+  const dataText = restored ? `restored from ${backup}` : `not changed by the update; the backup is ${backup}`;
+  if (containers === undefined) expect(n3).toMatch(new RegExp(`^Orbit installer: Orbit is stopped\\. Files: the previous version's\\. Containers: .+\\. Data: ${escapeRe(dataText)}\\.$`, "u"));
+  else expect(n3).toBe(stateLine({ files: "the previous version's", containers, data: dataText }));
+  expect([n4, n5]).toEqual([NOT_READY_N4, NOT_READY_N5]);
+  expect(said.at(-1), "N5 is the last line").toBe(NOT_READY_N5);
+  expect(said.filter((line) => /run the update again/iu.test(line) || /keep orbit stopped/iu.test(line))).toEqual([]);
 }
 
 /** Index of the first call log line matching `pattern` (a RegExp or a predicate) at or after `from`, or -1 (also when `from` is -1: the step before it was not found). */

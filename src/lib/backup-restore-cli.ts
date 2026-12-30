@@ -659,13 +659,14 @@ const LEFTOVER_STAGE_DATABASE_AGE_MS = 24 * 60 * 60 * 1000;
  * a killed run leaves a full copy of the live data in Postgres. Called with
  * the lock held, before this run creates its own: a checkpoint stage database
  * (only ever made under the lock) can then only be a killed run's. A
- * preflight holds no lock, so its orbit_restore_stage_<ms>_<pid> is dropped
+ * preflight holds no lock, so its orbit_restore_stage_<ms>_<pid>, and the
+ * `_journal` one a recovery bundle's check makes (#1990), is dropped
  * only once a day old, by which time it can only be a killed run's too.
  */
 function dropLeftoverStageDatabases(adapter: Pick<RestoreDockerAdapter, "listStageDatabases" | "dropStageDatabase">): void {
   for (const name of adapter.listStageDatabases()) {
     if (name.startsWith("orbit_restore_stage_")) {
-      const createdAt = /^orbit_restore_stage_(\d+)_\d+$/.exec(name)?.[1];
+      const createdAt = /^orbit_restore_stage_(\d+)_\d+(?:_journal)?$/.exec(name)?.[1];
       if (createdAt === undefined || Date.now() - Number(createdAt) <= LEFTOVER_STAGE_DATABASE_AGE_MS) continue;
     }
     adapter.dropStageDatabase(name);

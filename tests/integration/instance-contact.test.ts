@@ -1,15 +1,24 @@
 import { eq } from "drizzle-orm";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
 import { getDb } from "@/db";
-import { auditLog, instanceContact } from "@/db/schema";
+import { auditLog, instanceContact, localCredentials } from "@/db/schema";
+import { hashPassword } from "@/lib/auth/password";
 import { getAuthConfig } from "@/lib/env";
 import {
   cleanupIntegrationEnvironment,
   createIntegrationFixture,
   type IntegrationSession,
 } from "./support/fixtures";
+import { clearMailState, clearSending, fakeTransporter, setUpSending } from "./support/mail-sending-1629";
 import { callRoute, callRouteForSession, loadRoute } from "./support/request-event";
+
+const mocks = vi.hoisted(() => ({ createTransport: vi.fn() }));
+vi.mock("nodemailer", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("nodemailer")>();
+  const replaced = { ...actual, createTransport: mocks.createTransport };
+  return { ...replaced, default: { ...actual.default, createTransport: mocks.createTransport } };
+});
 
 /**
  * The instance's one public contact address against PostgreSQL (#860): what
@@ -216,4 +225,75 @@ describe("PostgreSQL public-contact-address contracts (#860)", () => {
     expect(audits.map((entry) => entry.action)).toContain("instance_contact_address_set");
     expect(audits.every((entry) => entry.householdId === null)).toBe(true);
   });
+});
+
+
+/**
+ * #2172, ADR-0055 section 7 and build step 7: `methods.passwordReset` is true
+ * when mail is configured and local accounts are on, false without mail, and
+ * says the same to everybody. Mail is set up and taken away through the real
+ * sending settings, with only nodemailer's transport stood in.
+ */
+describe("methods.passwordReset against PostgreSQL (#2172)", () => {
+  type Methods = { passwordReset?: boolean; secondFactor: boolean; localAccounts: boolean };
+
+  afterEach(async () => {
+    await clearMailState();
+  });
+
+  async function methodsAsked(headers: Record<string, string> = {}, query = ""): Promise<Methods> {
+    const response = await callRoute(readAvailability, { url: `${AVAILABILITY_URL}${query}`, headers });
+    expect(response.status).toBe(200);
+    return ((await response.json()) as { methods: Methods }).methods;
+  }
+
+  async function withLocalAccount(userId: string): Promise<void> {
+    await getDb().insert(localCredentials).values({ userId, passwordHash: await hashPassword("a-password-set-earlier") });
+  }
+
+  it("is true with mail configured and a local account, false once the mail settings are gone, and secondFactor says the same of mail", async () => {
+    mocks.createTransport.mockImplementation(() => fakeTransporter());
+    const fixture = await createIntegrationFixture("availability-reset");
+    const admin = await fixture.session("admin");
+    await withLocalAccount(fixture.users.member.id);
+
+    await clearSending();
+    expect(await methodsAsked()).toMatchObject({ localAccounts: true, passwordReset: false, secondFactor: false });
+
+    await setUpSending(admin.userId);
+    expect(await methodsAsked()).toMatchObject({ localAccounts: true, passwordReset: true, secondFactor: true });
+
+    await clearSending();
+    expect(await methodsAsked()).toMatchObject({ passwordReset: false, secondFactor: false });
+  }, 60_000);
+
+  it("with mail on, is false while no account has a password and true once one has", async () => {
+    mocks.createTransport.mockImplementation(() => fakeTransporter());
+    const fixture = await createIntegrationFixture("availability-reset-accounts");
+    const admin = await fixture.session("admin");
+    await getDb().delete(localCredentials);
+    await setUpSending(admin.userId);
+
+    expect(await methodsAsked()).toMatchObject({ localAccounts: false, passwordReset: false });
+
+    await withLocalAccount(fixture.users.member.id);
+    expect(await methodsAsked()).toMatchObject({ localAccounts: true, passwordReset: true });
+  }, 60_000);
+
+  it("gives every caller the same answer, whatever cookie, address or query is sent", async () => {
+    mocks.createTransport.mockImplementation(() => fakeTransporter());
+    const fixture = await createIntegrationFixture("availability-reset-same");
+    const admin = await fixture.session("admin");
+    const member = await fixture.session("member");
+    await withLocalAccount(fixture.users.member.id);
+    await setUpSending(admin.userId);
+
+    const anonymous = await methodsAsked();
+    expect(anonymous.passwordReset).toBe(true);
+    expect(await methodsAsked(admin.headers)).toEqual(anonymous);
+    expect(await methodsAsked(member.headers)).toEqual(anonymous);
+    expect(await methodsAsked({ cookie: "orbit_session=not-a-session" })).toEqual(anonymous);
+    expect(await methodsAsked({}, `?email=${encodeURIComponent(fixture.users.admin.email)}&userId=${fixture.users.admin.id}`)).toEqual(anonymous);
+    expect(await methodsAsked({ "x-forwarded-for": "192.0.2.9" })).toEqual(anonymous);
+  }, 60_000);
 });

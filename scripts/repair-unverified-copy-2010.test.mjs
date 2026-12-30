@@ -6,7 +6,30 @@ import { describe, expect, it, vi } from "vitest";
 import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
 import { runOwner } from "./repair-owner-fixtures.mjs";
 import { privShims } from "./repair-priv-shims.mjs";
-import { FIXTURE_IMAGE, makeFixture, repoDir, runRepair, stderrLines } from "./repair-test-harness.mjs";
+import { FIXTURE_IMAGE, makeFixture, repoDir, runRepair, scratchDir, stderrLines } from "./repair-test-harness.mjs";
+import { DEPLOYMENT_ASSETS, buildManagedPaths } from "../src/lib/deployment-assets.ts";
+import { InstallTransaction } from "../src/lib/install-transaction.ts";
+
+// #1990 L9: the engine's undo stopped part way. `refuse(to)`: a rename onto that path fails. `killAfter`: once that
+// path is renamed into place the run is dead, so every later write throws and the folder stays as it was.
+const undo = vi.hoisted(() => ({ refuse: "", killAfter: "", dead: false }));
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal();
+  const alive = (name) => (...args) => {
+    if (undo.dead) throw new Error(`killed before ${name}`);
+    return actual[name](...args);
+  };
+  const names = ["rmSync", "rmdirSync", "unlinkSync", "mkdirSync", "copyFileSync", "cpSync", "writeFileSync", "writeSync", "chmodSync", "fchmodSync", "linkSync", "symlinkSync"];
+  return {
+    ...actual,
+    ...Object.fromEntries(names.map((name) => [name, alive(name)])),
+    renameSync: (from, to) => {
+      if (to === undo.refuse) throw Object.assign(new Error("EIO: rename"), { code: "EIO" });
+      alive("renameSync")(from, to);
+      if (to === undo.killAfter) undo.dead = true;
+    },
+  };
+});
 
 // #2010 (Repair side): a staging folder whose copy of the previous files has no
 // completion sign (rollback/original.whole) was left by an older release and is
@@ -64,13 +87,15 @@ const PROMPT = "Orbit repair: \\d+ safe action\\(s\\) proposed above\\. Proceed\
 const afterPrompt = (re) => new RegExp(`(?:^|${PROMPT})${re.source.slice(1)}`, "gmu");
 const printedOnce = (output, re) => expect(output.match(afterPrompt(re)) ?? [], output).toHaveLength(1);
 const PLAN_NOTICE = line(
-  `Orbit repair: ${F} was left by an older release, which did not mark its copy of the previous files as whole\\. Repair does not restore from it: with --execute it removes the folder if every file in that copy matches the one in this folder, and otherwise changes nothing\\.`,
+  `Orbit repair: ${F} holds a copy of the previous files that is not marked as whole \\(an older release never marked one, and a run stopped just before the mark leaves one unmarked\\)\\. Repair does not restore from it: with --execute it removes the folder if every file in that copy matches the one in this folder, and otherwise changes nothing\\.`,
 );
 const P_LINE = line(
-  `Orbit repair: removed ${F}; no install is running and every file in its copy matches the one in this folder, so there was nothing to restore\\. An older release left it without marking the copy whole, so no file missing from the copy was touched\\.`,
+  `Orbit repair: removed ${F}; no install is running and every file in its copy matches the one in this folder, so there was nothing to restore\\. The copy is not marked as whole \\(an older release never marked one, and a run stopped just before the mark leaves one unmarked\\), so no file missing from the copy was touched\\.`,
 );
+// #1990 (D/A-F1): a run of this release killed just before the mark is written leaves the same copy, so the refusal
+// gives both causes. How the folder's name joins the sentence is the builder's.
 const U_FIRST = line(
-  `Orbit repair: refusing restore-transaction; ${F} was left by an older release, which did not mark its copy of the previous files as whole, so the copy may be incomplete\\. Nothing was restored and nothing was changed\\.`,
+  `Orbit repair: refusing restore-transaction; (?!.*was left by an older release)${F}.*Its copy of the previous files is not marked as whole \\(an older release never marked one, and a run stopped just before the mark leaves one unmarked\\), so the copy may be incomplete\\. Nothing was restored and nothing was changed\\.`,
 );
 const U_SECOND = line(
   `Orbit repair: if Orbit is working, or you only want to update, move ${F} out of this folder and run the update again\\. To get a file back as it was, copy it by hand from ${F}/rollback/original\\. Keep the folder until Orbit is working\\.`,
@@ -383,8 +408,7 @@ describe("a held file whose mode cannot be read is not a match (#2010)", () => {
   const FUNCTIONS = ["restore_transaction_originals_match_live", "restore_transaction_copy_matches_live"];
   const unreadableMode = (name) => {
     const targetDir = makeFixture();
-    const stubDir = join(targetDir, "..", `stat-stub-${name}-${process.pid}`);
-    mkdirSync(stubDir, { recursive: true });
+    const stubDir = scratchDir(`stat-stub-${name}-`); // removed with the other scratch folders
     writeFileSync(join(stubDir, "stat"), '#!/bin/bash\nfor arg in "$@"; do [[ "$arg" == "%a" ]] && exit 1; done\nexec /usr/bin/stat "$@"\n', { mode: 0o755 });
     mkdirSync(join(targetDir, STAGING, "rollback", "original"), { recursive: true });
     // One held file, byte for byte and mode for mode the same as the live one.
@@ -417,5 +441,41 @@ describe("a held file whose mode cannot be read is not a match (#2010)", () => {
     expect(call(FUNCTIONS[1], false).status, "control: with a working stat the identical pair matches").toBe(0);
     const result = call(FUNCTIONS[1], true);
     expect(result.status, `an unverified pair was treated as matching\n${result.stderr}`).not.toBe(0);
+  });
+});
+
+// #1990 L9: Repair over the folder the real engine's half-finished undo leaves. Before the change the undo moved each
+// file out of the signed copy, so Repair read a file already put back as made by the run and took it away.
+describe("repair.sh: restore-transaction after the engine's undo stopped part way (#1990 L9)", () => {
+  it.each([
+    ["killed once .env-orbit was back", { killAfter: ".env-orbit" }],
+    [".orbit-secrets could not be put back", { refuse: ".orbit-secrets" }],
+  ])("%s: every file is back with its contents, and none is left only as a .pre-restore. copy", (_label, stop) => {
+    const targetDir = makeFixture();
+    const paths = buildManagedPaths(DEPLOYMENT_ASSETS);
+    const isManaged = ([name]) => paths.some(({ path }) => name === path || name.startsWith(`${path}/`));
+    const managedTree = () => Object.fromEntries(Object.entries(exactTree(targetDir)).filter(isManaged));
+    const before = managedTree();
+    const run = InstallTransaction.begin(targetDir, paths);
+    for (const path of [".env-orbit", "docker-compose.yml", "docker-compose.mail.yml"]) {
+      run.writeStagedFile(path, existsSync(join(targetDir, path)) ? `${readFileSync(join(targetDir, path), "utf8")}# the new release\n` : "services: {}\n");
+      run.commitMove(path, "file");
+    }
+    writeFileSync(join(targetDir, ".orbit-secrets", "session-secret"), `${"b".repeat(64)}\n`);
+    for (const [when, path] of Object.entries(stop)) undo[when] = join(targetDir, path);
+    try {
+      run.dispose();
+    } catch {
+      // a killed run says nothing; the folder it leaves is what counts
+    } finally {
+      Object.assign(undo, { refuse: "", killAfter: "", dead: false });
+    }
+    expect(existsSync(run.stagingDir), "the staging folder the undo leaves").toBe(true);
+    if (existsSync(join(targetDir, LOCK))) utimesSync(join(targetDir, LOCK), new Date(0), new Date(0)); // a killed run's lock, long since stale
+    const result = runRepair(targetDir, ["--execute", "--safe-only"], { ...RUNNING, input: "y\n", env: { ORBIT_REPAIR_PROMPTS: "machine" } });
+    const after = managedTree();
+    expect(Object.keys({ ...before, ...after }).filter((name) => after[name] !== before[name]), `missing, extra or changed:\n${result.stderr}`).toEqual([]);
+    expect(preRestore(targetDir).filter((name) => !existsSync(join(targetDir, name.replace(/\.pre-restore\..*$/u, ""))))).toEqual([]);
+    expect(result.stdout, result.stderr).toContain(DONE);
   });
 });

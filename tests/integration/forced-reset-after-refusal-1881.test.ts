@@ -45,9 +45,9 @@ import type { OidcMetadata, VerifiedIdentity } from "@/lib/auth/oidc";
 import { hashPassword, verifyPassword } from "@/lib/auth/password";
 import { getAuthConfig, resetAuthConfigForTests } from "@/lib/env";
 import { createSession } from "@/lib/auth/session";
-import { createLocalUser, issueSetupToken, linkIdentity } from "@/server/local-credentials";
+import { createLocalUser, issueSetupToken } from "@/server/local-credentials";
 import { SIGN_IN_APPROVAL_TTL_MS } from "@/server/sign-in-approvals";
-import { actorFor, ORIGIN } from "./support/auth";
+import { actorFor, linkWithLiveSession, ORIGIN } from "./support/auth";
 import { useCheapPasswordHashing } from "./support/cheap-password-hashing";
 import { cleanupIntegrationEnvironment } from "./support/fixtures";
 import { clearSending, setUpSending } from "./support/mail-sending-1629";
@@ -185,12 +185,12 @@ function claimOf(response: Response): string {
   return claim;
 }
 
+/** The newest approval mail's token. The notice that a link replaced the password (#2172) goes out on its own time and may land after it. */
 function mailedToken(): string {
-  const message = mail.sent.at(-1);
-  if (!message) throw new Error("no approval mail was sent");
-  const match = /\/approve\/([^\s"'<>]+)/u.exec(message.text);
-  if (!match) throw new Error("the mail carries no approval link");
-  return decodeURIComponent(match[1]);
+  const tokens = mail.sent.flatMap(({ text }) => /\/approve\/([^\s"'<>]+)/u.exec(text)?.[1] ?? []);
+  const newest = tokens.at(-1);
+  if (!newest) throw new Error("no approval mail was sent");
+  return decodeURIComponent(newest);
 }
 
 function sessionCookieOf(response: Response): string | undefined {
@@ -354,7 +354,7 @@ describe("a provider sign-in is forced to the change step too (#1881)", () => {
       displayName: "Reset provider reader",
       avatarUrl: null,
     };
-    await linkIdentity(userId, identity);
+    await linkWithLiveSession(userId, identity);
     const config = getAuthConfig();
     const started = await callRoute(startProviderLogin, { url: `${ORIGIN}/api/auth/login?returnTo=%2Fhome` });
     const state = new URL(started.headers.get("location") ?? "").searchParams.get("state");

@@ -28,7 +28,11 @@ export const floors = {
   // all four raised to batch-a fd8f7450's 69.03, 67.45, 77.18 and 68.94
   // (pipeline 7225, job `fast_coverage` 85762, 2026-12-12; the batch-a -> dev
   // MR's HEADROOM check, audit G)
-  "scripts": { statements: 69, branches: 67, functions: 77, lines: 68 },
+  // all four raised to fix/2028-review 92effd246's 75.06, 72.31, 83.17 and
+  // 74.81 (pipeline 8888, job `fast_coverage` 107345, 2026-12-28; the
+  // HEADROOM check); statements sits a point under, as 75 would leave only
+  // 0.06 of room and another open branch shares it
+  "scripts": { statements: 74, branches: 72, functions: 83, lines: 74 },
   // measured on `dev` 230e6396, pipeline 3049, job `fast` 39963, 2026-10-27
   // the CLI is exercised by the install acceptance stacks, not unit tests;
   // below the 70-85 band and known
@@ -61,7 +65,9 @@ export const floors = {
   // statements raised to 66 on the API move's first slice 65c5506cd (#1326):
   // measured 66.16, src/ and tests/unit/ locally in ten merged parts, Docker
   // off (2026-12-23; the HEADROOM check)
-  "src/server": { statements: 66, branches: 56, functions: 68, lines: 67 },
+  // branches raised to 61 from feat/v0315-api-findings-2 314b35d15's 61.16
+  // (pipeline 8943, job `fast_coverage` 108463, 2026-12-29; the HEADROOM check)
+  "src/server": { statements: 66, branches: 61, functions: 68, lines: 67 },
   // measured on `dev` 230e6396, pipeline 3049, job `fast` 39963, 2026-10-27
   // kept as a sub-floor because it already had its own 75% statements
   // floor; floors only go up

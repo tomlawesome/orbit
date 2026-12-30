@@ -221,6 +221,7 @@ function runRepairGuarded(targetDir, args, options, merged) {
 // `docker volume ls` list nothing from then on) and before "y" is sent, so a test can change the world
 // between the plan and the act.
 export function runRepairBetweenPlanAndExecute(targetDir, args, options, between) {
+  if (hangGuardHit) throw new Error("runRepairBetweenPlanAndExecute: an earlier run in this file hit the hang guard; not started");
   const { merged, decorate, stateDir } = prepareRepair(targetDir, { ...options, env: { ...options.env, ORBIT_REPAIR_PROMPTS: "machine" } });
   return new Promise((resolve, reject) => {
     const child = spawn("bash", [join(targetDir, "scripts", "repair.sh"), ...args], { cwd: targetDir, env: merged });

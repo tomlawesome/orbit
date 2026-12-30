@@ -378,6 +378,8 @@ function at(from: Date, offsetMs = 0): Date {
 }
 
 const NINE = new Date("2026-09-18T09:00:00.000Z");
+/** The version of the password the store holds: what a sign-in proved and passes on. */
+const PASSWORD_SET = new Date(0);
 
 beforeEach(() => {
   /* Every deadline in this module is measured against the process clock, so
@@ -496,7 +498,7 @@ describe("secondFactorConfigured (ADR-0027 §2, the sending row since #1629)", (
 describe("a pending sign-in, from the password to the session (ADR-0027 §4-§6)", () => {
   it("mails one link, tells the waiting tab nothing about the address, and lasts ten minutes", async () => {
     const now = NINE;
-    const pending = await startSignInApproval(USER, { userAgent: CHROME, clientAddress: "192.168.1.24" }, { mailer, now });
+    const pending = await startSignInApproval(USER, { userAgent: CHROME, clientAddress: "192.168.1.24" }, { credentialVersion: PASSWORD_SET, mailer, now });
 
     expect(pending.sendError).toBeNull();
     expect(pending.limited).toBe(false);
@@ -534,7 +536,7 @@ describe("a pending sign-in, from the password to the session (ADR-0027 §4-§6)
       },
     };
 
-    await startSignInApproval(USER, { userAgent: CHROME, clientAddress: null }, { mailer: orderedMailer });
+    await startSignInApproval(USER, { userAgent: CHROME, clientAddress: null }, { credentialVersion: PASSWORD_SET, mailer: orderedMailer });
 
     expect(rowExistedBeforeSend).toBe(true);
     // The outcome still lands once the send completes.
@@ -544,7 +546,7 @@ describe("a pending sign-in, from the password to the session (ADR-0027 §4-§6)
 
   it("reports a mail that cannot go as one bounded word, never the provider's message, and still opens the approval", async () => {
     const failing = { async sendEmail() { throw new Error("relay mail.invalid said: bad password for ada"); } };
-    const pending = await startSignInApproval(USER, { userAgent: CHROME, clientAddress: "203.0.113.9" }, { mailer: failing });
+    const pending = await startSignInApproval(USER, { userAgent: CHROME, clientAddress: "203.0.113.9" }, { credentialVersion: PASSWORD_SET, mailer: failing });
     expect(["smtp_unconfigured", "smtp_unavailable", "smtp_rejected", "unknown"]).toContain(pending.sendError);
     expect(JSON.stringify(pending)).not.toContain("mail.invalid");
     // The row exists, so the waiting tab can still be answered and a resend can follow.
@@ -552,7 +554,7 @@ describe("a pending sign-in, from the password to the session (ADR-0027 §4-§6)
   });
 
   it("holds the tab until somebody presses Approve, then hands it one session", async () => {
-    const pending = await startSignInApproval(USER, { userAgent: CHROME, clientAddress: "203.0.113.9" }, { mailer });
+    const pending = await startSignInApproval(USER, { userAgent: CHROME, clientAddress: "203.0.113.9" }, { credentialVersion: PASSWORD_SET, mailer });
     const token = tokenFromLatestMail();
 
     expect(await collectSignInApproval(pending.claim)).toEqual({ state: "waiting" });
@@ -565,7 +567,7 @@ describe("a pending sign-in, from the password to the session (ADR-0027 §4-§6)
   });
 
   it("un-spends the approval when minting the session fails, rather than stranding it (#1151 SR1-R7)", async () => {
-    const pending = await startSignInApproval(USER, { userAgent: CHROME, clientAddress: "203.0.113.9" }, { mailer });
+    const pending = await startSignInApproval(USER, { userAgent: CHROME, clientAddress: "203.0.113.9" }, { credentialVersion: PASSWORD_SET, mailer });
     const token = tokenFromLatestMail();
     await decideSignInApproval(token, "approved");
 
@@ -586,7 +588,7 @@ describe("a pending sign-in, from the password to the session (ADR-0027 §4-§6)
   });
 
   it("hands the tab the change-password refusal for a marked password, leaving the approval spent (#1881)", async () => {
-    const pending = await startSignInApproval(USER, { userAgent: CHROME, clientAddress: "203.0.113.9" }, { mailer });
+    const pending = await startSignInApproval(USER, { userAgent: CHROME, clientAddress: "203.0.113.9" }, { credentialVersion: PASSWORD_SET, mailer });
     await decideSignInApproval(tokenFromLatestMail(), "approved");
 
     const marked = new PasswordChangeRequiredError(USER, new Date(NINE.getTime() - 60_000));
@@ -599,7 +601,7 @@ describe("a pending sign-in, from the password to the session (ADR-0027 §4-§6)
   });
 
   it("names the instance's host on the approval card, and none when APP_URL is missing or unreadable", async () => {
-    await startSignInApproval(USER, { userAgent: CHROME, clientAddress: "203.0.113.9" }, { mailer });
+    await startSignInApproval(USER, { userAgent: CHROME, clientAddress: "203.0.113.9" }, { credentialVersion: PASSWORD_SET, mailer });
     const token = tokenFromLatestMail();
     expect((await readSignInApproval(token, { APP_URL: "https://orbit.example/path" }))?.instance).toBe("orbit.example");
     expect((await readSignInApproval(token, { APP_URL: "not a url" }))?.instance).toBe("");
@@ -607,7 +609,7 @@ describe("a pending sign-in, from the password to the session (ADR-0027 §4-§6)
   });
 
   it("answers an account disabled mid-collection as unknown, not as a human denial, and leaves the same trail a refusal does (#1151 F12, S2)", async () => {
-    const pending = await startSignInApproval(USER, { userAgent: CHROME, clientAddress: "203.0.113.9" }, { mailer });
+    const pending = await startSignInApproval(USER, { userAgent: CHROME, clientAddress: "203.0.113.9" }, { credentialVersion: PASSWORD_SET, mailer });
     const token = tokenFromLatestMail();
     await decideSignInApproval(token, "approved");
 
@@ -629,7 +631,7 @@ describe("a pending sign-in, from the password to the session (ADR-0027 §4-§6)
   });
 
   it("gives nothing to anyone but the browser that typed the password", async () => {
-    await startSignInApproval(USER, { userAgent: CHROME, clientAddress: "203.0.113.9" }, { mailer });
+    await startSignInApproval(USER, { userAgent: CHROME, clientAddress: "203.0.113.9" }, { credentialVersion: PASSWORD_SET, mailer });
     const token = tokenFromLatestMail();
     await decideSignInApproval(token, "approved");
 
@@ -642,7 +644,7 @@ describe("a pending sign-in, from the password to the session (ADR-0027 §4-§6)
 
   it("refuses an approval after ten minutes, and tells the tab nothing else", async () => {
     const now = NINE;
-    const pending = await startSignInApproval(USER, { userAgent: CHROME, clientAddress: null }, { mailer, now });
+    const pending = await startSignInApproval(USER, { userAgent: CHROME, clientAddress: null }, { credentialVersion: PASSWORD_SET, mailer, now });
     const token = tokenFromLatestMail();
 
     at(now, SIGN_IN_APPROVAL_TTL_MS + 1);
@@ -653,7 +655,7 @@ describe("a pending sign-in, from the password to the session (ADR-0027 §4-§6)
   });
 
   it("records the first press and no other", async () => {
-    await startSignInApproval(USER, { userAgent: CHROME, clientAddress: null }, { mailer });
+    await startSignInApproval(USER, { userAgent: CHROME, clientAddress: null }, { credentialVersion: PASSWORD_SET, mailer });
     const token = tokenFromLatestMail();
 
     expect(await decideSignInApproval(token, "approved")).toEqual({ recorded: true });
@@ -670,7 +672,7 @@ describe("a pending sign-in, from the password to the session (ADR-0027 §4-§6)
   });
 
   it("shows the request without deciding it, because mail scanners follow links", async () => {
-    await startSignInApproval(USER, { userAgent: CHROME, clientAddress: "192.168.1.24" }, { mailer });
+    await startSignInApproval(USER, { userAgent: CHROME, clientAddress: "192.168.1.24" }, { credentialVersion: PASSWORD_SET, mailer });
     const token = tokenFromLatestMail();
 
     const view = await readSignInApproval(token);
@@ -689,7 +691,7 @@ describe("a pending sign-in, from the password to the session (ADR-0027 §4-§6)
 
 describe("a refusal (ADR-0027 §8 and consequences)", () => {
   it("revokes the sign-in, counts as a failed attempt, and leaves a notice", async () => {
-    const pending = await startSignInApproval(USER, { userAgent: CHROME, clientAddress: null }, { mailer });
+    const pending = await startSignInApproval(USER, { userAgent: CHROME, clientAddress: null }, { credentialVersion: PASSWORD_SET, mailer });
     const token = tokenFromLatestMail();
 
     expect(await decideSignInApproval(token, "denied")).toEqual({ recorded: true });
@@ -707,7 +709,7 @@ describe("a refusal (ADR-0027 §8 and consequences)", () => {
     let now = NINE;
     for (let refusal = 0; refusal < 6; refusal += 1) {
       now = at(now, refusal === 0 ? 0 : 61 * 60 * 1000);
-      const pending = await startSignInApproval(USER, { userAgent: CHROME, clientAddress: null }, { mailer, now });
+      const pending = await startSignInApproval(USER, { userAgent: CHROME, clientAddress: null }, { credentialVersion: PASSWORD_SET, mailer, now });
       const token = tokenFromLatestMail();
       await decideSignInApproval(token, "denied");
       void pending;
@@ -720,7 +722,7 @@ describe("a refusal (ADR-0027 §8 and consequences)", () => {
   });
 
   it("marks the password, and showing the mark does not spend it (#1881)", async () => {
-    await startSignInApproval(USER, { userAgent: CHROME, clientAddress: null }, { mailer });
+    await startSignInApproval(USER, { userAgent: CHROME, clientAddress: null }, { credentialVersion: PASSWORD_SET, mailer });
     await decideSignInApproval(tokenFromLatestMail(), "denied");
 
     const notice = await readDeniedSignInNotice(USER);
@@ -731,7 +733,7 @@ describe("a refusal (ADR-0027 §8 and consequences)", () => {
   });
 
   it("says nothing when nobody has refused anything", async () => {
-    await startSignInApproval(USER, { userAgent: CHROME, clientAddress: null }, { mailer });
+    await startSignInApproval(USER, { userAgent: CHROME, clientAddress: null }, { credentialVersion: PASSWORD_SET, mailer });
     await decideSignInApproval(tokenFromLatestMail(), "approved");
     expect(await readDeniedSignInNotice(USER)).toBeNull();
   });
@@ -755,13 +757,13 @@ describe("a send is reserved before it is mailed (#1879 A-R2)", () => {
 
   it("opening: the send row exists before the mailer is called", async () => {
     const watcher = watchingMailer();
-    await startSignInApproval(USER, { userAgent: CHROME, clientAddress: null }, { mailer: watcher, now: NINE });
+    await startSignInApproval(USER, { userAgent: CHROME, clientAddress: null }, { credentialVersion: PASSWORD_SET, mailer: watcher, now: NINE });
     expect(watcher.seen).toEqual([1]);
     expect(store.sends).toHaveLength(1);
   });
 
   it("resending: the new send row exists before the mailer is called", async () => {
-    const pending = await startSignInApproval(USER, { userAgent: CHROME, clientAddress: null }, { mailer, now: NINE });
+    const pending = await startSignInApproval(USER, { userAgent: CHROME, clientAddress: null }, { credentialVersion: PASSWORD_SET, mailer, now: NINE });
     const watcher = watchingMailer();
     await resendSignInApproval(pending.claim, { mailer: watcher, now: at(NINE, APPROVAL_RESEND_INTERVAL_MS) });
     expect(watcher.seen).toEqual([2]);
@@ -769,7 +771,7 @@ describe("a send is reserved before it is mailed (#1879 A-R2)", () => {
   });
 
   it("opening: a mail that fails still leaves its count row, and the approval's count, time and link stay unset", async () => {
-    const result = await startSignInApproval(USER, { userAgent: CHROME, clientAddress: null }, { mailer: watchingMailer(true), now: NINE });
+    const result = await startSignInApproval(USER, { userAgent: CHROME, clientAddress: null }, { credentialVersion: PASSWORD_SET, mailer: watchingMailer(true), now: NINE });
     expect(result.sendError).not.toBeNull();
     expect(store.sends).toHaveLength(1);
     expect(store.approvals[0].sendCount).toBe(0);
@@ -777,7 +779,7 @@ describe("a send is reserved before it is mailed (#1879 A-R2)", () => {
   });
 
   it("resending: a mail that fails still leaves its count row; the count, time and old link stay as they were", async () => {
-    const pending = await startSignInApproval(USER, { userAgent: CHROME, clientAddress: null }, { mailer, now: NINE });
+    const pending = await startSignInApproval(USER, { userAgent: CHROME, clientAddress: null }, { credentialVersion: PASSWORD_SET, mailer, now: NINE });
     const oldToken = tokenFromLatestMail();
     const before = { ...store.approvals[0] };
 
@@ -795,7 +797,7 @@ describe("a send is reserved before it is mailed (#1879 A-R2)", () => {
   });
 
   it("a retry adds one row per attempt", async () => {
-    const pending = await startSignInApproval(USER, { userAgent: CHROME, clientAddress: null }, { mailer: watchingMailer(true), now: NINE });
+    const pending = await startSignInApproval(USER, { userAgent: CHROME, clientAddress: null }, { credentialVersion: PASSWORD_SET, mailer: watchingMailer(true), now: NINE });
     expect(store.sends).toHaveLength(1);
     await resendSignInApproval(pending.claim, { mailer: watchingMailer(true), now: at(NINE, APPROVAL_RESEND_INTERVAL_MS) });
     expect(store.sends).toHaveLength(2);
@@ -806,7 +808,7 @@ describe("a send is reserved before it is mailed (#1879 A-R2)", () => {
   /* Ruling on #1879 (note 64435), point 2: stage then switch. The send time
      is written under the lock, the new link only once the mail is accepted. */
   it("resending: the send time is stamped and the old link still reads open while the mailer runs", async () => {
-    const pending = await startSignInApproval(USER, { userAgent: CHROME, clientAddress: null }, { mailer, now: NINE });
+    const pending = await startSignInApproval(USER, { userAgent: CHROME, clientAddress: null }, { credentialVersion: PASSWORD_SET, mailer, now: NINE });
     const oldToken = tokenFromLatestMail();
     const oldDigest = store.approvals[0].tokenHash;
     const now = at(NINE, APPROVAL_RESEND_INTERVAL_MS);
@@ -834,7 +836,7 @@ describe("a send is reserved before it is mailed (#1879 A-R2)", () => {
   });
 
   it("a resend asked for while another is in the post answers too_soon", async () => {
-    const pending = await startSignInApproval(USER, { userAgent: CHROME, clientAddress: null }, { mailer, now: NINE });
+    const pending = await startSignInApproval(USER, { userAgent: CHROME, clientAddress: null }, { credentialVersion: PASSWORD_SET, mailer, now: NINE });
     const now = at(NINE, APPROVAL_RESEND_INTERVAL_MS);
     let inner: unknown;
     const watcher = {
@@ -855,7 +857,7 @@ describe("a send is reserved before it is mailed (#1879 A-R2)", () => {
   /* Ruling on #1879 (note 64435), point 1: the limit counts attempts. */
   it("five failed sends in an hour answer limited", async () => {
     const failing = watchingMailer(true);
-    const pending = await startSignInApproval(USER, { userAgent: CHROME, clientAddress: null }, { mailer: failing, now: NINE });
+    const pending = await startSignInApproval(USER, { userAgent: CHROME, clientAddress: null }, { credentialVersion: PASSWORD_SET, mailer: failing, now: NINE });
     expect(pending.sendError).not.toBeNull();
     for (let attempt = 1; attempt < APPROVAL_SENDS_PER_HOUR; attempt += 1) {
       const outcome = await resendSignInApproval(pending.claim, {
@@ -874,7 +876,7 @@ describe("a send is reserved before it is mailed (#1879 A-R2)", () => {
     const opened = await startSignInApproval(
       USER,
       { userAgent: CHROME, clientAddress: null },
-      { mailer, now: at(NINE, (APPROVAL_SENDS_PER_HOUR + 1) * APPROVAL_RESEND_INTERVAL_MS) },
+      { credentialVersion: PASSWORD_SET, mailer, now: at(NINE, (APPROVAL_SENDS_PER_HOUR + 1) * APPROVAL_RESEND_INTERVAL_MS) },
     );
     expect(opened.limited).toBe(true);
     expect(posted).toHaveLength(0);
@@ -884,7 +886,7 @@ describe("a send is reserved before it is mailed (#1879 A-R2)", () => {
 describe("send limits (ADR-0027 §8)", () => {
   it("refuses a resend inside the first minute and says when it will answer", async () => {
     const now = NINE;
-    const pending = await startSignInApproval(USER, { userAgent: CHROME, clientAddress: null }, { mailer, now });
+    const pending = await startSignInApproval(USER, { userAgent: CHROME, clientAddress: null }, { credentialVersion: PASSWORD_SET, mailer, now });
 
     const tooSoon = await resendSignInApproval(pending.claim, {
       mailer,
@@ -896,7 +898,7 @@ describe("send limits (ADR-0027 §8)", () => {
 
   it("replaces the link rather than adding a second one", async () => {
     const now = NINE;
-    const pending = await startSignInApproval(USER, { userAgent: CHROME, clientAddress: null }, { mailer, now });
+    const pending = await startSignInApproval(USER, { userAgent: CHROME, clientAddress: null }, { credentialVersion: PASSWORD_SET, mailer, now });
     const first = tokenFromLatestMail();
 
     const again = await resendSignInApproval(pending.claim, {
@@ -915,7 +917,7 @@ describe("send limits (ADR-0027 §8)", () => {
 
   it("stops at five sends an hour, and the answer is to read the mail already sent", async () => {
     const start = NINE;
-    const pending = await startSignInApproval(USER, { userAgent: CHROME, clientAddress: null }, { mailer, now: start });
+    const pending = await startSignInApproval(USER, { userAgent: CHROME, clientAddress: null }, { credentialVersion: PASSWORD_SET, mailer, now: start });
 
     for (let send = 1; send < APPROVAL_SENDS_PER_HOUR; send += 1) {
       const outcome = await resendSignInApproval(pending.claim, {
@@ -936,7 +938,7 @@ describe("send limits (ADR-0027 §8)", () => {
 
   it("opens a pending sign-in without a mail once the account is at its limit", async () => {
     const start = NINE;
-    const first = await startSignInApproval(USER, { userAgent: CHROME, clientAddress: null }, { mailer, now: start });
+    const first = await startSignInApproval(USER, { userAgent: CHROME, clientAddress: null }, { credentialVersion: PASSWORD_SET, mailer, now: start });
     for (let send = 1; send < APPROVAL_SENDS_PER_HOUR; send += 1) {
       await resendSignInApproval(first.claim, { mailer, now: at(start, send * APPROVAL_RESEND_INTERVAL_MS) });
     }
@@ -947,7 +949,7 @@ describe("send limits (ADR-0027 §8)", () => {
     const next = await startSignInApproval(
       USER,
       { userAgent: CHROME, clientAddress: null },
-      { mailer, now: at(start, 10 * 60 * 1000) },
+      { credentialVersion: PASSWORD_SET, mailer, now: at(start, 10 * 60 * 1000) },
     );
     expect(next.limited).toBe(true);
     expect(posted).toHaveLength(APPROVAL_SENDS_PER_HOUR);
@@ -956,7 +958,7 @@ describe("send limits (ADR-0027 §8)", () => {
 
   it("forgets a send once its hour has passed", async () => {
     const start = NINE;
-    const first = await startSignInApproval(USER, { userAgent: CHROME, clientAddress: null }, { mailer, now: start });
+    const first = await startSignInApproval(USER, { userAgent: CHROME, clientAddress: null }, { credentialVersion: PASSWORD_SET, mailer, now: start });
     for (let send = 1; send < APPROVAL_SENDS_PER_HOUR; send += 1) {
       await resendSignInApproval(first.claim, { mailer, now: at(start, send * APPROVAL_RESEND_INTERVAL_MS) });
     }
@@ -964,14 +966,14 @@ describe("send limits (ADR-0027 §8)", () => {
     /* Past the hour measured from the LAST send, which is what sendsInWindow
        counts from -- see its own note for why it rounds that way. */
     const later = at(start, 70 * 60 * 1000);
-    const fresh = await startSignInApproval(USER, { userAgent: CHROME, clientAddress: null }, { mailer, now: later });
+    const fresh = await startSignInApproval(USER, { userAgent: CHROME, clientAddress: null }, { credentialVersion: PASSWORD_SET, mailer, now: later });
     expect(fresh.limited).toBe(false);
     expect(posted).toHaveLength(APPROVAL_SENDS_PER_HOUR + 1);
   });
 
   it("refuses to resend for a sign-in that has already been answered", async () => {
     const start = NINE;
-    const pending = await startSignInApproval(USER, { userAgent: CHROME, clientAddress: null }, { mailer, now: start });
+    const pending = await startSignInApproval(USER, { userAgent: CHROME, clientAddress: null }, { credentialVersion: PASSWORD_SET, mailer, now: start });
     await decideSignInApproval(tokenFromLatestMail(), "denied");
 
     const outcome = await resendSignInApproval(pending.claim, {
@@ -1030,7 +1032,7 @@ describe("a maybe-delivered resend keeps both links (#1896)", () => {
 
   /** An opened sign-in and a resend a minute on whose mail timed out: two links. */
   async function timedOutResend() {
-    const pending = await startSignInApproval(USER, { userAgent: CHROME, clientAddress: null }, { mailer, now: NINE });
+    const pending = await startSignInApproval(USER, { userAgent: CHROME, clientAddress: null }, { credentialVersion: PASSWORD_SET, mailer, now: NINE });
     const first = tokenFromLatestMail();
     const resentAt = at(NINE, APPROVAL_RESEND_INTERVAL_MS);
     const timeout = outcomeMailer(smtpFailure({ code: "ETIMEDOUT" }), [first]);
@@ -1039,7 +1041,7 @@ describe("a maybe-delivered resend keeps both links (#1896)", () => {
   }
 
   it("1. confirmed: both links resolve in flight; after, the new link approves, the old is unknown, nothing is staged, the count rose", async () => {
-    const pending = await startSignInApproval(USER, { userAgent: CHROME, clientAddress: null }, { mailer, now: NINE });
+    const pending = await startSignInApproval(USER, { userAgent: CHROME, clientAddress: null }, { credentialVersion: PASSWORD_SET, mailer, now: NINE });
     const oldToken = tokenFromLatestMail();
     const countBefore = store.approvals[0].sendCount as number;
     const delivering = outcomeMailer("delivered", [oldToken]);
@@ -1061,7 +1063,7 @@ describe("a maybe-delivered resend keeps both links (#1896)", () => {
     ["EENVELOPE", { code: "EENVELOPE" }],
     ["responseCode 550", { responseCode: 550 }],
   ])("2. refused (%s): the old link still works, the new one is unknown, nothing staged, send time restored, count row kept", async (_label, fields) => {
-    const pending = await startSignInApproval(USER, { userAgent: CHROME, clientAddress: null }, { mailer, now: NINE });
+    const pending = await startSignInApproval(USER, { userAgent: CHROME, clientAddress: null }, { credentialVersion: PASSWORD_SET, mailer, now: NINE });
     const oldToken = tokenFromLatestMail();
     const lastSentBefore = store.approvals[0].lastSentAt;
     const refusing = outcomeMailer(smtpFailure(fields), [oldToken]);
@@ -1149,7 +1151,7 @@ describe("a maybe-delivered resend keeps both links (#1896)", () => {
   });
 
   it("8. the mailing step throws: both links work, the send time is not put back, and the error propagates", async () => {
-    const pending = await startSignInApproval(USER, { userAgent: CHROME, clientAddress: null }, { mailer, now: NINE });
+    const pending = await startSignInApproval(USER, { userAgent: CHROME, clientAddress: null }, { credentialVersion: PASSWORD_SET, mailer, now: NINE });
     const first = tokenFromLatestMail();
     const resentAt = at(NINE, APPROVAL_RESEND_INTERVAL_MS);
     sendHook.throwAfterSend = new Error("after the send");
@@ -1173,7 +1175,7 @@ describe("a maybe-delivered resend keeps both links (#1896)", () => {
 
     /* The sweep runs as a step of opening a sign-in, past the retention. */
     const swept = at(expiresAt, 91 * 24 * 60 * 60 * 1000);
-    await startSignInApproval(USER, { userAgent: CHROME, clientAddress: null }, { mailer, now: swept });
+    await startSignInApproval(USER, { userAgent: CHROME, clientAddress: null }, { credentialVersion: PASSWORD_SET, mailer, now: swept });
     expect(store.approvals).toHaveLength(1);
     expect(await reads(first, second)).toEqual([null, null]);
   });
@@ -1270,7 +1272,7 @@ describe("a maybe-delivered resend keeps both links (#1896)", () => {
   });
 
   it("11. #1898 guard: a row whose current digest changed between the lock and the switch is left alone by the success update", async () => {
-    const pending = await startSignInApproval(USER, { userAgent: CHROME, clientAddress: null }, { mailer, now: NINE });
+    const pending = await startSignInApproval(USER, { userAgent: CHROME, clientAddress: null }, { credentialVersion: PASSWORD_SET, mailer, now: NINE });
     const countBefore = store.approvals[0].sendCount;
     const noted: { staged?: unknown } = {};
     const rewriting = {
@@ -1290,7 +1292,7 @@ describe("a maybe-delivered resend keeps both links (#1896)", () => {
   });
 
   it("12. a resend asked for while another is in the post sends one mail and leaves exactly one staged digest", async () => {
-    const pending = await startSignInApproval(USER, { userAgent: CHROME, clientAddress: null }, { mailer, now: NINE });
+    const pending = await startSignInApproval(USER, { userAgent: CHROME, clientAddress: null }, { credentialVersion: PASSWORD_SET, mailer, now: NINE });
     const first = tokenFromLatestMail();
     const now = at(NINE, APPROVAL_RESEND_INTERVAL_MS);
     let inner: unknown;

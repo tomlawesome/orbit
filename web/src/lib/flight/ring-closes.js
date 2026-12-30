@@ -31,6 +31,16 @@ export function ringFocusOut(event) {
   ringOpens();
 }
 
+/**
+ * Puts focus on the heading of a card that has just replaced another by a press
+ * (#2172), so a screen reader says it and Tab goes on from there. A heading
+ * raises no keyboard, so the ring opens. Call it once the new card is drawn.
+ */
+export function headingTakesFocus() {
+  ringOpens();
+  document.getElementById("cardask")?.focus();
+}
+
 /** Open the ring again, whatever has focus. */
 export function ringOpens() {
   if (typeof document !== "undefined") document.body.classList.remove("typing");

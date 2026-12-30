@@ -18,7 +18,7 @@ const templates = [
   readFileSync(new URL("../test-support/fixtures/backmerge-skip-v3-ci-template.yml", import.meta.url), "utf8"),
   readFileSync(new URL("../test-support/fixtures/dev-landing-v1-ci-template.yml", import.meta.url), "utf8"),
 ];
-const ALLOWED_ALONGSIDE = ["gitleaks", "private-details", "flake_check"];
+const ALLOWED_ALONGSIDE = ["gitleaks", "private-details", "flake_check", "release-record"];
 const PROMOTIONS = { mrIntoPreview: OTHER_EVENTS.mrIntoPreview, mrIntoMain: OTHER_EVENTS.mrIntoMain };
 
 /** A top-level key's own `  key: value` line, or undefined. */
@@ -128,6 +128,17 @@ describe("release_readiness waits for nothing and everything waits for it (#1860
       expect(notWaiting(ci, jobs)).toEqual([]);
     });
   }
+
+  // A hotfix branch with a later commit is accepted only if that commit is in the clone (#2179).
+  it("fetches the target branch, main and every hotfix branch before the check", () => {
+    const block = jobBlocks(ci).get("release_readiness");
+    const fetch = /git fetch ([^\n]*\\\n)+[^\n]*\n/u.exec(block);
+    expect(fetch?.[0]).toContain('"+refs/heads/${CI_MERGE_REQUEST_TARGET_BRANCH_NAME}:refs/remotes/origin/${CI_MERGE_REQUEST_TARGET_BRANCH_NAME}"');
+    expect(fetch?.[0]).toContain('"+refs/heads/hotfix/*:refs/remotes/origin/hotfix/*"');
+    // #2186: a promotion into preview needs main inside preview.
+    expect(fetch?.[0]).toContain('"+refs/heads/main:refs/remotes/origin/main"');
+    expect(fetch.index).toBeLessThan(block.indexOf("node scripts/release-readiness.mjs"));
+  });
 
   it("catches a job that would start alongside it", () => {
     const added = `${ci}\nsneaky_job:\n  stage: fast\n  needs: []\n  script:\n    - "true"\n`;

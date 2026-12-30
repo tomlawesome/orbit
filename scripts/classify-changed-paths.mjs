@@ -44,8 +44,7 @@ const dependencySnapshotPaths = new Set(["pnpm-lock.yaml", "pnpm-workspace.yaml"
 // layer moves without charging every system-risk change for it.
 const webPatterns = [/^web\//u, /^pnpm-lock\.yaml$/u, /^pnpm-workspace\.yaml$/u];
 
-// What `smoke`, `smoke_webkit` and `smoke_webkit_mobile`'s
-// browser suite answers for (#1181): the front end, as above, plus the suite
+// What the browser suite of `smoke` and `smoke_webkit` answers for (#1181): the front end, as above, plus the suite
 // itself and the script that runs it. A merge request that only added a spec
 // used to skip the suite, so the new spec first ran after merge. Kept apart
 // from `webPatterns` because a spec change cannot move what `fidelity`
@@ -128,8 +127,9 @@ const imageBuildPolicyPaths = new Set(["supply-chain/licence-policy.yml"]);
 // its jobs call, and the classifier that decides which of them run. A change
 // confined to these builds no image and stands up no stack, so the lane runs
 // `fast` -- where the unit suites that read .gitlab-ci.yml live -- plus
-// `gitleaks`, `supply_chain_source` and `code_scanners` (#1592: most of what
-// shellcheck and zizmor read is CI).
+// `gitleaks`, `supply_chain_source`, `code_scanners` (#1592: most of what
+// shellcheck and zizmor read is CI) and `knip_scan` (#1596: most of what it
+// reads is scripts).
 //
 // scripts/ci/ is in scope by the owner's decision on #889, and it is the wide
 // part of it: several of those scripts are the acceptance stage's own checks

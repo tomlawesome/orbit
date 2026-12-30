@@ -327,8 +327,11 @@ describe("install.sh --update with missing required config, on a terminal (#1984
     // a stopped outcome), which this canned run does not print; the engine
     // test checks that message. Here: install.sh adds no failure of its own,
     // only, since #1985 (decision 5), the closing line naming the backup the
-    // update took first.
-    expect(orbitLines(result.stdout + result.stderr)).toEqual([expect.stringMatching(/^Orbit installer: the update changed nothing\. The backup it took first is .+\.\r?$/u)]);
+    // update took first, after the line that says the backup is being checked (#2028).
+    expect(orbitLines(result.stdout + result.stderr)).toEqual([
+      expect.stringMatching(/^Orbit installer: checking the update's backup\. A large one can take a few minutes\.\r?$/u),
+      expect.stringMatching(/^Orbit installer: the update changed nothing\. The backup it took first is .+\.\r?$/u),
+    ]);
     // runInstallOnTerminal does not return the one-off log; the readiness one-off is read-only in any case.
     expect(changingCalls({ ...result, oneOffs: [] })).toEqual({ compose: [], otherRuns: 0, removals: [], oneOffs: [] });
     // #1986 makes the backup folder before the apply run (as backup.sh does); #1985 takes its backup there: that is all.

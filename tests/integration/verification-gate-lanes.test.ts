@@ -121,7 +121,7 @@ describe("verification slots while the gate is saturated", () => {
     await untilCallerReachesGate(run);
     held.releaseOne();
 
-    await expect(confirmation).resolves.toEqual({ outcome: "verified", userId: user.id });
+    await expect(confirmation).resolves.toEqual({ outcome: "verified", userId: user.id, credentialVersion: expect.any(Date) });
   });
 
   it("answers throttled to a sign-in check for a known, an unknown and a locked account alike", async () => {

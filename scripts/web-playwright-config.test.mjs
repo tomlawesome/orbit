@@ -359,12 +359,19 @@ describe("the pocket-webkit project splits by test, not by file (#1546)", () => 
 describe("web/package.json rig:chromium scripts (#1546)", () => {
   const { scripts } = JSON.parse(readFileSync(new URL("../web/package.json", import.meta.url), "utf8"));
 
-  // The pixel screens are their own job, screens_chromium: one worker cannot
-  // shard and must not share a job's CPUs with parallel workers (#1148).
+  // The pixel screens are their own job, screens_chromium, in three chunks of one
+  // worker each (#2163): they must not share a job's CPUs with parallel workers (#1148).
   it("no longer run the fidelity project in rig:chromium or its quarantine run", () => {
     for (const name of ["rig:chromium", "rig:chromium:quarantine"]) {
       expect(scripts[name], name).not.toMatch(/--project=fidelity\b/u);
       expect(scripts[name], name).toMatch(/--project=rig-desktop --project=rig-phone/u);
+    }
+  });
+
+  // #2163: the retry, the one worker and the shard come from the config (CI_NODE_*); a flag here would override them.
+  it("give the fidelity scripts no flag that overrides the config's retries, workers, shard or parallelism", () => {
+    for (const name of ["fidelity", "fidelity:quarantine"]) {
+      expect(scripts[name], name).not.toMatch(/--(retries|workers|shard|fully-parallel)\b/u);
     }
   });
 
@@ -376,8 +383,8 @@ describe("web/package.json rig:chromium scripts (#1546)", () => {
 
 /*
  * #1546 review: the blob reporter and the shard come from the variables GitLab
- * sets. A blob is written in CI, sharded or not (the unsharded screens_chromium
- * job feeds the merged report too), and never on a local run.
+ * sets. A blob is written in CI, sharded or not (screens_chromium's three chunks
+ * feed the merged report too), and never on a local run.
  */
 describe("web/playwright.config.js CI sharding", () => {
   const KEYS = ["CI", "CI_NODE_TOTAL", "CI_NODE_INDEX"];
@@ -434,7 +441,7 @@ describe("web/playwright.config.js CI sharding", () => {
  * can be reported as flaky. Local runs and every non-rig project keep zero
  * retries. A project's own `retries` wins over the config-level one.
  */
-describe("web/playwright.config.js retries (#1744)", () => {
+describe("web/playwright.config.js retries (#1744, #2163)", () => {
   const KEYS = ["CI", "CI_NODE_TOTAL", "CI_NODE_INDEX"];
   let before;
   beforeEach(() => {
@@ -460,7 +467,50 @@ describe("web/playwright.config.js retries (#1744)", () => {
     expect(retries(config, byName.get(name))).toBe(0);
   });
 
-  it.each(UNCHANGED)("%s never retries, in CI or locally", async (name) => {
+  // #2163: the pixel screens repeat a failed test once by itself in CI, as the rig does.
+  it("fidelity retries a failed test once in CI", async () => {
+    const { config, byName } = await loadConfig({ CI: "true" });
+    expect(retries(config, byName.get("fidelity"))).toBe(1);
+  });
+
+  it("fidelity does not retry on a local run", async () => {
+    const { config, byName } = await loadConfig({});
+    expect(retries(config, byName.get("fidelity"))).toBe(0);
+  });
+
+  it("fidelity retries once in a sharded CI chunk too", async () => {
+    const { config, byName } = await loadConfig({ CI: "true", CI_NODE_TOTAL: "3", CI_NODE_INDEX: "2" });
+    expect(retries(config, byName.get("fidelity"))).toBe(1);
+  });
+
+  it("fidelity keeps one worker and no fullyParallel, so a file is never divided between chunks and tests run one at a time (#2163 point 2)", async () => {
+    const { config, byName } = await loadConfig({ CI: "true", CI_NODE_TOTAL: "3", CI_NODE_INDEX: "2" });
+    expect(setting(config, byName.get("fidelity"), "workers")).toBe(1);
+    expect(setting(config, byName.get("fidelity"), "fullyParallel") ?? false).toBe(false);
+    expect(config.shard).toEqual({ current: 2, total: 3 });
+  });
+
+  // #2168 point 3: split in two by Playwright's --shard, pocket-measure keeps four workers,
+  // fullyParallel (so a shard divides by test, not by file), its 60 s limit and no retry.
+  it("pocket-measure keeps four workers, fullyParallel, 60 s and no retry in a sharded CI chunk, and takes the shard (#2168 point 3)", async () => {
+    const { config, byName } = await loadConfig({ CI: "true", CI_NODE_TOTAL: "2", CI_NODE_INDEX: "2" });
+    const project = byName.get("pocket-measure");
+    expect(setting(config, project, "workers")).toBe(4);
+    expect(setting(config, project, "fullyParallel")).toBe(true);
+    expect(setting(config, project, "timeout")).toBe(60_000);
+    expect(retries(config, project)).toBe(0);
+    expect(config.shard).toEqual({ current: 2, total: 2 });
+  });
+
+  it("the pocket-measure scripts carry no flag that overrides the config's workers, retries, shard or parallelism (#2168 points 3, 14)", () => {
+    const { scripts } = JSON.parse(readFileSync(new URL("../web/package.json", import.meta.url), "utf8"));
+    for (const name of ["pocket-measure", "pocket-measure:quarantine"]) {
+      expect(scripts[name], `${name} exists`).toMatch(/--project=pocket-measure\b/u);
+      expect(scripts[name], name).not.toMatch(/--(retries|workers|shard|fully-parallel)\b/u);
+    }
+  });
+
+  it.each(UNCHANGED.filter((name) => name !== "fidelity"))("%s never retries, in CI or locally", async (name) => {
     for (const env of [{ CI: "true" }, {}]) {
       for (const key of KEYS) delete process.env[key];
       const { config, byName } = await loadConfig(env);
@@ -468,11 +518,63 @@ describe("web/playwright.config.js retries (#1744)", () => {
     }
   });
 
-  it("no project outside the rig retries, in CI", async () => {
+  it("no project outside the rig and fidelity retries, in CI", async () => {
     const { config } = await loadConfig({ CI: "true" });
     for (const project of config.projects) {
-      if (RIG.includes(project.name)) continue;
+      if (RIG.includes(project.name) || project.name === "fidelity") continue;
       expect(retries(config, project), project.name).toBe(0);
+    }
+  });
+});
+
+/*
+ * #2163 point 4: Playwright counts skipped tests when it divides the files, and
+ * 771 of the fidelity project's 955 listed tests are always skipped. The project
+ * leaves those two files out unless the file's own switch is set. The listing
+ * itself, on real data, is in web-screens-chunks.test.mjs.
+ */
+describe("web/playwright.config.js fidelity opt-in files (#2163)", () => {
+  const KEYS = ["CI", "CI_NODE_TOTAL", "CI_NODE_INDEX", "POCKET_SHOTS", "TOUR_CLASH"];
+  let before;
+  beforeEach(() => {
+    before = Object.fromEntries(KEYS.map((key) => [key, process.env[key]]));
+    for (const key of KEYS) delete process.env[key];
+  });
+  afterEach(() => {
+    for (const key of KEYS) {
+      if (before[key] === undefined) delete process.env[key];
+      else process.env[key] = before[key];
+    }
+  });
+
+  const ignored = async (env) => {
+    const { byName } = await loadConfig(env);
+    return [byName.get("fidelity").testIgnore].flat().filter(Boolean).map(String);
+  };
+  const names = (list, file) => list.some((glob) => glob.includes(file));
+
+  it("ignores both opt-in files by default", async () => {
+    const list = await ignored({});
+    expect(names(list, "pocket-review-shots.spec.js")).toBe(true);
+    expect(names(list, "tour-pocket-clash.spec.js")).toBe(true);
+  });
+
+  it("takes pocket-review-shots.spec.js back when POCKET_SHOTS is set, and only that file", async () => {
+    const list = await ignored({ POCKET_SHOTS: "1" });
+    expect(names(list, "pocket-review-shots.spec.js")).toBe(false);
+    expect(names(list, "tour-pocket-clash.spec.js")).toBe(true);
+  });
+
+  it("takes tour-pocket-clash.spec.js back when TOUR_CLASH is set, and only that file", async () => {
+    const list = await ignored({ TOUR_CLASH: "1" });
+    expect(names(list, "tour-pocket-clash.spec.js")).toBe(false);
+    expect(names(list, "pocket-review-shots.spec.js")).toBe(true);
+  });
+
+  it("keeps ignoring the files the project ignored before", async () => {
+    const list = await ignored({});
+    for (const file of ["launch-timing.spec.js", "door-reveal-timing.spec.js", "pocket-measure.spec.js", "tour-pocket-webkit.spec.js", "ring-faults.spec.js", "clock-settle.spec.js"]) {
+      expect(names(list, file), file).toBe(true);
     }
   });
 });

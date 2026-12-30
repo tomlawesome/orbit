@@ -7,7 +7,8 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vites
 
 // #2128: `fast` is the node chunks, which since step 3 run in a child pipeline, so the fast gates
 // are FAST_GATES (fast_coverage alone), not "fast" and its five shards.
-import { FAST_GATES, realLookups, runReadiness } from "./release-readiness.mjs";
+import { UPGRADE_CELLS } from "./ci/upgrade-cell-key.mjs";
+import { FAST_GATES, MAIN_CHECKS, PREVIEW_CHECKS, realLookups, runReadiness } from "./release-readiness.mjs";
 
 /*
  * scripts/release-readiness.mjs runs every pre-promotion check in one go (#1860).
@@ -23,6 +24,7 @@ const PREVIEW_IDS = [
   "changelog",
   "in-app-notes",
   "contains-target",
+  "main-in-preview",
   "base-image",
   "sidecar-pins",
   "upgrade-matrix",
@@ -37,8 +39,8 @@ const MAIN_IDS = [
   "main-tree-equals-preview",
   "ghcr-image",
   "evidence-window",
+  "upgrade-proof",
 ];
-const GUIDE_STEPS = ["acceptance", "roadmap", "notes-review", "owner-approval", "promote-stable", "countersign"];
 const GOOD_CHANGELOG = [
   "# Changelog",
   "",
@@ -79,7 +81,9 @@ function repo({ changelog = GOOD_CHANGELOG, index = GOOD_INDEX, notesFile = true
 // candidate turned down for a path that reaches the browsers.
 const SOURCE_SHA = "a".repeat(40);
 const pipelineRef = (id, sha = SOURCE_SHA) => ({ id, url: `https://gitlab.example.test/ai/orbit/-/pipelines/${id}`, sha });
-const jobsOf = (names, status = "success") => names.map((job) => ({ job, status }));
+// #2166: smoke is two chunks, `smoke 1/2` and `smoke 2/2`; the helpers below name a gate and get its jobs.
+const SMOKE_CHUNKS = ["smoke 1/2", "smoke 2/2"];
+const jobsOf = (names, status = "success") => names.flatMap((name) => (name === "smoke" ? SMOKE_CHUNKS : [name])).map((job) => ({ job, status }));
 function exactGates({ id = 500, jobs = jobsOf(["screens_chromium", "smoke", ...FAST_GATES]) } = {}) {
   return {
     browser: { pipeline: pipelineRef(id), match: "exact", unreachable: [], jobs },
@@ -94,11 +98,10 @@ function goodLookups(overrides = {}) {
     version: async () => "v0.3.9",
     tagExists: async () => false,
     containsTarget: async () => true,
+    previewContainsMain: async () => true, // #2186
     baseImageCurrent: async () => true,
     sidecarPinsCurrent: async () => true,
     upgradeMatrix: async () => ({
-      matrix: "true",
-      launcher: "true",
       updateFrom: ["v0.3.7", "v0.3.6", "v0.3.5"],
       newestStable: ["v0.3.7", "v0.3.6", "v0.3.5"],
       // #2113 note 86732 (assumed shape): every stable tag, newest first, and
@@ -109,12 +112,13 @@ function goodLookups(overrides = {}) {
     variableSet: async () => true,
     // #1953: one object, browser and fast gates settled separately.
     slowGates: async () => exactGates(),
-    releaseRecord: async () => ({ exists: true, signed: true, guideCommit: "abc123", steps: [...GUIDE_STEPS] }),
-    guideCommit: async () => "abc123",
-    guideSteps: async () => [...GUIDE_STEPS],
+    // #2160: the verdict of agent-infra's shared check.
+    releaseRecord: async () => ({ ok: true, message: "v0.3.9 is complete" }),
     mainTreeEqualsPreview: async () => true,
     ghcrImage: async () => ({ shaTag: true, previewTag: true, handoff: true }),
     evidenceAgeDays: async () => 2,
+    // #2152: the shape is in release-readiness-upgrade-proof-2152.test.mjs.
+    upgradeProof: async () => ({ cells: UPGRADE_CELLS.map(({ name }) => ({ name, ok: true, reason: "" })) }),
     ...overrides,
   };
 }
@@ -290,6 +294,56 @@ describe("check: contains-target", () => {
   });
 });
 
+describe("check: main-in-preview (#2186)", () => {
+  it("is listed directly after contains-target for preview, and not for main", () => {
+    expect(PREVIEW_CHECKS.indexOf("main-in-preview")).toBe(PREVIEW_CHECKS.indexOf("contains-target") + 1);
+    expect(PREVIEW_CHECKS.indexOf("contains-target")).toBeGreaterThanOrEqual(0);
+    expect(MAIN_CHECKS).not.toContain("main-in-preview");
+  });
+  it("passes when preview contains main", async () => {
+    const report = await run("preview", { previewContainsMain: async () => true });
+    expect(byId(report, "main-in-preview")?.ok).toBe(true);
+  });
+  it("fails when preview does not contain main, and names the missing back-merge", async () => {
+    const report = await expectFails("main-in-preview", "preview", { previewContainsMain: async () => false });
+    const message = byId(report, "main-in-preview").message;
+    expect(message).toContain("main into preview");
+    expect(message).toContain("main -> preview back-merge");
+    expect(message).not.toContain("preview into dev");
+  });
+  it("fails as could not check when the lookup throws, and the other checks still run", async () => {
+    const report = await run("preview", {
+      previewContainsMain: async () => {
+        throw new Error("refs/remotes/origin/main is missing");
+      },
+    });
+    const r = byId(report, "main-in-preview");
+    expect(r.ok).toBe(false);
+    expect(r.message).toContain("could not check");
+    expect(r.message).toContain("refs/remotes/origin/main is missing");
+    expect(report.ok).toBe(false);
+    expect(report.results.map((x) => x.id).sort()).toEqual([...PREVIEW_IDS].sort());
+    expect(report.results.filter((x) => !x.ok).map((x) => x.id)).toEqual(["main-in-preview"]);
+  });
+  it("is not run for the main target, and leaves that list unchanged", async () => {
+    let asked = 0;
+    const report = await run("main", {
+      previewContainsMain: async () => {
+        asked += 1;
+        return false;
+      },
+    });
+    expect(asked).toBe(0);
+    expect(byId(report, "main-in-preview")).toBeUndefined();
+    expect(report.results.map((r) => r.id).sort()).toEqual([...MAIN_IDS].sort());
+    expect(report.ok).toBe(true);
+  });
+  it("does not change what contains-target says", async () => {
+    const report = await run("preview", { previewContainsMain: async () => false });
+    expect(byId(report, "contains-target").ok).toBe(true);
+  });
+});
+
 describe("check: base-image", () => {
   it("fails when the base image pin is not current", async () => {
     await expectFails("base-image", "preview", { baseImageCurrent: async () => false });
@@ -314,27 +368,23 @@ describe("check: sidecar-pins", () => {
 
 describe("check: upgrade-matrix", () => {
   const matrix = (o) => async () => ({
-    matrix: "true",
-    launcher: "true",
     updateFrom: ["v0.3.7", "v0.3.6", "v0.3.5"],
     newestStable: ["v0.3.7", "v0.3.6", "v0.3.5"],
     releases: ["v0.3.7", "v0.3.6", "v0.3.5", "v0.3.4"],
     blockedFrom: {},
     ...o,
   });
-  it("fails when ORBIT_UPGRADE_MATRIX is false", async () => {
-    await expectFails("upgrade-matrix", "preview", { upgradeMatrix: matrix({ matrix: "false" }) });
-  });
-  it("fails when ORBIT_UPGRADE_LAUNCHER is false", async () => {
-    await expectFails("upgrade-matrix", "preview", { upgradeMatrix: matrix({ launcher: "false" }) });
+  // #2152: nothing reads the two skip flags any more, so neither blocks a release.
+  it.each(["matrix", "launcher"])("no longer fails when the %s flag is false (#2152)", async (flag) => {
+    expect(byId(await run("preview", { upgradeMatrix: matrix({ [flag]: "false" }) }), "upgrade-matrix").ok).toBe(true);
   });
   it("fails when updateFrom is not the newest three stable tags", async () => {
     await expectFails("upgrade-matrix", "preview", {
       upgradeMatrix: matrix({ updateFrom: ["v0.3.6", "v0.3.5", "v0.3.4"] }),
     });
   });
-  it("passes when both flags are not false and updateFrom matches", async () => {
-    expect(byId(await run("preview", { upgradeMatrix: matrix({ matrix: "true", launcher: "1" }) }), "upgrade-matrix").ok).toBe(true);
+  it("passes when updateFrom matches", async () => {
+    expect(byId(await run("preview", { upgradeMatrix: matrix({}) }), "upgrade-matrix").ok).toBe(true);
   });
   // #2113: v0.3.8 is a blocked starting release, left out of updateFrom with no
   // older release in its place. newestStable stays the newest three stable
@@ -406,7 +456,7 @@ describe("no secret value in any message", () => {
 // A gate job that printed `skipped: ...` exits 0 and shows as success, but is
 // no evidence; its log, read at GET /jobs/<id>/trace, says so.
 describe("slowGates lookup: a skipped gate job is not evidence (#2124)", () => {
-  const GATES = ["screens_chromium", "smoke", ...FAST_GATES];
+  const GATES = ["screens_chromium", ...SMOKE_CHUNKS, ...FAST_GATES];
   const CHUNK = FAST_GATES[0]; // fast_coverage, the one fast gate (#2128 step 3)
   const SYSTEM_SKIP = "skipped: no system-risk change, and this is neither a delivery push nor the promotion gate";
   const LANE_SKIP = "skipped: nightly_idle";
@@ -481,7 +531,8 @@ describe("slowGates lookup: a skipped gate job is not evidence (#2124)", () => {
     server = undefined;
   });
 
-  const gates = (overrides = {}) => GATES.map((name) => ({ name, ...(overrides[name] ?? {}) }));
+  // An override named `smoke` applies to both chunks; one named `smoke 2/2` to that chunk alone.
+  const gates = (overrides = {}) => GATES.map((name) => ({ name, ...(overrides[name] ?? overrides[name.replace(/ \d+\/\d+$/u, "")] ?? {}) }));
   const idleNight = (id) => ({ id, jobs: [{ name: "classify" }, ...gates(Object.fromEntries(GATES.map((name) => [name, { log: `${OK_LOG}${LANE_SKIP}\n` }])))] });
   const failedRun = (id) => ({ id, jobs: gates({ screens_chromium: { status: "failed" } }) });
   const passingRun = (id) => ({ id, jobs: gates() });
@@ -629,7 +680,7 @@ describe("slowGates lookup: a skipped gate job is not evidence (#2124)", () => {
       await serve([{ id: 400, jobs: gates({ smoke: { log: bodyOf(CAP + 1024) } }) }, passingRun(300)]);
       const { evidence, stderr } = await lookup();
       expect(evidence.browser.pipeline.id).toBe(300);
-      expect(stderr).toMatch(/pipeline 400 not accepted for .*: the log of smoke could not be read \(.*byte cap\)/u);
+      expect(stderr).toMatch(/pipeline 400 not accepted for .*: the log of smoke \d\/2 could not be read \(.*byte cap\)/u);
     });
 
     it("counts a gate job whose log is just under the cap", async () => {
@@ -666,7 +717,7 @@ describe("slowGates lookup: a skipped gate job is not evidence (#2124)", () => {
       return (await lookup()).check;
     };
 
-    it.each(["screens_chromium", "smoke"])("counts %s as passed, naming the quarantined failure, when it failed with allow_failure true", async (gate) => {
+    it.each(["screens_chromium", ...SMOKE_CHUNKS])("counts %s as passed, naming the quarantined failure, when it failed with allow_failure true", async (gate) => {
       const result = await checkFor({ [gate]: quarantined });
       expect(result.ok).toBe(true);
       expect(result.message).toContain(`${gate} passed with quarantined failures`);
@@ -675,12 +726,12 @@ describe("slowGates lookup: a skipped gate job is not evidence (#2124)", () => {
     it.each([
       ["screens_chromium", { status: "failed", allow_failure: false }],
       ["screens_chromium", { status: "failed" }],
-      ["smoke", { status: "failed", allow_failure: false }],
-      ["smoke", { status: "failed" }],
+      ["smoke 1/2", { status: "failed", allow_failure: false }],
+      ["smoke 2/2", { status: "failed" }],
     ])("stays red for %s failed with %j", async (gate, spec) => {
       const result = await checkFor({ [gate]: spec });
       expect(result.ok).toBe(false);
-      expect(result.message).toContain(`${gate} is failed`);
+      expect(result.message).toContain(`${gate.replace(/ \d+\/\d+$/u, "")} is failed`);
     });
 
     it("stays red when fast_coverage failed with allow_failure true (only the browser gates have a quarantine exit)", async () => {
@@ -739,6 +790,84 @@ describe("check: slow-gates-green", () => {
     expect(result.message).toBe(SUCCESS);
   });
 
+  // #2163 point 9: screens_chromium is three chunks, `screens_chromium 1/3` to `3/3`; every one must be green.
+  describe("screens_chromium in three chunks (#2163)", () => {
+    const CHUNKS = [1, 2, 3].map((n) => `screens_chromium ${n}/3`);
+    const gatesWith = (chunks) => exactGates({ jobs: [...chunks, ...jobsOf(["smoke", ...FAST_GATES])] });
+
+    it("passes when all three chunks are green", async () => {
+      const result = await check(gatesWith(jobsOf(CHUNKS)));
+      expect(result.ok).toBe(true);
+      expect(result.message).toBe(SUCCESS);
+    });
+
+    it.each(CHUNKS)("fails when %s failed, naming screens_chromium", async (red) => {
+      const chunks = jobsOf(CHUNKS).map((job) => (job.job === red ? { ...job, status: "failed" } : job));
+      const result = await check(gatesWith(chunks));
+      expect(result.ok).toBe(false);
+      expect(result.message).toContain("screens_chromium");
+      expect(result.message).toContain("failed");
+    });
+
+    it.each(CHUNKS)("fails when %s is absent from the pipeline, though the other two are green", async (missing) => {
+      const result = await check(gatesWith(jobsOf(CHUNKS.filter((name) => name !== missing))));
+      expect(result.ok).toBe(false);
+      expect(result.message).toContain("screens_chromium");
+    });
+
+    it("fails when a chunk was cancelled or skipped rather than green", async () => {
+      for (const status of ["canceled", "skipped", "running"]) {
+        const chunks = jobsOf(CHUNKS).map((job) => (job.job === CHUNKS[2] ? { ...job, status } : job));
+        expect((await check(gatesWith(chunks))).ok, status).toBe(false);
+      }
+    });
+  });
+
+  // #2166 point 19: smoke is two chunks, `smoke 1/2` and `smoke 2/2`; both must be green, and they must agree on the total.
+  describe("smoke in two chunks (#2166)", () => {
+    const gatesWith = (chunks) => exactGates({ jobs: [...jobsOf(["screens_chromium"]), ...chunks, ...jobsOf(FAST_GATES)] });
+
+    it("passes when both chunks are green, with today's sentence", async () => {
+      const result = await check(gatesWith(jobsOf(SMOKE_CHUNKS)));
+      expect(result.ok).toBe(true);
+      expect(result.message).toBe(SUCCESS);
+    });
+
+    it.each(SMOKE_CHUNKS)("fails when %s failed, naming smoke", async (red) => {
+      const chunks = jobsOf(SMOKE_CHUNKS).map((job) => (job.job === red ? { ...job, status: "failed" } : job));
+      const result = await check(gatesWith(chunks));
+      expect(result.ok).toBe(false);
+      expect(result.message).toContain("smoke");
+      expect(result.message).toContain("failed");
+    });
+
+    it.each(SMOKE_CHUNKS)("fails when %s is absent, though the other is green", async (missing) => {
+      const result = await check(gatesWith(jobsOf(SMOKE_CHUNKS.filter((name) => name !== missing))));
+      expect(result.ok).toBe(false);
+      expect(result.message).toContain("smoke");
+      expect(result.message).toContain(`${missing} did not run`);
+    });
+
+    it("fails when a chunk was cancelled, skipped or still running", async () => {
+      for (const status of ["canceled", "skipped", "running"]) {
+        const chunks = jobsOf(SMOKE_CHUNKS).map((job) => (job.job === SMOKE_CHUNKS[1] ? { ...job, status } : job));
+        expect((await check(gatesWith(chunks))).ok, status).toBe(false);
+      }
+    });
+
+    it("fails when the chunks disagree about the total", async () => {
+      const result = await check(gatesWith(jobsOf(["smoke 1/2", "smoke 2/3"])));
+      expect(result.ok).toBe(false);
+      expect(result.message).toMatch(/smoke has chunks of different totals/u);
+    });
+
+    it("fails for a single job named smoke, which is neither chunk", async () => {
+      const result = await check(gatesWith([{ job: "smoke", status: "success" }]));
+      expect(result.ok).toBe(false);
+      expect(result.message).toContain("smoke 1/2 did not run");
+    });
+  });
+
   it("passes on an earlier browser run when the change cannot reach it, naming both pipelines and the paths", async () => {
     const browser = relaxedBrowser();
     const fast = exactFast();
@@ -753,7 +882,7 @@ describe("check: slow-gates-green", () => {
   });
 
   it("fails on a red relaxed browser pipeline, naming it and the job, and says to fix it on dev", async () => {
-    const browser = relaxedBrowser({ jobs: [{ job: "screens_chromium", status: "success" }, { job: "smoke", status: "failed" }] });
+    const browser = relaxedBrowser({ jobs: [{ job: "screens_chromium", status: "success" }, { job: "smoke 1/2", status: "success" }, { job: "smoke 2/2", status: "failed" }] });
     const result = await check({ browser, fast: exactFast(), rejected: null, unread: null });
     expect(result.ok).toBe(false);
     expect(result.message).toContain(String(browser.pipeline.id));
@@ -909,42 +1038,42 @@ describe("check: slow-gates-green", () => {
   });
 });
 
+// #2160: the rules are agent-infra's shared check; this check passes its verdict on.
 describe("check: release-record", () => {
-  it("fails when the record is missing", async () => {
-    await expectFails("release-record", "preview", {
-      releaseRecord: async () => ({ exists: false, signed: false, guideCommit: null, steps: [] }),
+  it("T23: passes with the lookup's message, asked about this version", async () => {
+    const asked = [];
+    const report = await run("preview", {
+      releaseRecord: async (version) => {
+        asked.push(version);
+        return { ok: true, message: "v0.3.9 is complete" };
+      },
     });
+    expect(byId(report, "release-record")).toEqual({ id: "release-record", ok: true, message: "v0.3.9 is complete" });
+    expect(asked).toEqual(["v0.3.9"]);
   });
-  it("fails when the record is unsigned", async () => {
-    await expectFails("release-record", "preview", {
-      releaseRecord: async () => ({ exists: true, signed: false, guideCommit: "abc123", steps: [...GUIDE_STEPS] }),
-    });
+  it.each(["preview", "main"])("T24: fails with the lookup's message for %s", async (target) => {
+    const report = await expectFails("release-record", target, { releaseRecord: async () => ({ ok: false, message: "step 2: missing" }) });
+    expect(byId(report, "release-record").message).toBe("step 2: missing");
   });
-  it("fails when the record names an older docs/releasing.md commit", async () => {
-    await expectFails("release-record", "preview", {
-      releaseRecord: async () => ({ exists: true, signed: true, guideCommit: "old000", steps: [...GUIDE_STEPS] }),
-    });
+  it.each([
+    ["nothing", undefined],
+    ["an empty object", {}],
+    ["an ok that is not true", { ok: "yes", message: "x" }],
+    ["a pass with no message", { ok: true }],
+  ])("T25: fails when the lookup returns %s, and says something readable", async (_name, value) => {
+    const report = await expectFails("release-record", "preview", { releaseRecord: async () => value });
+    // Not a stringified undefined, nor a crash on the missing answer.
+    expect(byId(report, "release-record").message).not.toMatch(/undefined|is not a function/u);
   });
-  it("fails when the record leaves out a step the guide lists", async () => {
+  it("T26: a lookup that throws is 'could not check', and every other check still reports", async () => {
     const report = await expectFails("release-record", "preview", {
-      releaseRecord: async () => ({ exists: true, signed: true, guideCommit: "abc123", steps: GUIDE_STEPS.slice(1) }),
+      releaseRecord: async () => {
+        throw new Error("no network");
+      },
     });
-    expect(byId(report, "release-record").message).toContain(GUIDE_STEPS[0]);
-  });
-  it("fails when the record has a step the guide does not list", async () => {
-    await expectFails("release-record", "preview", {
-      releaseRecord: async () => ({ exists: true, signed: true, guideCommit: "abc123", steps: [...GUIDE_STEPS, "extra"] }),
-    });
-  });
-  it("fails when the record repeats a step", async () => {
-    await expectFails("release-record", "preview", {
-      releaseRecord: async () => ({ exists: true, signed: true, guideCommit: "abc123", steps: [...GUIDE_STEPS, GUIDE_STEPS[0]] }),
-    });
-  });
-  it("is checked for main too", async () => {
-    await expectFails("release-record", "main", {
-      releaseRecord: async () => ({ exists: true, signed: false, guideCommit: "abc123", steps: [...GUIDE_STEPS] }),
-    });
+    expect(byId(report, "release-record").message).toBe("could not check: no network");
+    expect(report.results.map((r) => r.id)).toEqual(PREVIEW_IDS);
+    expect(report.results.filter((r) => !r.ok).map((r) => r.id)).toEqual(["release-record"]);
   });
 });
 

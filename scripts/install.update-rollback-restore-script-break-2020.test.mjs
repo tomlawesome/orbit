@@ -1,8 +1,8 @@
 // #1987 / #2020 break test for the rollback's kept scripts/restore.sh (O-S1).
 // A folder without scripts/restore.sh; the update fails after the new build
 // started; the restore succeeds and the script is moved aside (late move); then
-// the previous version's own health gate fails, so the rollback ends incomplete
-// AFTER the late move. The next (finishing) run must not restore again, must not
+// the previous version's own health gate fails and the close cannot be recorded
+// (#2050), so the rollback ends incomplete AFTER the late move. The next (finishing) run must not restore again, must not
 // find or need the script, and must finish with the script in update-added/.
 
 import { existsSync, rmSync } from "node:fs";
@@ -35,6 +35,8 @@ describe("install.sh --update: the kept restore script and a rollback that fails
     const first = update(targetDir, {
       // Both builds' orbit-app exits: the update's gate and the rollback's both end at once, no readiness timeout (#2045).
       FAKE_CONTAINERS: JSON.stringify({ "orbit-app": { status: "running", byImage: { [NEW_IMAGE]: STOPPED, [OLD_IMAGE]: STOPPED } } }),
+      // #2050 closes such a rollback as not-ready; only a close that cannot be recorded still leaves it for the next run.
+      FAKE_MV_FAIL_RECORD_STATE: "rolled-back",
     });
     expect(first.status).toBe(1);
     const backup = backupPathOf(first.stdout);

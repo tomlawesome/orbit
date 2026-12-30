@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNull, notExists, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { z } from "zod";
 import { getDb } from "@/db";
 import { auditLog, householdInvitations, households, memberships, sessions, users } from "@/db/schema";
@@ -49,6 +50,14 @@ export type { InvitationSendError } from "@/server/invitations/send";
 
 /** Past this many open invitations a household is asked to tidy up first. */
 export const MAX_OPEN_INVITATIONS = 20;
+
+/**
+ * How often one household may send invitation mail to one address (#2151): the
+ * numbers sign-in approval mail keeps (ADR-0027 §8).
+ */
+const INVITATION_RESEND_INTERVAL_MS = 60 * 1000;
+const INVITATION_SEND_WINDOW_MS = 60 * 60 * 1000;
+const INVITATION_SENDS_PER_HOUR = 5;
 
 /**
  * Longer than `sendBoundedMail`'s own bounded connect/greeting/socket
@@ -225,6 +234,59 @@ async function assertOwnerUnderLock(
   }
 }
 
+/**
+ * Refuses a send that comes too soon after the household's last one to the same
+ * address. Every send writes an audit row carrying the address's digest, so
+ * those rows are the count: it survives a restart, and withdrawing changes
+ * nothing. A send whose mail provably never left has an `invitation_not_sent`
+ * row beside it, with the same entity, digest and time, and is not counted; one
+ * that may have arrived is. The lock for the household and address is held until
+ * the caller's own audit row commits, so of two sends at one moment the second
+ * counts the first. It is always taken after the household's own lock.
+ */
+async function assertInvitationMailSpaced(
+  transaction: Parameters<Parameters<ReturnType<typeof getDb>["transaction"]>[0]>[0],
+  householdId: string,
+  digest: string,
+  now: Date,
+): Promise<void> {
+  await transaction.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`orbit:invitation-mail:${householdId}:${digest}`}, 0))`);
+  const notSent = alias(auditLog, "not_sent");
+  const recent = await transaction.select({ createdAt: auditLog.createdAt }).from(auditLog)
+    .where(and(
+      eq(auditLog.householdId, householdId),
+      eq(auditLog.entityType, "household_invitation"),
+      inArray(auditLog.action, ["invitation_sent", "invitation_resent"]),
+      sql`${auditLog.changes}->>'emailSha256' = ${digest}`,
+      gt(auditLog.createdAt, new Date(now.getTime() - INVITATION_SEND_WINDOW_MS)),
+      notExists(transaction.select({ id: notSent.id }).from(notSent).where(and(
+        eq(notSent.householdId, householdId),
+        eq(notSent.entityType, "household_invitation"),
+        eq(notSent.entityId, auditLog.entityId),
+        eq(notSent.action, "invitation_not_sent"),
+        sql`${notSent.changes}->>'emailSha256' = ${digest}`,
+        eq(notSent.createdAt, auditLog.createdAt),
+      ))),
+    ))
+    .orderBy(desc(auditLog.createdAt))
+    .limit(INVITATION_SENDS_PER_HOUR);
+  if (recent.length >= INVITATION_SENDS_PER_HOUR) {
+    throw new AppError(
+      "invitation_mail_limited",
+      "Several invitations have been sent to this address in the last hour. Try again later.",
+      429,
+    );
+  }
+  const [last] = recent;
+  if (last && now.getTime() - last.createdAt.getTime() < INVITATION_RESEND_INTERVAL_MS) {
+    throw new AppError(
+      "invitation_mail_limited",
+      "An invitation was sent to this address a moment ago. Try again in a minute.",
+      429,
+    );
+  }
+}
+
 export interface SendInvitationResult {
   invitation: HouseholdInvitation;
   invitations: HouseholdInvitation[];
@@ -284,6 +346,8 @@ export async function sendHouseholdInvitation(
         409,
       );
     }
+    const emailDigest = invitationEmailDigest(email);
+    await assertInvitationMailSpaced(transaction, householdId, emailDigest, now);
 
     const values = {
       emailEnc: metadata.encryptText("household_invitations.email", existing?.id ?? invitationRowId, email),
@@ -316,7 +380,9 @@ export async function sendHouseholdInvitation(
       entityType: "household_invitation",
       entityId: row.id,
       action: existing ? "invitation_resent" : "invitation_sent",
-      changes: { emailSha256: invitationEmailDigest(email) },
+      changes: { emailSha256: emailDigest },
+      // The clock the spacing above is measured on.
+      createdAt: now,
     });
 
     const [household] = await transaction.select({ name: households.name })
@@ -327,6 +393,7 @@ export async function sendHouseholdInvitation(
       row,
       householdName: household?.name ?? "",
       inviterName: inviter?.displayName ?? "",
+      emailDigest,
       metadata,
     };
   });
@@ -339,10 +406,34 @@ export async function sendHouseholdInvitation(
     expiresAt,
   }, options.mailer, now);
 
-  const [recorded] = await getDb().update(householdInvitations)
-    .set({ sentAt: outcome.sentAt, sendError: outcome.sendError })
-    .where(eq(householdInvitations.id, prepared.row.id))
-    .returning(summaryColumns);
+  const recorded = await getDb().transaction(async (transaction) => {
+    /* The note below needs a share of the household's row, so that is taken
+       before the invitation's: a withdrawal takes them in that order, and the
+       other way round each could hold what the other waits for. */
+    if (!outcome.maybeDelivered) {
+      await transaction.select({ id: households.id }).from(households)
+        .where(eq(households.id, householdId)).for("key share");
+    }
+    const [updated] = await transaction.update(householdInvitations)
+      .set({ sentAt: outcome.sentAt, sendError: outcome.sendError })
+      .where(eq(householdInvitations.id, prepared.row.id))
+      .returning(summaryColumns);
+    /* The mail provably never left, so its send is not counted
+       (`assertInvitationMailSpaced`): the same time names which send this
+       answers. No row to update means the household itself is gone. */
+    if (updated && !outcome.maybeDelivered) {
+      await transaction.insert(auditLog).values({
+        householdId,
+        actorUserId,
+        entityType: "household_invitation",
+        entityId: updated.id,
+        action: "invitation_not_sent",
+        changes: { emailSha256: prepared.emailDigest },
+        createdAt: now,
+      });
+    }
+    return updated;
+  });
 
   // #1151 A1-Q2: the same writer the transaction above already unwrapped to
   // encrypt the address decrypts it back here too, a `MetadataCipher` being
