@@ -1459,3 +1459,7 @@ timeout on this one case rather than a global raise.
 ## tests/integration/provider-link-removal-mail.test.ts "mail mode: stranded members get the existing setup mail (#1676) > mails exactly the members left with no way in, once each, and leaves the others unmailed"
 
 - 2026-12-28 · !1676 ebae283b (no product code) · pipeline 8834 / test:integration:mail-in (job 106325, retried as job 106405) · `Test timed out in 15000ms`; passed in the next pipeline (job 106470). First sighting.
+
+## tests/e2e/second-factor.spec.ts:262 "a password alone signs nobody in: the emailed approval is what opens the door" — desktop-chromium
+
+- 2026-12-30 · !1679 84bd82678 · pipeline 8957 / smoke 2/2 (job 108769, retried as job 108970, passed) · `.card.waiting` not visible within 30 s: the sign-in's answer had not come, and the button was still disabled. The mail server logged the approval mail's sender about 25 s after the press, so the request was moving, not stuck; the other tests of the same minutes ran two to three times slower than in the retry. What held it is not known. First sighting.
