@@ -147,7 +147,7 @@ window is deleted; the transfer calls this instead).
   to the provider with `max_age=0`. The callback branch verifies the ID token
   as today and additionally requires an `auth_time` claim no older than
   **60 s** (`clockTolerance` 5 s). It then sets a sealed proof cookie
-  (`__Secure-orbit-step-up`, audience `step-up-proof`, bound to session id
+  (`__Host-orbit-step-up`, audience `step-up-proof`, bound to session id
   and intent, **120 s** TTL) and returns the browser to the action. The
   action consumes and clears the proof (revised at build, 2026-09-09: the
   proof is also recorded server-side under a `jti` sealed inside it, in
@@ -177,7 +177,7 @@ window is deleted; the transfer calls this instead).
   unless at least one usable method remains — a credential, or an identity
   while `ORBIT_AUTH_OIDC=true`. Audit `identity_unlinked`, `password_removed`.
 - `GET /api/auth/methods` lists the caller's own methods: `local: { set:
-  boolean, changedAt }` and `oidc: [{ id, issuer, linkedAt, lastLoginAt }]`.
+  boolean, changedAt }` and `oidc: [{ id, issuer, linkedAt, lastLoginAt, current }]`.
   Never another user's.
 
 ### 7. Sessions and revocation
@@ -234,7 +234,8 @@ payloads carry ids, booleans and counts only. New `operationalReasons`:
   / `open`)**: the owner fixed the policy; a setting with one valid value is
   a trap.
 - **Email-based password reset**: SMTP becomes an authentication dependency
-  and an enumeration surface. Its own issue if ever wanted.
+  and an enumeration surface. Its own issue if ever wanted. Superseded by
+  [ADR-0055](0055-reset-a-forgotten-password-by-email.md) (#2172).
 - **Per-IP rate limiting**: without a trusted-proxy contract every request
   behind a reverse proxy shares one address, so it degrades to a global
   bucket; the per-credential backoff and the verification gate do the work.
@@ -262,3 +263,15 @@ right password too, and changes nothing on the account. `too_many_attempts` at
 sign-in comes from the verification gate alone, which does not depend on the
 address. A signed-in user confirming an action is still told that their own
 password is locked. The schedule is unchanged.
+
+## Amendment (2026-12-28): wrong passwords are also limited by address
+
+"Per-IP rate limiting", in the alternatives above, was rejected because without
+a trusted-proxy contract every request behind a reverse proxy shares one
+address. [ADR-0054](0054-address-limits-behind-a-named-proxy.md) supplies the
+contract: the operator names the proxy in `ORBIT_TRUSTED_PROXIES`, and only then
+are wrong passwords counted by the visitor's address, with a short wait after 5
+in 5 minutes and a ban of 24 hours at the 100th in 24 hours. With no proxy named
+nothing is counted by address, as before. Section 4's `too_many_attempts` at
+sign-in can now also come from that limit, in the same words and with no
+field that depends on the account. The per-credential backoff is unchanged.

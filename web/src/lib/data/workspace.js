@@ -3282,7 +3282,8 @@ async function endThisSession() {
  *
  * @typedef {object} SignInMethods
  * @property {{ set: boolean, changedAt: ?string }} local
- * @property {{ id: string, issuer: string, linkedAt: string, lastLoginAt: ?string }[]} oidc
+ * @property {{ id: string, issuer: string, linkedAt: string, lastLoginAt: ?string, current: boolean }[]} oidc
+ *   `current`: at the provider this instance uses now, so it signs them in
  */
 
 /**

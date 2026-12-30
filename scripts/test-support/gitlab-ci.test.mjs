@@ -82,7 +82,7 @@ describe("the real .gitlab-ci.yml", () => {
     // chunks:kit is the chunks template's own job, given a runner tag there; it is not a chunk.
     expect(jobNamesOf(chunkJobsText())).toEqual(["chunks:kit", ...names]);
     for (const name of names) {
-      expect(blocks.get(name), name).toMatch(/^ {2}extends: \.chunk_(node|docker|integration)$/mu);
+      expect(blocks.get(name), name).toMatch(/^ {2}extends: \.chunk_(node|node_light|docker|integration)$/mu);
     }
   });
 

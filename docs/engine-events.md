@@ -1465,6 +1465,11 @@ not in use <FIELD>
   above discards it; it never turns the exit status non-zero. The install
   and update engine says every `warning ` line in the installer window once
   the readiness gate passes.
+- `warning ORBIT_TRUSTED_PROXIES ...` is a sentence of the same kind, printed
+  only when the value is present but is not a list Orbit can read: at most 32
+  IP addresses or ranges separated by commas, no range wider than `/16` (IPv4)
+  or `/64` (IPv6), and no host names. Orbit still starts, and trusts no proxy.
+  The line never holds the value.
 - Exit status is non-zero whenever any line reports `missing`, zero
   otherwise.
 

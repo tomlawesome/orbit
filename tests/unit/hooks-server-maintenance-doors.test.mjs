@@ -79,6 +79,24 @@ describe("hooks.server handle: doors during maintenance (#1316)", () => {
     COLD_IMPORT_TIMEOUT_MS,
   );
 
+  /* #2172: the setup link's address holds a one-use secret; its answer, even while the instance is closed, tells the browser never to pass it on. */
+  it("answers /setup/[token] during maintenance with Referrer-Policy: no-referrer", async () => {
+    const { response } = await handleRoute("/setup/[token]");
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("referrer-policy")).toBe("no-referrer");
+  }, COLD_IMPORT_TIMEOUT_MS);
+
+  it.each(["/approve/[token]", "/invite/[token]"])(
+    "does not add Referrer-Policy to %s, answered by the same gates",
+    async (id) => {
+      const { response } = await handleRoute(id);
+
+      expect(response.headers.get("referrer-policy")).toBeNull();
+    },
+    COLD_IMPORT_TIMEOUT_MS,
+  );
+
   it("control: still answers /invite/[token] 503 with the maintenance screen", async () => {
     const { event, resolve, response } = await handleRoute("/invite/[token]");
 

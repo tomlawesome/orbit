@@ -123,6 +123,27 @@ const { testFiles, chunks } = parseManifest(read(MANIFEST));
 const allTests = matching(testFiles, tracked);
 const problems = [];
 
+// The node chunks that run on the `light` lane, so the two `big` slots are not
+// the only ones the node chunks queue for (#1741). Each was measured under the
+// lane's limits first; a chunk not named here runs on `big`. One killed for
+// memory on `light` comes off this list.
+const LIGHT_NODE_CHUNKS = new Set(
+  [
+    "ci",
+    "install-setup",
+    "install-undo",
+    "install-update-forward",
+    "install-update-prepare",
+    "lib-cli",
+    "repair-main",
+    "repair-owner",
+    "repair-retire",
+    "repair-steps",
+    "repair-update",
+    "whole-tree",
+  ].map((name) => `test:node:${name}`),
+);
+
 const slug = (name) => name.replace(/[^a-z0-9]+/g, "-");
 // An import statement at the start of a line, not the text inside a string.
 const usesNodeTest = (f) => /^\s*import\b[^;]*?\bfrom\s+["']node:test["']/m.test(read(f));
@@ -213,7 +234,8 @@ const block = (lines, indent) => lines.map((l) => (l === "" ? "" : " ".repeat(in
 const heredoc = (file, list) => [`cat > ${file} <<'EOF'`, ...list, "EOF"];
 
 function job(p) {
-  const out = [`${q(p.name)}:`, `  extends: .chunk_${p.kind}`];
+  const lane = p.kind === "node" && LIGHT_NODE_CHUNKS.has(p.name) ? "_light" : "";
+  const out = [`${q(p.name)}:`, `  extends: .chunk_${p.kind}${lane}`];
   const vars = [`CHUNK_SLUG: ${q(slug(p.name))}`];
   if (p.kind === "node") vars.push(`CHUNK_COVERAGE: ${q(String(p.coverage))}`, `CHUNK_COSIGN: ${q(String(p.cosign))}`);
   if (p.kind === "integration") vars.push(`CHUNK_WEB_BUILD: ${q(String(p.webBuild))}`);

@@ -38,6 +38,12 @@ export interface LoginTransaction {
    */
   linkUserId?: string;
   /**
+   * Sealed beside `linkUserId`: the id of the session that began the link. A
+   * link belongs to that session, so one that has ended since, by a password
+   * change, a sign-out or a revocation, can no longer add a way in.
+   */
+  linkSessionId?: string;
+  /**
    * The `max_age` the authorization request carries. A step-up sends `0`,
    * which asks the provider to authenticate the person again now; its
    * presence is also what turns on the `auth_time` freshness rule in
@@ -163,6 +169,9 @@ export async function openLoginTransaction(value: string, config: AuthConfig): P
       ...(typeof payload.intent === "string" && payload.intent.length > 0 ? { intent: payload.intent } : {}),
       ...(typeof payload.linkUserId === "string" && payload.linkUserId.length > 0
         ? { linkUserId: payload.linkUserId }
+        : {}),
+      ...(typeof payload.linkSessionId === "string" && payload.linkSessionId.length > 0
+        ? { linkSessionId: payload.linkSessionId }
         : {}),
       ...(typeof payload.maxAge === "number" && Number.isFinite(payload.maxAge) ? { maxAge: payload.maxAge } : {}),
     };

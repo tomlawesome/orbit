@@ -48,7 +48,7 @@ const jobsYml = (chunks) =>
   chunks
     .map(({ name, kind, coverage }) => {
       const vars = [`CHUNK_SLUG: "${slugOf(name)}"`];
-      if (kind === "node") vars.push(`CHUNK_COVERAGE: "${coverage}"`, 'CHUNK_COSIGN: "false"');
+      if (kind === "node" || kind === "node_light") vars.push(`CHUNK_COVERAGE: "${coverage}"`, 'CHUNK_COSIGN: "false"');
       if (kind === "docker") vars.push('CHUNK_GREENMAIL: "false"');
       if (kind === "integration") vars.push('CHUNK_WEB_BUILD: "false"');
       return `"${name}":\n  extends: .chunk_${kind}\n  variables:\n${vars.map((v) => `    ${v}`).join("\n")}\n  script:\n    - echo hi\n`;
@@ -286,6 +286,40 @@ describe("chunk-coverage-blobs.sh: the plan decides, every file is fetched (poin
     const gone = await run();
     expect(gone.status).toBe(1);
     expect(gone.all).toContain("test:node:plain");
+  });
+
+  // #1741: a chunk on the light lane extends .chunk_node_light, which extends .chunk_node; the rule is the same.
+  it("holds a chunk that extends .chunk_node_light but writes no coverage to the same rule (#1741)", async () => {
+    writeFileSync(join(root, "ci", "chunks-jobs.yml"), jobsYml([...CHUNKS, { name: "test:node:lightplain", kind: "node_light", coverage: "false" }]));
+    const base = [...goodPlan(), skipEntry("test:node:lightplain", 606)];
+    writePlan(base);
+    const ok = await run();
+    expect(ok.status, ok.all).toBe(0);
+    expect(fetched()).not.toContain(606);
+    for (const decision of ["RUN", "CHECK", "OUTSIDE"]) {
+      writePlan(withEntry(base, "test:node:lightplain", { decision, reason: "no green record" }));
+      const r = await run();
+      expect(r.status, decision).toBe(1);
+      expect(r.all).toContain("test:node:lightplain");
+      expect(r.all).toContain(decision);
+    }
+    writePlan(base.map((e) => (e.chunk === "test:node:lightplain" ? (({ job_id: _gone, ...rest }) => rest)(e) : e)));
+    const noJob = await run();
+    expect(noJob.status).toBe(1);
+    expect(noJob.all).toContain("test:node:lightplain");
+    writePlan(without(base, "test:node:lightplain"));
+    const gone = await run();
+    expect(gone.status).toBe(1);
+    expect(gone.all).toContain("test:node:lightplain");
+  });
+
+  it("fetches the file of a green .chunk_node_light chunk that writes coverage (#1741)", async () => {
+    writeFileSync(join(root, "ci", "chunks-jobs.yml"), jobsYml([...CHUNKS, { name: "test:node:lightcov", kind: "node_light", coverage: "true" }]));
+    writePlan([...goodPlan(), skipEntry("test:node:lightcov", 707)]);
+    const r = await run();
+    expect(r.status, r.all).toBe(0);
+    expect(fetched()).toContain(707);
+    expect(blobs()).toContain("test-node-lightcov.json");
   });
 
   it("does not fetch a file for a node chunk that writes no coverage, and leaves no file for it", async () => {
@@ -666,7 +700,7 @@ describe("chunk-coverage-blobs.sh on the repository's own ci/chunks-jobs.yml", (
     });
 
   const coverage = real.filter((c) => c.coverage);
-  const entries = real.map((c, i) => (c.kind === "node" ? skipEntry(c.name, 5000 + i) : planEntry(c.name, "RUN", "no green record")));
+  const entries = real.map((c, i) => (c.kind === "node" || c.kind === "node_light" ? skipEntry(c.name, 5000 + i) : planEntry(c.name, "RUN", "no green record")));
 
   // One run of the script in each of these two: both in one test took over 5 s on a busy host.
   it("reads 21 coverage chunks, and fetches one file for each, from the job the plan names", async () => {

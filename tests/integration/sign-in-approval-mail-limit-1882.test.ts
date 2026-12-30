@@ -12,6 +12,7 @@ import {
   startSignInApproval,
   type ResendOutcome,
 } from "@/server/sign-in-approvals";
+import { credentialVersionOf, storePassword } from "./support/auth";
 import { cleanupIntegrationEnvironment, createIntegrationFixture, type IntegrationFixture } from "./support/fixtures";
 
 /**
@@ -61,6 +62,7 @@ async function account(): Promise<string> {
     { email: `limit-${crypto.randomUUID()}@example.invalid`, displayName: "Limit Person" },
     { mailer: { async sendEmail() {} } },
   );
+  await storePassword(created.user.id);
   return created.user.id;
 }
 
@@ -95,7 +97,8 @@ async function sendsInTheHour(userId: string): Promise<number> {
   return row.n;
 }
 
-const open = (userId: string) => startSignInApproval(userId, FACTS, { mailer: slowMailer });
+const open = async (userId: string) =>
+  startSignInApproval(userId, FACTS, { credentialVersion: await credentialVersionOf(userId), mailer: slowMailer });
 const resend = (claim: string) => resendSignInApproval(claim, { mailer: slowMailer });
 const isLimitedResend = (outcome: ResendOutcome) => outcome.state === "limited";
 
@@ -261,7 +264,10 @@ describe("a failed send spends its slot (#1879, #1882)", () => {
     const userId = await account();
     await alreadySent(userId, APPROVAL_SENDS_PER_HOUR - 1);
 
-    const failed = await startSignInApproval(userId, FACTS, { mailer: flakyMailer(1) });
+    const failed = await startSignInApproval(userId, FACTS, {
+      credentialVersion: await credentialVersionOf(userId),
+      mailer: flakyMailer(1),
+    });
     expect(failed.sendError).not.toBeNull();
     expect(failed.limited).toBe(false);
     expect(delivered).toHaveLength(0);
@@ -291,9 +297,10 @@ describe("a failed send spends its slot (#1879, #1882)", () => {
   it("a failure among concurrent sends: rows equal the attempts that reached the mailer, never more than five", async () => {
     const userId = await account();
     const mailer = flakyMailer(2);
+    const credentialVersion = await credentialVersionOf(userId);
 
     const results = await Promise.all(Array.from({ length: 8 }, () =>
-      startSignInApproval(userId, FACTS, { mailer })));
+      startSignInApproval(userId, FACTS, { credentialVersion, mailer })));
 
     const failures = results.filter((result) => result.sendError !== null);
     expect(failures).toHaveLength(2);

@@ -1,7 +1,7 @@
-import { eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
 import { getDb } from "@/db";
-import { auditLog, credentialSetupTokens, localCredentials, sessions } from "@/db/schema";
+import { auditLog, credentialSetupTokens, instanceAuthority, localCredentials, sessions, users } from "@/db/schema";
 import { sessionCookieName } from "@/lib/auth/cookies";
 import { hashPassword, verifyPassword } from "@/lib/auth/password";
 import { sealStepUpProof, stepUpProofCookieName } from "@/lib/auth/recent-auth";
@@ -625,6 +625,189 @@ describe("changing a signed-in password (ADR-0023 §5, §6, §7)", () => {
         .from(localCredentials).where(eq(localCredentials.userId, owner.userId));
       expect((await verifyPassword(credential.passwordHash, OLD_PASSWORD)).verified).toBe(true);
       expect(await sessionCountFor(owner.userId)).toBe(1);
+    } finally {
+      await fixture.cleanup();
+    }
+  }, 30_000);
+});
+
+/**
+ * A SETUP LINK IS NOT SENT TO A DISABLED ACCOUNT (#2151, note 95713).
+ *
+ * The link is refused when it is used, yet the administrator was told it was
+ * sent. So the send itself refuses, in the wording of admin-repository's
+ * "Enable this Orbit account before ...", and writes, sends and records
+ * nothing. The refusal comes after the checks that were already first: the
+ * actor is an administrator, the password is re-challenged, the user exists,
+ * and the primary administrator is protected.
+ */
+describe("sending a setup link to a disabled account (#2151)", () => {
+  const REFUSAL = { code: "account_disabled", message: "Enable this Orbit account before sending a setup link", status: 409 };
+
+  async function arrange(label: string) {
+    const fixture = await createIntegrationFixture(label);
+    const admin = await fixture.session("admin");
+    await seedLocalCredential(admin.userId, ADMIN_PASSWORD);
+    const capture = captureMailer();
+    /** Somebody who has not set a password (their link is a setup link), or who has (recovery). */
+    const person = async (withPassword: boolean) => {
+      const created = await createLocalUserAndSendSetupLink(
+        admin.userId,
+        { email: `disabled-${crypto.randomUUID()}@example.invalid`, displayName: "Disabled Person" },
+        { mailer: capture.mailer },
+      );
+      if (withPassword) await seedLocalCredential(created.user.id, OLD_PASSWORD);
+      return created.user.id;
+    };
+    const disable = (userId: string) => getDb().update(users).set({ disabledAt: new Date() }).where(eq(users.id, userId));
+    return { fixture, admin, capture, person, disable };
+  }
+
+  const tokensOf = (userId: string) => getDb().select().from(credentialSetupTokens).where(eq(credentialSetupTokens.userId, userId));
+  const linkAudit = (userId: string) => getDb().select({ action: auditLog.action }).from(auditLog)
+    .where(and(eq(auditLog.entityId, userId), inArray(auditLog.action, ["setup_link_sent", "setup_link_issued"])));
+
+  it.each([
+    ["has no password yet (a setup link)", false],
+    ["has a password (a recovery link)", true],
+  ])("answers 409 account_disabled over the route for an account that %s, and writes and records nothing", async (_name, withPassword) => {
+    const { fixture, admin, person, disable } = await arrange(`disabled-link-route-${withPassword}`);
+    try {
+      const userId = await person(withPassword);
+      await disable(userId);
+      const tokensBefore = await tokensOf(userId);
+      const auditBefore = await linkAudit(userId);
+
+      const response = await call(reissueSetupLink, admin, `/api/admin/users/${userId}/setup-link`, {
+        params: { userId },
+        body: { currentPassword: ADMIN_PASSWORD },
+      });
+
+      expect(response.status).toBe(REFUSAL.status);
+      expect(response.body.error).toMatchObject({ code: REFUSAL.code, message: REFUSAL.message });
+      expect(await tokensOf(userId)).toEqual(tokensBefore);
+      expect(await linkAudit(userId)).toEqual(auditBefore);
+    } finally {
+      await fixture.cleanup();
+    }
+  }, 30_000);
+
+  it.each([
+    ["has no password yet", false],
+    ["has a password", true],
+  ])("sends nothing, keeps the live link as it was and records no new send when the account %s", async (_name, withPassword) => {
+    const { fixture, admin, capture, person, disable } = await arrange(`disabled-link-direct-${withPassword}`);
+    try {
+      const userId = await person(withPassword);
+      await disable(userId);
+      const mailsBefore = capture.sent.length;
+      const tokensBefore = await tokensOf(userId);
+      const auditBefore = await linkAudit(userId);
+      expect(tokensBefore.filter((token) => token.consumedAt === null)).toHaveLength(1);
+
+      await expect(sendSetupLink(admin.userId, userId, { mailer: capture.mailer })).rejects.toMatchObject(REFUSAL);
+
+      expect(capture.sent).toHaveLength(mailsBefore);
+      expect(await tokensOf(userId)).toEqual(tokensBefore);
+      expect(await linkAudit(userId)).toEqual(auditBefore);
+    } finally {
+      await fixture.cleanup();
+    }
+  }, 30_000);
+
+  it("writes no link row for a disabled account that holds none", async () => {
+    const { fixture, admin, capture, person, disable } = await arrange("disabled-link-none");
+    try {
+      const userId = await person(false);
+      await getDb().delete(credentialSetupTokens).where(eq(credentialSetupTokens.userId, userId));
+      await disable(userId);
+      const mailsBefore = capture.sent.length;
+
+      await expect(sendSetupLink(admin.userId, userId, { mailer: capture.mailer })).rejects.toMatchObject(REFUSAL);
+
+      expect(await tokensOf(userId)).toEqual([]);
+      expect(capture.sent).toHaveLength(mailsBefore);
+    } finally {
+      await fixture.cleanup();
+    }
+  }, 30_000);
+
+  it("sends again, the same request, once the account is enabled again", async () => {
+    const { fixture, admin, capture, person, disable } = await arrange("disabled-link-enabled");
+    try {
+      const userId = await person(false);
+      await disable(userId);
+      await expect(sendSetupLink(admin.userId, userId, { mailer: capture.mailer })).rejects.toMatchObject(REFUSAL);
+      await getDb().update(users).set({ disabledAt: null }).where(eq(users.id, userId));
+      const mailsBefore = capture.sent.length;
+
+      const delivery = await sendSetupLink(admin.userId, userId, { mailer: capture.mailer });
+
+      expect(delivery.sendError).toBeNull();
+      expect(capture.sent).toHaveLength(mailsBefore + 1);
+    } finally {
+      await fixture.cleanup();
+    }
+  }, 30_000);
+
+  it("keeps the order: an unknown user is still 404, a non-administrator is still refused, a wrong password is refused as before", async () => {
+    const { fixture, admin, person, disable } = await arrange("disabled-link-order");
+    try {
+      const userId = await person(false);
+      await disable(userId);
+      const missing = "00000000-0000-4000-8000-000000000000";
+      expect((await call(reissueSetupLink, admin, `/api/admin/users/${missing}/setup-link`, {
+        params: { userId: missing }, body: { currentPassword: ADMIN_PASSWORD },
+      })).status).toBe(404);
+
+      const member = await fixture.session("member");
+      const refusedMember = await call(reissueSetupLink, member, `/api/admin/users/${userId}/setup-link`, {
+        params: { userId }, body: { currentPassword: ADMIN_PASSWORD },
+      });
+      expect(refusedMember.status).toBe(403);
+
+      /* The password is checked first: the answer is the one an enabled account gets. */
+      const enabledId = await person(false);
+      const wrongForEnabled = await call(reissueSetupLink, admin, `/api/admin/users/${enabledId}/setup-link`, {
+        params: { userId: enabledId }, body: { currentPassword: "not-the-administrators-password" },
+      });
+      const wrongForDisabled = await call(reissueSetupLink, admin, `/api/admin/users/${userId}/setup-link`, {
+        params: { userId }, body: { currentPassword: "not-the-administrators-password" },
+      });
+      expect(wrongForEnabled.status).toBeGreaterThanOrEqual(400);
+      expect(wrongForDisabled.status).toBe(wrongForEnabled.status);
+      expect(wrongForDisabled.body).toEqual(wrongForEnabled.body);
+    } finally {
+      await fixture.cleanup();
+    }
+  }, 30_000);
+
+  it("still says primary_administrator_protected, not account_disabled, to another administrator aiming at a disabled primary", async () => {
+    const { fixture, capture } = await arrange("disabled-link-primary");
+    try {
+      const primary = fixture.users.admin.id;
+      const second = fixture.users.owner.id;
+      await getDb().delete(instanceAuthority);
+      await getDb().insert(instanceAuthority).values({ primaryUserId: primary });
+      await getDb().update(users).set({ disabledAt: new Date() }).where(eq(users.id, primary));
+
+      await expect(sendSetupLink(second, primary, { mailer: capture.mailer }))
+        .rejects.toMatchObject({ code: "primary_administrator_protected", status: 409 });
+      expect(capture.sent).toHaveLength(0);
+    } finally {
+      await getDb().delete(instanceAuthority);
+      await fixture.cleanup();
+    }
+  }, 30_000);
+
+  it("says account_disabled, not that the address cannot be read, for a disabled account whose address cannot be read", async () => {
+    const { fixture, admin, capture, person, disable } = await arrange("disabled-link-unreadable");
+    try {
+      const userId = await person(false);
+      await disable(userId);
+      await getDb().update(users).set({ emailEnc: null }).where(eq(users.id, userId));
+
+      await expect(sendSetupLink(admin.userId, userId, { mailer: capture.mailer })).rejects.toMatchObject(REFUSAL);
     } finally {
       await fixture.cleanup();
     }

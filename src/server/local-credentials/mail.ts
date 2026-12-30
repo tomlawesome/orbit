@@ -1,5 +1,6 @@
 /**
- * THE SETUP AND RECOVERY MAIL, AND NOTHING ELSE (#911, ADR-0023 §3).
+ * THE MAILS ABOUT A LOCAL PASSWORD AND ITS ADDRESS, AND NOTHING ELSE (#911,
+ * ADR-0023 §3; #2172, ADR-0055 §1 and §8).
  *
  * The link an administrator issues is emailed to the address the account is
  * registered with and is never shown to the administrator (owner ruling,
@@ -17,7 +18,7 @@
 
 import { firstName, formatInvitationDate, hostOf, householdLine, isMailLink, renderMail } from "@/server/invitations/mail";
 import { formatApprovalMoment } from "@/server/sign-in-approvals/mail";
-import type { CredentialSetupTokenPurpose } from "@/server/local-credentials";
+import type { IssuedSetupTokenPurpose, WayBack } from "@/server/local-credentials";
 
 export interface SetupMailContext {
   /** The recipient's chosen display name; only its first word is used. */
@@ -27,8 +28,8 @@ export interface SetupMailContext {
   /** One absolute link, built from the instance's public base URL. */
   link: string;
   expiresAt: Date;
-  /** `setup` is a first password; `recovery` is a forgotten one. */
-  purpose: CredentialSetupTokenPurpose;
+  /** `setup` is a first password; `recovery` is a forgotten one. A `reset` has its own mail. */
+  purpose: IssuedSetupTokenPurpose;
 }
 
 export interface SetupMail {
@@ -49,7 +50,7 @@ function pad(value: number): string {
  * recovery link lives five minutes, where a bare date would read as "good
  * until today" and mislead, so that one carries the time as well.
  */
-export function formatSetupExpiry(when: Date, purpose: CredentialSetupTokenPurpose): string {
+export function formatSetupExpiry(when: Date, purpose: IssuedSetupTokenPurpose): string {
   const date = formatInvitationDate(when);
   if (purpose !== "recovery") return date;
   return `${date} at ${pad(when.getUTCHours())}:${pad(when.getUTCMinutes())} UTC`;
@@ -155,6 +156,113 @@ export function renderAddressChangedMail(context: AddressChangedMailContext): Se
     headline: subject,
     body: [`Hello ${given},`, ...lines],
     footer: [unexpected, householdLine(host)],
+    text,
+  });
+}
+
+export interface ResetMailContext {
+  /** The recipient's chosen display name; only its first word is used. */
+  displayName: string;
+  /** One absolute link, built from the instance's public base URL. */
+  link: string;
+  /** How long the link works from now: 20 minutes, or 4 hours after repeated requests (ADR-0055 §4). */
+  expiresInMs: number;
+}
+
+/** A lifetime in words: whole hours as hours, anything else as whole minutes. */
+function lifetimeWords(milliseconds: number): string {
+  const minutes = Math.floor(milliseconds / 60_000);
+  const [count, unit] = minutes >= 60 && minutes % 60 === 0 ? [minutes / 60, "hour"] : [minutes, "minute"];
+  return `${count} ${unit}${count === 1 ? "" : "s"}`;
+}
+
+/**
+ * The mail a forgotten-password request sends (#2172, ADR-0055 §1). Anybody who
+ * types the address can cause it, so it says so, and it speaks for nobody
+ * else: no administrator sent it.
+ */
+export function renderResetMail(context: ResetMailContext): SetupMail {
+  const given = firstName(context.displayName);
+  const host = hostOf(context.link);
+  const subject = "Reset your Orbit password";
+  const asked = [
+    "Somebody asked to reset your Orbit password, most likely you. Choose a new",
+    "one and you are back in.",
+  ];
+  const lasts = `The link works once, and for ${lifetimeWords(context.expiresInMs)} only.`;
+  const unasked = "Not you? There is nothing to do - your password stays as it is.";
+
+  const text = [
+    `Hello ${given},`,
+    "",
+    ...asked,
+    "",
+    `  ${context.link}`,
+    "",
+    lasts,
+    "",
+    unasked,
+    "",
+    householdLine(host),
+    "",
+  ].join("\n");
+
+  return renderMail({
+    subject,
+    preheader: "Here is your link to choose a new password.",
+    headline: subject,
+    body: [`Hello ${given},`, asked.join(" ")],
+    ...(isMailLink(context.link) ? { button: { label: "choose a new password", href: context.link } } : {}),
+    footer: [lasts, unasked, householdLine(host)],
+    text,
+  });
+}
+
+export interface PasswordChangedMailContext {
+  /** The recipient's chosen display name; only its first word is used. */
+  displayName: string;
+  /** The instance's own `APP_URL`, for the host line; unreadable leaves it out. */
+  appUrl?: string;
+  /** Which way back works for this account (`wayBackFor`). */
+  wayBack: WayBack;
+}
+
+/** What the notice tells somebody to do whose password was changed by another (ADR-0055 §8). */
+const WAY_BACK_LINES: Record<WayBack, string[]> = {
+  sign_in_page: [
+    "Was that not you? Reset your password from the sign-in page now, then tell",
+    "your administrator.",
+  ],
+  another_administrator: ["Was that not you? Ask another administrator for a new link now."],
+  server: ["Was that not you? Make a recovery link on the server now."],
+};
+
+/**
+ * The notice that a link replaced an account's password (#2172, ADR-0055 §8).
+ * It says what happened and what to do if it was somebody else, and holds no
+ * link at all: a notice must never be a way to set a password.
+ */
+export function renderPasswordChangedMail(context: PasswordChangedMailContext): SetupMail {
+  const given = firstName(context.displayName);
+  const host = hostOf(context.appUrl ?? "");
+  const where = host ? ` at ${host}` : "";
+  const subject = "Your Orbit password was changed";
+  const changed = `Your Orbit password${where} has just been changed.`;
+  const signedOut = [
+    "The device that changed it is still signed in. Every other one has been",
+    "signed out.",
+  ];
+  const unexpected = WAY_BACK_LINES[context.wayBack];
+
+  const text = [
+    `Hello ${given},`, "", changed, "", ...signedOut, "", ...unexpected, "", householdLine(host), "",
+  ].join("\n");
+  return renderMail({
+    subject,
+    preheader: "If that was you, there is nothing to do.",
+    headline: subject,
+    body: [`Hello ${given},`, changed, signedOut.join(" ")],
+    footer: [unexpected.join(" "), householdLine(host)],
     text,
   });
 }

@@ -160,7 +160,7 @@ Unchanged: server-side session rows, `__Host-orbit-session`, `assertCsrf`.
 Local sign-in and local bootstrap call `createSession` exactly as the
 callback does and replace the browser's previous session. Recent
 authentication is ADR-0023 §5; the step-up proof cookie is
-`__Secure-orbit-step-up` (path `/`, 120 s, httpOnly, lax), consumed once.
+`__Host-orbit-step-up` (path `/`, 120 s, httpOnly, lax), consumed once.
 
 ### 2.6 Installer and the claim notice (ADR-0022 §1, §4)
 

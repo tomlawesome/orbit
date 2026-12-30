@@ -300,7 +300,7 @@ describe("the claim cookie", () => {
   it("is host-scoped, http-only and lives five minutes", async () => {
     const sink = jar();
     setClaimCookie(sink.cookies, await sealClaimProof(config), config);
-    const cookie = sink.written.get("__Secure-orbit-claim");
+    const cookie = sink.written.get("__Host-orbit-claim");
     expect(cookie?.options).toMatchObject({
       httpOnly: true,
       secure: true,
@@ -310,6 +310,8 @@ describe("the claim cookie", () => {
     });
     expect(CLAIM_COOKIE_TTL_SECONDS).toBe(300);
     expect(claimCookieName({ ...config, secureCookies: false })).toBe("orbit-claim");
+    expect(claimCookieName(config)).toBe("__Host-orbit-claim");
+    expect(cookie?.options).not.toHaveProperty("domain");
   });
 
   it("opens only for the audience it was sealed with", async () => {
@@ -319,6 +321,16 @@ describe("the claim cookie", () => {
 
     setClaimCookie(sink.cookies, await sealProof({ claim: true }, "oidc-login-transaction", 300, config), config);
     expect(await hasClaimProof(sink.cookies, config)).toBe(false);
+  });
+
+  it("does not accept a valid proof carried under the name the claim cookie had before it was host-bound", async () => {
+    const sink = jar();
+    const proof = await sealClaimProof(config);
+    sink.cookies.set("__Secure-orbit-claim", proof, {});
+    expect(await hasClaimProof(sink.cookies, config)).toBe(false);
+
+    sink.cookies.set("__Host-orbit-claim", proof, {});
+    expect(await hasClaimProof(sink.cookies, config)).toBe(true);
   });
 
   it("refuses a missing, forged or five-minute-old cookie", async () => {
@@ -343,7 +355,7 @@ describe("the claim cookie", () => {
     }
 
     clearClaimCookie(sink.cookies, config);
-    expect(sink.written.get("__Secure-orbit-claim")?.options).toMatchObject({ maxAge: 0 });
+    expect(sink.written.get("__Host-orbit-claim")?.options).toMatchObject({ maxAge: 0, path: "/" });
     expect(await hasClaimProof(sink.cookies, config)).toBe(false);
   });
 });

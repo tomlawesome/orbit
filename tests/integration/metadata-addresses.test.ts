@@ -89,7 +89,7 @@ describe("an account address is written and read encrypted (#969)", () => {
 
     // The lookup that used to be `lower(email) = lower($1)`.
     const verdict = await verifyCredential(address, PASSWORD);
-    expect(verdict).toEqual({ outcome: "verified", userId: created.id });
+    expect(verdict).toEqual({ outcome: "verified", userId: created.id, credentialVersion: expect.any(Date) });
 
     // Case still does not matter, which is what the old unique index promised.
     expect((await verifyCredential("ENCRYPTED-LOCAL@Example.Invalid", PASSWORD)).outcome).toBe("verified");

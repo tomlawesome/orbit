@@ -11,6 +11,8 @@ import type { ApiContext, ApiEvent, ApiHarnessAnswer } from "@/server/http/types
 import { DOCUMENT_MAX_BYTES_CEILING } from "@/server/documents/config";
 import { isArchiveSlotRequest, watchArchiveBody } from "@/server/http/archive-slot";
 import { bodyLimitFor, discardBody, limitRequestBody } from "@/server/http/body-limit";
+import { noteRequestKind } from "@/server/http/address-limits";
+import { requestAddress } from "@/server/http/client-address";
 import { cookieJar } from "@/server/http/cookies";
 
 /** What a handler module exports under each method. A wrapped handler takes the harness; an unwrapped one ignores it. */
@@ -230,13 +232,25 @@ export function createRouter(routes: readonly ApiRoute[]) {
     if (!method || !handler) return methodNotAllowed(module, request.method);
 
     const cookies = cookieJar(request.headers);
+    const from = () => {
+      const found = requestAddress(context.clientAddress(), request.headers.get("x-forwarded-for"));
+      noteRequestKind(found.kind);
+      return found;
+    };
     const event: ApiEvent = {
       request,
       url,
       params,
       cookies,
       route: { id: route.id },
-      getClientAddress: () => context.clientAddress(),
+      getClientAddress: () => from().address,
+      addressLimitKey: () => {
+        try {
+          return from().limitKey;
+        } catch {
+          return null;
+        }
+      },
     };
     const { harness } = context;
     const answer = await handler(event, harness && ((given) => harness({ id: route.id, method }, given)));

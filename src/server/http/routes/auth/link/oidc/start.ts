@@ -14,9 +14,12 @@ import { write } from "@/server/http/wrap";
  * Session, CSRF and a fresh challenge — gaining a second way into an account
  * is exactly as sensitive as changing the first — and then the ordinary
  * authorization-code flow, with one difference: the transaction carries
- * `linkUserId`, sealed here under `SESSION_SECRET`.
+ * `linkUserId` and `linkSessionId`, sealed here under `SESSION_SECRET`.
  *
- * That field is the whole security property. The callback learns which
+ * The session id ties the link to the session that asked for it: if that
+ * session has ended by the time the browser returns, nothing is linked.
+ *
+ * The user id is what stops a takeover. The callback learns which
  * account the returning identity belongs to from the sealed value and from
  * nothing else — not a query parameter, not a cookie the browser could write,
  * not the email the provider asserts. A link target a stranger could name is
@@ -45,6 +48,7 @@ export const POST = write(
     const location = await startOidc(event, config, {
       returnTo: safeReturnPath(typeof body.returnTo === "string" ? body.returnTo : null),
       linkUserId: session.user.id,
+      linkSessionId: session.id,
     });
     if (event.request.headers.get("accept")?.includes("application/json")) {
       return json({ location }, { headers: { "cache-control": "no-store" } });

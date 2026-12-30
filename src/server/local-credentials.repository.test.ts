@@ -104,8 +104,13 @@ function scriptedDb(steps: Step[], options: { execute?: () => unknown } = {}) {
 
 const render = (node: unknown) => new PgDialect().sqlToQuery(node as SQL);
 const NOW = new Date("2026-11-01T12:00:00.000Z");
+/** When the stored password was last saved: before NOW, so a save stamps NOW. */
+const STAMP = new Date("2026-10-01T09:00:00.000Z");
 const USER = "22222222-2222-4222-8222-222222222222";
 const IDENTITY = "33333333-3333-4333-8333-333333333333";
+const SESSION = "44444444-4444-4444-8444-444444444444";
+/** The row of the session that began a link: the account's own, and not expired. */
+const LIVE_SESSION = [{ id: SESSION, userId: USER, expiresAt: new Date("2026-11-01T13:00:00.000Z") }];
 const use = (steps: Step[]) => {
   const script = scriptedDb(steps);
   state.db = script.db;
@@ -255,14 +260,22 @@ describe("createLocalUser", () => {
 });
 
 describe("verifying a sign-in", () => {
-  const account = { userId: USER, disabledAt: null, passwordHash: "$argon2id$stored", lockedUntil: null };
+  const account = { userId: USER, disabledAt: null, passwordHash: "$argon2id$stored", lockedUntil: null, passwordChangedAt: STAMP };
 
   it("verifies, clears the failure counter and records the time, answering with the user", async () => {
     const { ops } = use([[account]]);
-    expect(await repository.verifyCredential(" ada@example.test ", "pw")).toEqual({ outcome: "verified", userId: USER });
+    expect(await repository.verifyCredential(" ada@example.test ", "pw")).toEqual({ outcome: "verified", userId: USER, credentialVersion: STAMP });
     expect(verifyPassword).toHaveBeenCalledWith("$argon2id$stored", "pw", "open");
     expect(sets(ops, localCredentials)[0]).toMatchObject({ failedAttemptCount: 0, lockedUntil: null, lastVerifiedAt: NOW });
     expect(sets(ops, localCredentials)[0]).not.toHaveProperty("passwordHash");
+  });
+
+  it("limits the write after a right password to the hash that was checked, so a password saved meanwhile keeps its failure count", async () => {
+    const { ops } = use([[account]]);
+    expect(await repository.verifyCredential("a@example.test", "pw")).toMatchObject({ outcome: "verified" });
+    const where = render(rows(ops, "update", localCredentials)[0]!.args.where![0]);
+    expect(where.sql).toContain('"local_credentials"."password_hash" = $');
+    expect(where.params).toContain("$argon2id$stored");
   });
 
   it("looks the account up by the blind index of the trimmed address", async () => {
@@ -285,7 +298,7 @@ describe("verifying a sign-in", () => {
     vi.mocked(verifyPassword).mockResolvedValue({ verified: true, needsRehash: true });
     vi.mocked(hashPassword).mockRejectedValue(new VerificationGateRefusedError("queue_full"));
     const { ops } = use([[account]]);
-    expect(await repository.verifyCredentialForUser(USER, "pw")).toEqual({ outcome: "verified", userId: USER });
+    expect(await repository.verifyCredentialForUser(USER, "pw")).toEqual({ outcome: "verified", userId: USER, credentialVersion: STAMP });
     expect(sets(ops, localCredentials)[0]).not.toHaveProperty("passwordHash");
   });
 
@@ -426,15 +439,15 @@ describe("persisting and issuing setup tokens", () => {
 describe("setting a password", () => {
   it("a first password revokes nothing and records password_set", async () => {
     const { ops } = use([[]]);
-    expect(await repository.setPassword(USER, "$hash", "actor")).toEqual({ replaced: false, sessionsRevoked: 0 });
-    expect(values(ops, localCredentials)).toEqual([{ userId: USER, passwordHash: "$hash" }]);
+    expect(await repository.setPassword(USER, "$hash", "actor")).toEqual({ replaced: false, sessionsRevoked: 0, credentialVersion: expect.any(Date) });
+    expect(values(ops, localCredentials)).toEqual([{ userId: USER, passwordHash: "$hash", passwordChangedAt: NOW }]);
     expect(rows(ops, "delete", sessions)).toHaveLength(0);
     expect(audits(ops)[0]).toMatchObject({ action: "password_set", changes: {}, actorUserId: "actor", entityId: USER });
   });
 
   it("a replacement resets the counter and lock, revokes every session, and records how many", async () => {
-    const { ops } = use([[{ userId: USER }], [{ id: "s1" }, { id: "s2" }]]);
-    expect(await repository.setPassword(USER, "$new", "actor")).toEqual({ replaced: true, sessionsRevoked: 2 });
+    const { ops } = use([[{ userId: USER, passwordChangedAt: STAMP }], [{ id: "s1" }, { id: "s2" }]]);
+    expect(await repository.setPassword(USER, "$new", "actor")).toEqual({ replaced: true, sessionsRevoked: 2, credentialVersion: NOW });
     expect(sets(ops, localCredentials)[0]).toMatchObject({ passwordHash: "$new", failedAttemptCount: 0, lockedUntil: null, passwordChangedAt: NOW });
     expect(audits(ops)[0]).toMatchObject({ action: "password_changed", changes: { sessionsRevoked: 2 } });
   });
@@ -453,6 +466,8 @@ describe("setting a password", () => {
 
 describe("consumeSetupToken", () => {
   const live = { id: "t1", userId: USER, purpose: "setup", expiresAt: new Date(NOW.getTime() + 60_000), consumedAt: null };
+  /* Whose link it is comes first, unlocked, so the account's lock can precede the row's (#2151). */
+  const owner = { userId: USER };
 
   it.each([
     ["unknown", []],
@@ -460,26 +475,29 @@ describe("consumeSetupToken", () => {
     ["expired", [{ ...live, expiresAt: new Date(NOW.getTime() - 1) }]],
     ["expiring this instant", [{ ...live, expiresAt: NOW }]],
   ])("answers one generic refusal for a token that is %s, changing nothing", async (_name, found) => {
-    const { ops } = use([found]);
+    const { ops } = use([found.length ? [owner] : [], found]);
     await expect(repository.consumeSetupToken("tok", "$hash")).rejects.toMatchObject({ code: "setup_token_invalid", status: 400 });
     expect(ops.filter((op) => op.kind !== "select")).toHaveLength(0);
   });
 
   it("spends the token and sets the owner's first password, with the owner as the actor", async () => {
-    const { ops } = use([[live], []]);
-    expect(await repository.consumeSetupToken("tok", "$hash")).toEqual({ userId: USER, purpose: "setup", replaced: false, sessionsRevoked: 0 });
+    const { ops } = use([[owner], [live], []]);
+    expect(await repository.consumeSetupToken("tok", "$hash")).toEqual({ userId: USER, purpose: "setup", replaced: false, sessionsRevoked: 0, credentialVersion: expect.any(Date) });
     expect(sets(ops, credentialSetupTokens)[0]).toEqual({ consumedAt: NOW });
-    const lookup = render(ops[0]!.args.where![0]);
-    expect(lookup.sql).toContain('"credential_setup_tokens"."token_hash" = $1');
-    expect(lookup.params).toEqual([createHash("sha256").update("tok").digest("hex")]);
-    expect(ops[0]!.args.for).toEqual(["update"]);
+    for (const read of [ops[0]!, ops[1]!]) {
+      const lookup = render(read.args.where![0]);
+      expect(lookup.sql).toContain('"credential_setup_tokens"."token_hash" = $1');
+      expect(lookup.params).toEqual([createHash("sha256").update("tok").digest("hex")]);
+    }
+    expect(ops[0]!.args.for).toBeUndefined();
+    expect(ops[1]!.args.for).toEqual(["update"]);
     expect(render(rows(ops, "update", credentialSetupTokens)[0]!.args.where![0]).params).toEqual(["t1"]);
     expect(audits(ops)[0]).toMatchObject({ actorUserId: USER, action: "password_set" });
   });
 
   it("a recovery token replaces the password and ends the sessions", async () => {
-    use([[{ ...live, purpose: "recovery" }], [{ userId: USER }], [{ id: "s1" }]]);
-    expect(await repository.consumeSetupToken("tok", "$hash")).toEqual({ userId: USER, purpose: "recovery", replaced: true, sessionsRevoked: 1 });
+    use([[owner], [{ ...live, purpose: "recovery" }], [{ userId: USER, passwordChangedAt: STAMP }], [{ id: "s1" }]]);
+    expect(await repository.consumeSetupToken("tok", "$hash")).toEqual({ userId: USER, purpose: "recovery", replaced: true, sessionsRevoked: 1, credentialVersion: NOW });
   });
 });
 
@@ -488,27 +506,45 @@ describe("sign-in methods", () => {
     const changed = new Date("2026-10-01T00:00:00.000Z");
     const identity = { id: IDENTITY, issuer: "https://idp.example.test", linkedAt: changed, lastLoginAt: NOW };
     use([[{ changedAt: changed }], [identity]]);
-    expect(await repository.listMethods(USER)).toEqual({ local: { set: true, changedAt: changed }, oidc: [identity] });
+    expect(await repository.listMethods(USER)).toEqual({ local: { set: true, changedAt: changed }, oidc: [{ ...identity, current: true }] });
     use([[], []]);
     expect(await repository.listMethods(USER)).toEqual({ local: { set: false, changedAt: null }, oidc: [] });
   });
 
   it("links a provider identity to the account and audits it", async () => {
-    const { ops } = use([[], [{ id: USER, disabledAt: null }], [{ id: "link1" }]]);
-    expect(await repository.linkIdentity(USER, { issuer: "https://idp.example.test", subject: "sub-1" } as never)).toEqual({ identityId: "link1" });
+    const { ops } = use([LIVE_SESSION, [], [{ id: USER, disabledAt: null }], [{ id: "link1" }]]);
+    expect(await repository.linkIdentity(USER, { issuer: "https://idp.example.test", subject: "sub-1" } as never, { sessionId: SESSION })).toEqual({ identityId: "link1" });
     expect(values(ops, externalIdentities)).toEqual([{ userId: USER, issuer: "https://idp.example.test", subject: "sub-1" }]);
     expect(audits(ops)[0]).toMatchObject({ action: "identity_linked", actorUserId: USER, changes: { identityId: "link1" } });
   });
 
   it("never moves or duplicates a linked identity, and refuses a missing or disabled account", async () => {
     const identity = { issuer: "https://idp.example.test", subject: "sub-1" } as never;
-    const taken = use([[{ id: "link0" }]]);
-    await expect(repository.linkIdentity(USER, identity)).rejects.toMatchObject({ code: "link_exists", status: 409 });
+    const taken = use([LIVE_SESSION, [{ id: "link0" }]]);
+    await expect(repository.linkIdentity(USER, identity, { sessionId: SESSION })).rejects.toMatchObject({ code: "link_exists", status: 409 });
     expect(values(taken.ops, externalIdentities)).toHaveLength(0);
-    use([[], []]);
-    await expect(repository.linkIdentity(USER, identity)).rejects.toMatchObject({ code: "user_not_found", status: 404 });
-    use([[], [{ id: USER, disabledAt: NOW }]]);
-    await expect(repository.linkIdentity(USER, identity)).rejects.toMatchObject({ code: "account_disabled", status: 403 });
+    use([LIVE_SESSION, [], []]);
+    await expect(repository.linkIdentity(USER, identity, { sessionId: SESSION })).rejects.toMatchObject({ code: "user_not_found", status: 404 });
+    use([LIVE_SESSION, [], [{ id: USER, disabledAt: NOW }]]);
+    await expect(repository.linkIdentity(USER, identity, { sessionId: SESSION })).rejects.toMatchObject({ code: "account_disabled", status: 403 });
+  });
+});
+
+describe("linking needs the session that began it", () => {
+  const identity = { issuer: "https://idp.example.test", subject: "sub-1" } as never;
+
+  it("refuses a link whose session row is gone, with nothing written", async () => {
+    const { ops } = use([[]]);
+    await expect(repository.linkIdentity(USER, identity, { sessionId: SESSION })).rejects.toMatchObject({ code: "invalid_state", status: 400 });
+    expect(values(ops, externalIdentities)).toHaveLength(0);
+    expect(audits(ops)).toHaveLength(0);
+  });
+
+  it("refuses a link begun with no session id, with nothing written", async () => {
+    const { ops } = use([LIVE_SESSION]);
+    await expect((repository.linkIdentity as (...args: unknown[]) => Promise<unknown>)(USER, identity, {})).rejects.toMatchObject({ code: "invalid_state", status: 400 });
+    expect(values(ops, externalIdentities)).toHaveLength(0);
+    expect(audits(ops)).toHaveLength(0);
   });
 });
 

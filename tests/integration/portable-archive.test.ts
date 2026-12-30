@@ -176,6 +176,31 @@ describe("portable archive export access and document selection (#1049)", () => 
     expect(archive.id).toBeTruthy();
   });
 
+  it("gives an archive's download to an owner and an administrator, and refuses a member with owner_required (#2151 API-R2)", async () => {
+    const fixture = await createIntegrationFixture("portable-archive-download-owner-only");
+    const archive = await createPortableArchive({
+      userId: fixture.users.owner.id,
+      householdId: fixture.household.id,
+      passphrase,
+      includeDocuments: false,
+    });
+
+    const refused = await readPortableArchive(fixture.users.member.id, archive.id).then(() => null, (error: unknown) => error);
+    expect(refused).toMatchObject({ code: "owner_required", status: 403 });
+    const refusedStream = await openPortableArchiveDownload(fixture.users.member.id, archive.id).then(() => null, (error: unknown) => error);
+    expect(refusedStream).toMatchObject({ code: "owner_required", status: 403 });
+    const [afterRefusal] = await getDb().select({ downloadedAt: portableArchives.downloadedAt }).from(portableArchives).where(eq(portableArchives.id, archive.id));
+    expect(afterRefusal.downloadedAt).toBeNull();
+
+    const byOwner = await readPortableArchive(fixture.users.owner.id, archive.id);
+    expect(byOwner.bytes.length).toBeGreaterThan(0);
+    const byAdministrator = await readPortableArchive(fixture.users.admin.id, archive.id);
+    expect(byAdministrator.bytes.length).toBeGreaterThan(0);
+    const streamed = await openPortableArchiveDownload(fixture.users.owner.id, archive.id);
+    await streamed.stream.cancel();
+    expect(streamed.sizeBytes).toBe(byOwner.bytes.length);
+  });
+
   it("refuses a non-owner member's import with owner_required, writing nothing and opening no import row (#1316, owner 2026-10-14)", async () => {
     const fixture = await createIntegrationFixture("portable-archive-import-owner-only");
     const encrypted = await sealedArchive(

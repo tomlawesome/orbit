@@ -265,6 +265,23 @@ export function doorModeOf(body) {
 }
 
 /**
+ * What the sign-in card offers somebody who forgot their password (#2172,
+ * ADR-0055 §7, §11): `"mail"` when Orbit can mail them a link,
+ * `"administrator"` when only a person can help, and null when there is no
+ * password to reset or the answer cannot be read. Only a `true` counts as true.
+ *
+ * It describes the instance, never the person asking.
+ *
+ * @param {unknown} body `GET /api/auth/availability`'s answer
+ * @returns {"mail" | "administrator" | null}
+ */
+export function passwordHelpOf(body) {
+  if (!doorModeOf(body).localAccounts) return null;
+  const { methods } = /** @type {{ methods: { passwordReset?: unknown } }} */ (body);
+  return methods.passwordReset === true ? "mail" : "administrator";
+}
+
+/**
  * THE CODE IN THE FRAGMENT (ADR-0022 §1).
  *
  * The claim notice is a link whose code rides in the URL **fragment**, never

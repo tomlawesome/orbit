@@ -31,7 +31,7 @@ import { linkIdentity } from "@/server/local-credentials";
  * This is also the route nothing in `web/` fetches — the provider calls it,
  * so a scan of what the front end requests does not see it. It is the
  * operator-registered redirect URI, it is `OIDC_CALLBACK_PATH` in the config
- * contract, and the transaction cookie is scoped to exactly this path.
+ * contract. The transaction cookie is read here and nowhere else.
  */
 function callbackFailure(error: unknown, config: AuthConfig, event: ApiEvent): Response {
   /* No usable encryption key (#1405): a refused sign-in, logged as one, not
@@ -147,7 +147,12 @@ export async function GET(event: ApiEvent): Promise<Response> {
            anything on this request. A provider account that already belongs to
            an Orbit account is `link_exists` and lands on the error screen. */
         const linkUserId = transaction.linkUserId as string;
-        await linkIdentity(linkUserId, identity);
+        /* Sealed before links carried their session: there is nothing to
+           check it against, so it is refused and can be started again. */
+        if (!transaction.linkSessionId) {
+          throw new AuthError("invalid_state", "The sign-in transaction is invalid or has expired", 400);
+        }
+        await linkIdentity(linkUserId, identity, { sessionId: transaction.linkSessionId });
         clearTransactionCookie(event.cookies, config);
         return new Response(null, {
           status: 303,

@@ -31,6 +31,8 @@ const answers = vi.hoisted(() => ({
   oidc: true,
   /** The sessions list has not answered (yet). */
   pending: false,
+  /** The caller's linked provider identities, as GET /api/auth/methods answers them. */
+  identities: /** @type {unknown[]} */ ([]),
 }));
 
 const never = () => new Promise(() => {});
@@ -47,7 +49,7 @@ vi.mock("$lib/data/workspace.js", () => ({
     waiting: 0,
     reminders: { emailEnabled: false },
   }),
-  readSignInMethods: async () => ({ local: { set: true }, identities: [] }),
+  readSignInMethods: async () => ({ local: { set: true }, oidc: answers.identities }),
   removeLocalPassword: never,
   startProviderLink: never,
   startStepUp: never,
@@ -139,10 +141,11 @@ const PROVIDER_SENTENCE = /sign-in provider in this browser only/iu;
  * Mounts settings with the server answering the given sessions and offered
  * methods, and returns the text of both layouts' "what this does" lines.
  *
- * @param {{ sessions: unknown[], oidc: boolean, pending?: boolean }} given
+ * @param {{ sessions: unknown[], oidc: boolean, pending?: boolean, identities?: unknown[] }} given
  */
 async function mountSettings(given) {
   answers.pending = Boolean(given.pending);
+  answers.identities = given.identities ?? [];
   answers.sessions = given.sessions;
   answers.oidc = given.oidc;
   const { mount, unmount, flushSync } = await import(pathToFileURL(join(svelteSrc, "index-client.js")).href);
@@ -194,5 +197,46 @@ describe("settings: the provider sentence (#1444)", () => {
       expect(text, `${layout}: the base sentence is missing`).toMatch(BASE_SENTENCE);
       expect(text, `${layout}: the provider part is missing while sessions load`).toMatch(PROVIDER_SENTENCE);
     }
+  });
+});
+
+/* API-R8 (#2151): the offer to link the current provider. Each identity in the
+   methods answer says whether it is at the provider the instance now uses
+   (`current`); one left at a provider since replaced signs nobody in. */
+const identity = (/** @type {string} */ id, /** @type {string} */ issuer, /** @type {boolean} */ current) =>
+  ({ id, issuer, current, linkedAt: "2026-06-02T18:40:00.000Z", lastLoginAt: "2026-09-08T07:55:00.000Z" });
+const LINK_OFFERS = /** @type {const} */ ({ desk: "link your identity provider", phone: "link your provider" });
+
+/** Which layouts offer the link, and whether the old provider can still be unlinked. */
+async function linkOffers(/** @type {unknown[]} */ identities) {
+  await mountSettings({ sessions: [], oidc: true, identities });
+  const labels = (/** @type {string} */ selector) => [...document.querySelectorAll(selector)].map((el) => (el.textContent ?? "").trim().toLowerCase());
+  const unlinkable = [...document.querySelectorAll("button")].some((el) => /unlink/iu.test(`${el.getAttribute("aria-label") ?? ""} ${el.textContent ?? ""}`) && /old\.example/iu.test(`${el.getAttribute("aria-label") ?? ""} ${el.closest("div")?.textContent ?? ""}`));
+  return {
+    desk: labels("button").some((text) => text.startsWith(LINK_OFFERS.desk)),
+    phone: labels("button").some((text) => text.startsWith(LINK_OFFERS.phone)),
+    unlinkable,
+  };
+}
+
+describe("settings: the offer to link the current provider (API-R8, #2151)", () => {
+  it("is made to somebody whose only identity is at a provider since replaced, who can still unlink it", async () => {
+    const offers = await linkOffers([identity("i1", "https://id.old.example/", false)]);
+    expect(offers).toEqual({ desk: true, phone: true, unlinkable: true });
+  });
+
+  it("is made to somebody with no identity", async () => {
+    const offers = await linkOffers([]);
+    expect(offers).toMatchObject({ desk: true, phone: true });
+  });
+
+  it("is not made to somebody already linked at the current provider", async () => {
+    const offers = await linkOffers([identity("i2", "https://id.new.example/", true)]);
+    expect(offers).toMatchObject({ desk: false, phone: false });
+  });
+
+  it("is not made to somebody linked at the current provider as well as an old one", async () => {
+    const offers = await linkOffers([identity("i1", "https://id.old.example/", false), identity("i2", "https://id.new.example/", true)]);
+    expect(offers).toMatchObject({ desk: false, phone: false });
   });
 });

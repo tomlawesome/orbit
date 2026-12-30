@@ -30,7 +30,8 @@ stages:
   - fast
 
 variables:
-  # The cap on Vitest workers in a node chunk, below the lane's CPU count (#1993).
+  # The cap on Vitest workers in a chunk, below the lane's CPU count (#1993).
+  # `.chunk_node_light` sets its own.
   CHUNK_TEST_WORKERS: "4"
   # "true": the chunks run in the images `test_image` (.gitlab-ci.yml) built
   # from ci/test-image/Dockerfile. Nothing is installed at run time, and a
@@ -58,9 +59,10 @@ default:
     max: 2
     when: [runner_system_failure, stale_schedule, scheduler_failure]
 
-# The template's job, on the light runner rather than this file's default.
+# The template's job, on orbit's own runner rather than this file's default:
+# every chunk waits for it, so it must not queue behind other projects (#1741).
 chunks:kit:
-  tags: [light]
+  tags: [orbit-build]
 
 .chunk_scripts:
   # The main pipeline sets CHUNKS_PARENT_MARKER for all its jobs. Seen here, its
@@ -222,6 +224,16 @@ chunks:kit:
 
 .chunk_node:
   extends: .orbit_chunk
+
+# A node chunk measured to fit the light lane (#1741): only the runner and the
+# worker cap differ. Three stays below the lane's 6 CPUs, and below the 4 it may
+# get (ai/agent-infra#170). LIGHT_NODE_CHUNKS in scripts/ci/chunks-jobs.mjs says
+# which chunks these are.
+.chunk_node_light:
+  extends: .chunk_node
+  tags: [light]
+  variables:
+    CHUNK_TEST_WORKERS: "3"
 
 .chunk_docker:
   extends: .orbit_chunk

@@ -23,7 +23,7 @@ import { api } from "@/server/http/wrap";
  *
  * Every failure is the one generic `bootstrap_invalid`, whatever went wrong,
  * so a caller learns only whether they had the code. Success mints
- * `__Secure-orbit-claim` and carries no secret in the body — the code never
+ * `__Host-orbit-claim` and carries no secret in the body — the code never
  * leaves the process that printed it.
  */
 export const POST = api(

@@ -41,7 +41,7 @@ import {
   createLocalUser,
   mintSetupToken,
   persistSetupToken,
-  type CredentialSetupTokenPurpose,
+  type IssuedSetupTokenPurpose,
   type LocalUser,
 } from "@/server/local-credentials";
 import { renderSetupMail } from "@/server/local-credentials/mail";
@@ -96,6 +96,8 @@ interface Recipient {
    * account still holds this index (#1869): see `issueAndSend`.
    */
   emailIndex: string | null;
+  /** When the password was last set, null for none. The link is written only while this holds: see `issueAndSend`. */
+  passwordChangedAt: Date | null;
 }
 
 /**
@@ -146,11 +148,12 @@ export function unreadableAddressError(state: MetadataFieldState | undefined): A
  * per-user lock across an SMTP exchange is not an option, so the write is
  * optimistic instead: `persistSetupToken` writes only while the account still
  * holds the address index read here, and otherwise refuses 409
- * `address_changed`, leaving the link that went to the old mailbox dead.
+ * `address_changed`, leaving the link that went to the old mailbox dead. A
+ * password set in between is refused the same way, 409 `password_changed`.
  */
 async function issueAndSend(
   recipient: Recipient,
-  purpose: CredentialSetupTokenPurpose,
+  purpose: IssuedSetupTokenPurpose,
   actorUserId: string,
   options: SendSetupLinkOptions,
   addressState?: MetadataFieldState,
@@ -200,6 +203,7 @@ async function issueAndSend(
   await persistSetupToken(recipient.id, minted, actorUserId, {
     onlyIfNoLiveLink: Boolean(outcome.sendError),
     sentToAddressIndex: recipient.emailIndex,
+    passwordChangedAt: recipient.passwordChangedAt,
   });
 
   return { sentTo: email, expiresAt: minted.expiresAt, sendError: outcome.sendError };
@@ -248,14 +252,15 @@ export async function createLocalUserAndSendSetupLink(
  * Either way the earlier link dies as this one is issued.
  *
  * Nobody else can send one to the primary administrator, whose way back in is
- * the recovery link on the deployment host (ADR-0022 §5).
+ * the recovery link on the deployment host (ADR-0022 §5). Nobody can send one
+ * to a disabled account (#2151): enabling it comes first.
  */
 export async function sendSetupLink(
   actorUserId: string,
   userId: string,
   options: SendSetupLinkOptions = {},
 ): Promise<SetupLinkDelivery> {
-  const { recipient, addressState, hasCredential } = await readRecipient(userId);
+  const { recipient, addressState, hasCredential, disabledAt } = await readRecipient(userId);
   const [authority] = await getDb()
     .select({ primaryUserId: instanceAuthority.primaryUserId })
     .from(instanceAuthority)
@@ -267,14 +272,18 @@ export async function sendSetupLink(
       409,
     );
   }
+  if (disabledAt) {
+    throw new AppError("account_disabled", "Enable this Orbit account before sending a setup link", 409);
+  }
   return issueAndSend(recipient, hasCredential ? "recovery" : "setup", actorUserId, options, addressState);
 }
 
 /** The account as a link is sent to it: its address decrypted, with its blind index. */
-async function readRecipient(userId: string): Promise<{
+export async function readRecipient(userId: string): Promise<{
   recipient: Recipient;
   addressState: MetadataFieldState | undefined;
   hasCredential: boolean;
+  disabledAt: Date | null;
 }> {
   const db = getDb();
   const [row] = await db
@@ -284,7 +293,9 @@ async function readRecipient(userId: string): Promise<{
       emailEnc: users.emailEnc,
       emailIndex: users.emailIndex,
       displayName: users.displayName,
+      disabledAt: users.disabledAt,
       credential: localCredentials.userId,
+      passwordChangedAt: localCredentials.passwordChangedAt,
     })
     .from(users)
     .leftJoin(localCredentials, eq(localCredentials.userId, users.id))
@@ -297,8 +308,15 @@ async function readRecipient(userId: string): Promise<{
   const address = (await openInstanceMetadataReader(db))
     .text("users.email", row.id, { encrypted: row.emailEnc });
   return {
-    recipient: { id: row.id, displayName: row.displayName, email: address.value, emailIndex: row.emailIndex },
+    recipient: {
+      id: row.id,
+      displayName: row.displayName,
+      email: address.value,
+      emailIndex: row.emailIndex,
+      passwordChangedAt: row.passwordChangedAt,
+    },
     addressState: address.state,
     hasCredential: Boolean(row.credential),
+    disabledAt: row.disabledAt,
   };
 }

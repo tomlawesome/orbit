@@ -271,9 +271,9 @@ limit and per-job cap are set in its `config.toml` on that host, not here:
 
 | Tag | Jobs at once | Per job | Used for |
 |---|---|---|---|
-| `big` (gitlab-runners-01) | 2 | 8 CPUs, 18 GB | the default lane: the node chunk jobs (`test:node:*`), `sidecar_images`, `build_launcher` |
-| `light` | 4 | 6 CPUs, 6 GB | the quick policy jobs, the rig (`rig_chromium`, `rig_firefox`, `rig_webkit`, `rig_webkit_phone`, `film_webkit`, `screens_chromium`, `pocket_measure`; three workers each (the film and the WebKit phone rig run one), `ORBIT_RIG_WORKERS`), the `test:integration:*` chunks |
-| `orbit-build` (runner 8) | 2 | 8 CPUs, 16 GB | privileged; every job needing a Docker daemon (`.privileged_runner`, #811): the image build, the browser suites and the other stack jobs |
+| `big` (gitlab-runners-01) | 2 | 8 CPUs, 18 GB | the default lane: the node chunk jobs (`test:node:*`) not on `light`, `sidecar_images`, `build_launcher` |
+| `light` | 4 | 6 CPUs, 6 GB | the quick policy jobs, the rig (`rig_chromium`, `rig_firefox`, `rig_webkit`, `rig_webkit_phone`, `film_webkit`, `screens_chromium`, `pocket_measure`; three workers each (the film and the WebKit phone rig run one), `ORBIT_RIG_WORKERS`), the `test:integration:*` chunks, the 12 node chunks `scripts/ci/chunks-jobs.mjs` names (#1741) |
+| `orbit-build` (runner 8) | 2 | 8 CPUs, 16 GB | privileged; every job needing a Docker daemon (`.privileged_runner`, #811): the image build, the browser suites and the other stack jobs; and `classify`, `chunks:plan` and `chunks:kit`, which need none but hold up every job after them (#878, #1741) |
 | `docker` | 2 | 8 CPUs, 18 GB | the sibling projects' Docker jobs |
 | `orbit-signing` and the publish runners | 1 each | | `sign_evidence`, `publish_channel`, `promote_stable` |
 
@@ -655,7 +655,8 @@ The tests run as chunk jobs (#2128; `ci/chunks-jobs.yml`, generated from
 `ci/chunks-manifest.yml`), one named job per chunk of test files, each running
 exactly its own files with no shards:
 
-- the node chunks (`test:node:*`) run on the unprivileged `big` lane, and each
+- the node chunks (`test:node:*`) run on the unprivileged `big` and `light`
+  lanes (`scripts/ci/chunks-jobs.mjs` names the ones on `light`), and each
   writes a Vitest coverage blob that `fast_coverage` merges, publishing
   `coverage/` and running the floor check (#1933);
 - `test:node:docker` runs on the privileged `orbit-build` lane the suites

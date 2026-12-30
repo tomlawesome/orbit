@@ -566,7 +566,7 @@
 
         <!-- One offer, and only where it can be taken: an instance with no
              provider configured has nothing to link to. -->
-        {#if providerOffered && identities.length === 0}
+        {#if providerOffered && !identities.some((one) => one.current)}
           <div class="kv">
             <span>identity provider</span>
             <span class="method">

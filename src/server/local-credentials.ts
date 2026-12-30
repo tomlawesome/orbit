@@ -53,6 +53,7 @@ import { AuthError } from "@/lib/auth/errors";
 import type { VerifiedIdentity } from "@/lib/auth/oidc";
 import { hashPassword, verifyAgainstDecoy, verifyPassword } from "@/lib/auth/password";
 import type { RecentAuthentication } from "@/lib/auth/recent-auth";
+import { assertCredentialCurrent } from "@/lib/auth/session";
 import { VerificationGateRefusedError, type VerificationLane } from "@/lib/auth/verification-gate";
 import { getAuthConfig } from "@/lib/env";
 import { AppError } from "@/lib/errors";
@@ -60,6 +61,7 @@ import { log } from "@/lib/logger";
 import { validUuid } from "@/lib/uuid";
 import { requireActiveAdministrator } from "@/server/authorization";
 import { outgoingMailReady } from "@/server/invitations/send";
+import { retireLiveLinks } from "@/server/local-credentials/retire-mailed";
 import type { SetupMailer } from "@/server/local-credentials/setup-mail";
 import { recordNewAccountSeenVersion } from "@/server/whats-new";
 import { openInstanceMetadataReader, requireInstanceMetadataWriter } from "@/server/metadata/fields";
@@ -275,9 +277,13 @@ export async function createLocalUser(
  * a sign-in fails, a locked account included. `throttled` is a verification
  * gate that is already saturated (ADR-0021 §4) or, for a signed-in user's
  * confirmation only, the persisted lock.
+ *
+ * `credentialVersion` is `password_changed_at`, read with the hash that was
+ * checked. Whoever acts on the proof passes it on and is refused if another
+ * password has been saved since; the verdict itself does not say so.
  */
 export type CredentialVerdict =
-  | { outcome: "verified"; userId: string }
+  | { outcome: "verified"; userId: string; credentialVersion: Date }
   | { outcome: "rejected" }
   | { outcome: "throttled" };
 
@@ -341,11 +347,12 @@ async function verifyWithLookup(
   }
 }
 
-interface CredentialAccount {
+export interface CredentialAccount {
   userId: string;
   disabledAt: Date | null;
   passwordHash: string | null;
   lockedUntil: Date | null;
+  passwordChangedAt: Date | null;
 }
 
 const credentialAccountColumns = {
@@ -353,6 +360,7 @@ const credentialAccountColumns = {
   disabledAt: users.disabledAt,
   passwordHash: localCredentials.passwordHash,
   lockedUntil: localCredentials.lockedUntil,
+  passwordChangedAt: localCredentials.passwordChangedAt,
 };
 
 async function findAccountById(userId: string): Promise<CredentialAccount | undefined> {
@@ -365,7 +373,8 @@ async function findAccountById(userId: string): Promise<CredentialAccount | unde
   return account;
 }
 
-async function findAccountByEmail(email: string): Promise<CredentialAccount | undefined> {
+/** The account an address typed by somebody signed out belongs to, if any. */
+export async function findAccountByEmail(email: string): Promise<CredentialAccount | undefined> {
   /* The address is behind the key now (#969), so the lookup is the blind
      index. An instance with no usable key is in maintenance and nobody signs
      in (#1405), so the only locked cipher here is a fresh, unclaimed
@@ -399,7 +408,7 @@ async function attemptVerification(
      yet: all three spend the decoy derivation and answer identically, so the
      three are indistinguishable from a wrong password by body, status or
      clock (ADR-0021 §5). */
-  if (!account || account.disabledAt || !account.passwordHash) {
+  if (!account || account.disabledAt || !account.passwordHash || !account.passwordChangedAt) {
     await verifyAgainstDecoy(password, lane);
     rejected();
     return { outcome: "rejected" };
@@ -447,9 +456,15 @@ async function attemptVerification(
       updatedAt: new Date(),
       ...(upgradedHash ? { passwordHash: upgradedHash } : {}),
     })
-    .where(eq(localCredentials.userId, account.userId));
+    .where(and(
+      eq(localCredentials.userId, account.userId),
+      /* Only over the hash that was checked: a password set meanwhile stays,
+         and so does its failure count. No row matching is not a refusal: a
+         second sign-in that lost the race to upgrade the hash matches none. */
+      eq(localCredentials.passwordHash, account.passwordHash),
+    ));
 
-  return { outcome: "verified", userId: account.userId };
+  return { outcome: "verified", userId: account.userId, credentialVersion: account.passwordChangedAt };
 }
 
 /**
@@ -507,6 +522,16 @@ function rejected(): void {
   });
 }
 
+/**
+ * Counts and logs a proof whose password was replaced before it was used as
+ * the wrong password it is by now, or whoever holds the old one could try it
+ * for free.
+ */
+export async function recordSupersededSignIn(userId: string): Promise<void> {
+  await recordFailure(userId);
+  rejected();
+}
+
 /*
  * Setup and recovery tokens (ADR-0022 §5, ADR-0023 §2–§3): a one-use link
  * that lets someone who cannot yet sign in choose a password. `purpose`
@@ -530,7 +555,19 @@ function setupTokenDigest(token: string): string {
   return createHash("sha256").update(token, "utf8").digest("hex");
 }
 
-export type CredentialSetupTokenPurpose = "setup" | "recovery";
+/**
+ * What a one-use link is for: a first password (`setup`), a forgotten one an
+ * administrator or the CLI answers (`recovery`), or a forgotten one its owner
+ * asked for (`reset`, ADR-0055).
+ */
+export type CredentialSetupTokenPurpose = "setup" | "recovery" | "reset";
+
+/**
+ * The purposes somebody else issues. The mail and the issuing path that speak
+ * for an administrator take only these, so a `reset` cannot be sent in an
+ * administrator's words or replace a live link.
+ */
+export type IssuedSetupTokenPurpose = Exclude<CredentialSetupTokenPurpose, "reset">;
 
 /**
  * ADR-0022 §5: the owner's ruling — "an administrator doing this should be
@@ -538,6 +575,12 @@ export type CredentialSetupTokenPurpose = "setup" | "recovery";
  * issued (the CLI, or an administrator re-issuing one for someone else).
  */
 export const RECOVERY_TOKEN_TTL_MS = 5 * 60 * 1000;
+
+/** ADR-0055 §4: how long a link its owner asked for lasts, before any lengthening for repeated requests. */
+export const RESET_TOKEN_TTL_MS = 20 * 60 * 1000;
+
+/** ADR-0055 §4: how long one lasts after repeated requests in a day. */
+export const RESET_TOKEN_REPEATED_TTL_MS = 4 * 60 * 60 * 1000;
 
 /**
  * A `setup` link's lifetime is the administrator's to choose: whole days, 1
@@ -558,8 +601,8 @@ export interface IssueSetupTokenOptions {
   createdByUserId?: string | null;
   /**
    * Whole days a `setup` link lives for, 1 to 14 (default 7). Ignored for
-   * `recovery`, whose five minutes is ratified and not an administrator's to
-   * lengthen.
+   * `recovery` and `reset`, whose lifetimes are ratified and not an
+   * administrator's to lengthen.
    */
   expiresInDays?: number;
 }
@@ -583,13 +626,25 @@ export function assertSetupTokenLifetime(expiresInDays?: number): void {
 }
 
 /** How long a link of this purpose lasts, with the choice validated here. */
-function setupTokenTtlMs(purpose: CredentialSetupTokenPurpose, expiresInDays?: number): number {
-  if (purpose === "recovery") return RECOVERY_TOKEN_TTL_MS;
-  assertSetupTokenLifetime(expiresInDays);
-  return (expiresInDays ?? SETUP_TOKEN_DEFAULT_DAYS) * DAY_MS;
+function setupTokenTtlMs(
+  purpose: CredentialSetupTokenPurpose,
+  expiresInDays?: number,
+  resetLifetimeMs: number = RESET_TOKEN_TTL_MS,
+): number {
+  switch (purpose) {
+    case "recovery":
+      return RECOVERY_TOKEN_TTL_MS;
+    case "reset":
+      return resetLifetimeMs;
+    case "setup":
+      assertSetupTokenLifetime(expiresInDays);
+      return (expiresInDays ?? SETUP_TOKEN_DEFAULT_DAYS) * DAY_MS;
+    default:
+      throw new Error(`No lifetime for a link of purpose ${String(purpose satisfies never)}`);
+  }
 }
 
-/** A freshly minted setup or recovery token, not yet written anywhere (#1151 A1-S1). */
+/** A freshly minted setup, recovery or reset token, not yet written anywhere (#1151 A1-S1). */
 export interface MintedSetupToken {
   token: string;
   tokenHash: string;
@@ -598,22 +653,24 @@ export interface MintedSetupToken {
 }
 
 /**
- * Builds a one-use setup or recovery token and its expiry. Pure: touches no
- * storage, so a caller can hold the result, try to send it, and only ask for
+ * Builds a one-use setup, recovery or reset token and its expiry. Pure:
+ * touches no storage, so a caller can hold the result, try to send it, and only ask for
  * it to be written once the send is known to have gone out — the way
  * `resendSignInApproval` already treats a sign-in approval's own token
- * (#1151 A1-S1).
+ * (#1151 A1-S1). `resetLifetimeMs` is for a `reset` alone: which of its two
+ * lifetimes this one has.
  */
 export function mintSetupToken(
   purpose: CredentialSetupTokenPurpose,
   expiresInDays?: number,
+  resetLifetimeMs?: number,
 ): MintedSetupToken {
   const token = createSetupToken();
   return {
     token,
     tokenHash: setupTokenDigest(token),
     purpose,
-    expiresAt: new Date(Date.now() + setupTokenTtlMs(purpose, expiresInDays)),
+    expiresAt: new Date(Date.now() + setupTokenTtlMs(purpose, expiresInDays, resetLifetimeMs)),
   };
 }
 
@@ -632,10 +689,12 @@ export function mintSetupToken(
  *
  * Call this only once the mail (or whatever else carries the token) is
  * confirmed sent, or with `onlyIfNoLiveLink` so that nothing live is ever
- * retired by it: calling it first and mailing second is the bug this
- * function's split from `issueSetupToken` exists to make impossible again
- * — a failed send used to retire the one link the reader already had.
+ * retired by it: a link that replaces another must be known to have gone out.
  * With that option it answers whether it wrote.
+ *
+ * `sendConfirmed: false` is for a `reset`, whose row is written before its
+ * mail is sent (ADR-0055 §2). It records no `setup_link_issued`:
+ * `settleResetToken` does, once the send has ended.
  *
  * Locked per user (#1151 A1-R4): the "supersede, then insert" pair below
  * reads the table before it writes it, so two calls for the same user with
@@ -648,19 +707,30 @@ export function mintSetupToken(
  * `sentToAddressIndex`, when given, is the blind index of the address the
  * link was mailed to, read before the send. The link is written only if the
  * account still holds that index under the lock (optimistic concurrency,
- * #1869): an administrator who set a new address meanwhile has already
- * retired the account's links under this same lock, and a link written now
- * would be live in the OLD mailbox. The index, not the ciphertext: a
+ * #1869): whoever set a new address meanwhile, an administrator or a
+ * provider sign-in, has already retired the account's links under this same
+ * lock, and a link written now would be live in the OLD mailbox. The index, not the ciphertext: a
  * provider sign-in re-encrypts an unchanged address, which is no change. That refuses 409
  * `address_changed` and writes nothing; the mail that went carries a link
  * that never works.
+ *
+ * `passwordChangedAt`, when given, is when the account's password was last set,
+ * null for none, read before the send. A password set since then ended the
+ * account's links under this same lock (ADR-0055 section 5), so this one is
+ * refused the same way: 409 `password_changed`, nothing written.
  */
 export async function persistSetupToken(
   userId: string,
   minted: MintedSetupToken,
   createdByUserId: string | null,
-  options: { onlyIfNoLiveLink?: boolean; sentToAddressIndex?: string | null } = {},
+  options: {
+    onlyIfNoLiveLink?: boolean;
+    sentToAddressIndex?: string | null;
+    passwordChangedAt?: Date | null;
+    sendConfirmed?: boolean;
+  } = {},
 ): Promise<boolean> {
+  const { sendConfirmed = true } = options;
   return await getDb().transaction(async (transaction) => {
     await transaction.execute(sql`select pg_advisory_xact_lock(hashtextextended(${userAddressLockKey(userId)}, 0))`);
     const [target] = await transaction.select({ id: users.id, emailIndex: users.emailIndex })
@@ -672,6 +742,18 @@ export async function persistSetupToken(
         "This account's address changed while the link was being sent, so that link will not work; send a new one",
         409,
       );
+    }
+
+    if (options.passwordChangedAt !== undefined) {
+      const [credential] = await transaction.select({ changedAt: localCredentials.passwordChangedAt })
+        .from(localCredentials).where(eq(localCredentials.userId, userId)).limit(1);
+      if (credential && credential.changedAt.getTime() !== options.passwordChangedAt?.getTime()) {
+        throw new AppError(
+          "password_changed",
+          "This account's password changed while the link was being sent, so that link will not work; send a new one if it is still needed",
+          409,
+        );
+      }
     }
 
     const supersededAt = new Date();
@@ -692,14 +774,7 @@ export async function persistSetupToken(
         .limit(1);
       if (live) return false;
     }
-    await transaction
-      .update(credentialSetupTokens)
-      .set({ expiresAt: supersededAt })
-      .where(and(
-        eq(credentialSetupTokens.userId, userId),
-        isNull(credentialSetupTokens.consumedAt),
-        gt(credentialSetupTokens.expiresAt, supersededAt),
-      ));
+    await retireLiveLinks(transaction, userId, supersededAt);
 
     await transaction.insert(credentialSetupTokens).values({
       userId,
@@ -707,17 +782,123 @@ export async function persistSetupToken(
       purpose: minted.purpose,
       expiresAt: minted.expiresAt,
       createdByUserId,
+      ...(sendConfirmed ? {} : { sendConfirmed }),
     });
-    await transaction.insert(auditLog).values({
-      householdId: null,
-      actorUserId: createdByUserId,
-      entityType: "user",
-      entityId: userId,
-      action: "setup_link_issued",
-      changes: { userId, purpose: minted.purpose },
-    });
+    if (sendConfirmed) await recordSetupLinkIssued(transaction, userId, minted.purpose, createdByUserId);
     return true;
   });
+}
+
+async function recordSetupLinkIssued(
+  executor: Executor,
+  userId: string,
+  purpose: CredentialSetupTokenPurpose,
+  actorUserId: string | null,
+): Promise<void> {
+  await executor.insert(auditLog).values({
+    householdId: null,
+    actorUserId,
+    entityType: "user",
+    entityId: userId,
+    action: "setup_link_issued",
+    changes: { userId, purpose },
+  });
+}
+
+/**
+ * Settles a `reset` link once its mail went, or may have (ADR-0055 §2). With
+ * `acceptedUntil` the mail server took the mail: the link is confirmed and
+ * lasts until then. With null nobody knows: it stays as it was written. Either
+ * way `setup_link_issued` is recorded in the same transaction.
+ *
+ * Only a link that is still live is settled, and only while the account holds
+ * the address the mail went to: a send that ends late must never bring a
+ * retired or spent link back. Both are decided by the one statement that
+ * writes, under the per-user lock. A new address, an administrator's link and
+ * using a link all take that same lock, so whichever of them came first is
+ * seen here. When the link is no longer live nothing at all is written.
+ */
+export async function settleResetToken(
+  userId: string,
+  tokenHash: string,
+  { acceptedUntil, sentToAddressIndex }: { acceptedUntil: Date | null; sentToAddressIndex: string | null },
+): Promise<"settled" | "address_changed" | "not_live"> {
+  return await getDb().transaction(async (transaction) => {
+    await transaction.execute(sql`select pg_advisory_xact_lock(hashtextextended(${userAddressLockKey(userId)}, 0))`);
+    const settled = await transaction
+      .update(credentialSetupTokens)
+      .set(acceptedUntil ? { sendConfirmed: true, expiresAt: acceptedUntil } : { sendConfirmed: false })
+      .where(and(
+        eq(credentialSetupTokens.tokenHash, tokenHash),
+        eq(credentialSetupTokens.userId, userId),
+        eq(credentialSetupTokens.purpose, "reset"),
+        isNull(credentialSetupTokens.consumedAt),
+        gt(credentialSetupTokens.expiresAt, new Date()),
+        sql`exists (
+          select 1 from users owner
+          where owner.id = ${userId} and owner.email_index is not distinct from ${sentToAddressIndex}
+        )`,
+      ))
+      .returning({ id: credentialSetupTokens.id });
+    if (settled.length > 0) {
+      await recordSetupLinkIssued(transaction, userId, "reset", null);
+      return "settled";
+    }
+    const [owner] = await transaction.select({ emailIndex: users.emailIndex })
+      .from(users).where(eq(users.id, userId)).limit(1);
+    return owner?.emailIndex === sentToAddressIndex ? "not_live" : "address_changed";
+  });
+}
+
+/**
+ * Deletes a `reset` link whose mail provably did not go (ADR-0055 §2), so that
+ * it holds nobody up. A confirmed link is never deleted.
+ */
+export async function discardUnsentResetToken(tokenHash: string): Promise<void> {
+  await getDb().delete(credentialSetupTokens).where(and(
+    eq(credentialSetupTokens.tokenHash, tokenHash),
+    eq(credentialSetupTokens.purpose, "reset"),
+    eq(credentialSetupTokens.sendConfirmed, false),
+  ));
+}
+
+/**
+ * How an account whose password is lost gets in again: the reset form on the
+ * sign-in page, a link from another administrator, or, for the primary
+ * administrator, to whom no other can send one, a link made on the server.
+ */
+export type WayBack = "sign_in_page" | "another_administrator" | "server";
+
+/**
+ * Which way back works for this account (ADR-0055 §7, §8), null when there is
+ * no such account. Both places that say who administers the instance are read
+ * directly, disabled or not. Owning a household is not administering it.
+ */
+export async function wayBackFor(
+  userId: string,
+  executor: ReturnType<typeof getDb> | Executor = getDb(),
+): Promise<WayBack | null> {
+  const [user] = await executor
+    .select({ isInstanceAdmin: users.isInstanceAdmin, primaryUserId: instanceAuthority.primaryUserId })
+    .from(users)
+    .leftJoin(instanceAuthority, eq(instanceAuthority.primaryUserId, users.id))
+    .where(eq(users.id, userId))
+    .limit(1);
+  if (!user) return null;
+  if (user.primaryUserId !== null) return "server";
+  return user.isInstanceAdmin ? "another_administrator" : "sign_in_page";
+}
+
+/**
+ * Whether this account may set a new password through a mailed reset link
+ * (ADR-0055 §7). An administrator may not: a mailbox alone must not be enough
+ * to take over the instance.
+ */
+export async function mayResetByMail(
+  userId: string,
+  executor: ReturnType<typeof getDb> | Executor = getDb(),
+): Promise<boolean> {
+  return await wayBackFor(userId, executor) === "sign_in_page";
 }
 
 /**
@@ -730,7 +911,7 @@ export async function persistSetupToken(
  */
 export async function issueSetupToken(
   userId: string,
-  purpose: CredentialSetupTokenPurpose,
+  purpose: IssuedSetupTokenPurpose,
   options: IssueSetupTokenOptions = {},
 ): Promise<{ token: string; expiresAt: Date }> {
   const minted = mintSetupToken(purpose, options.expiresInDays);
@@ -738,18 +919,26 @@ export async function issueSetupToken(
   return { token: minted.token, expiresAt: minted.expiresAt };
 }
 
-/** Sets `userId`'s password hash inside whatever transaction the caller holds. */
+/**
+ * Sets `userId`'s password hash inside whatever transaction the caller holds,
+ * under the per-user lock, and hands back the version it stamped.
+ *
+ * Each version of a row is at least a millisecond later than the one before,
+ * even in the same millisecond or after the clock stepped back. A `Date` drops
+ * the column's microseconds, so two closer ones could read as the same.
+ */
 async function writePasswordHash(
   executor: Executor,
   userId: string,
   passwordHash: string,
-): Promise<{ replaced: boolean }> {
+): Promise<{ replaced: boolean; credentialVersion: Date }> {
   const [existing] = await executor
-    .select({ userId: localCredentials.userId })
+    .select({ passwordChangedAt: localCredentials.passwordChangedAt })
     .from(localCredentials)
     .where(eq(localCredentials.userId, userId))
     .limit(1);
 
+  const credentialVersion = new Date(existing ? Math.max(Date.now(), existing.passwordChangedAt.getTime() + 1) : Date.now());
   if (existing) {
     await executor
       .update(localCredentials)
@@ -757,7 +946,7 @@ async function writePasswordHash(
         passwordHash,
         failedAttemptCount: 0,
         lockedUntil: null,
-        passwordChangedAt: new Date(),
+        passwordChangedAt: credentialVersion,
         /* A saved password is the only thing that clears the mark a refused
            sign-in left (#1881), and it does so in this same statement: setup
            and recovery links, a signed-in change and the forced step alike. */
@@ -766,10 +955,10 @@ async function writePasswordHash(
       })
       .where(eq(localCredentials.userId, userId));
   } else {
-    await executor.insert(localCredentials).values({ userId, passwordHash });
+    await executor.insert(localCredentials).values({ userId, passwordHash, passwordChangedAt: credentialVersion });
   }
 
-  return { replaced: Boolean(existing) };
+  return { replaced: Boolean(existing), credentialVersion };
 }
 
 export interface PasswordChangeOutcome {
@@ -777,6 +966,25 @@ export interface PasswordChangeOutcome {
   replaced: boolean;
   /** Only non-zero when `replaced` is true (ADR-0023 §7). */
   sessionsRevoked: number;
+  /** The version this save stored, for the session minted after it. */
+  credentialVersion: Date;
+}
+
+/**
+ * Ends every sign-in approval of an account that has not lapsed (#1898): each
+ * was asked for a password that is being replaced or removed. They are expired
+ * the way an approval lapses by time, so a late Approve is the existing
+ * "expired" answer and the waiting tab polls "unknown". Rows are kept, as
+ * expired ones already are, until the retention sweep.
+ *
+ * Spent ones too: a session that then fails to be made undoes the spend, and
+ * must find the approval ended. The caller holds `userAddressLockKey(userId)`.
+ */
+async function endSignInApprovals(executor: Executor, userId: string, now: Date): Promise<void> {
+  await executor
+    .update(signInApprovals)
+    .set({ expiresAt: now })
+    .where(and(eq(signInApprovals.userId, userId), gt(signInApprovals.expiresAt, now)));
 }
 
 /**
@@ -795,26 +1003,19 @@ async function applyPasswordChange(
   passwordHash: string,
   actorUserId: string,
 ): Promise<PasswordChangeOutcome> {
-  const { replaced } = await writePasswordHash(executor, userId, passwordHash);
+  const { replaced, credentialVersion } = await writePasswordHash(executor, userId, passwordHash);
+  const now = new Date();
+  /* A first password too: a link sent before it could replace it (ADR-0055
+     section 5). The link that brought this password is already consumed. */
+  await retireLiveLinks(executor, userId, now);
   let sessionsRevoked = 0;
   if (replaced) {
     const removed = await executor.delete(sessions).where(eq(sessions.userId, userId)).returning({ id: sessions.id });
     sessionsRevoked = removed.length;
-    /* #1898: sign-in approvals still waiting (or approved but not yet
-       collected) were asked for the OLD password; expire them in this same
-       transaction, the way an approval lapses by time, so a late Approve is
-       the existing "expired" answer and the waiting tab polls "unknown".
-       Rows are kept, as expired ones already are, until the retention sweep. */
-    const now = new Date();
-    await executor
-      .update(signInApprovals)
-      .set({ expiresAt: now })
-      .where(and(
-        eq(signInApprovals.userId, userId),
-        isNull(signInApprovals.consumedAt),
-        gt(signInApprovals.expiresAt, now),
-      ));
   }
+  /* A first password too: an approval may have been asked for a password
+     that was removed before this one was saved. */
+  await endSignInApprovals(executor, userId, now);
   await executor.insert(auditLog).values({
     householdId: null,
     actorUserId,
@@ -823,7 +1024,7 @@ async function applyPasswordChange(
     action: replaced ? "password_changed" : "password_set",
     changes: replaced ? { sessionsRevoked } : {},
   });
-  return { replaced, sessionsRevoked };
+  return { replaced, sessionsRevoked, credentialVersion };
 }
 
 /**
@@ -832,9 +1033,23 @@ async function applyPasswordChange(
  * responsible for the recent-authentication challenge before calling this —
  * see the `currentPassword` check in `src/server/http/routes/auth/local/password.ts`
  * — and, when `replaced` comes back true, for re-issuing its own session.
+ *
+ * `credentialVersion` is the version that challenge confirmed. Given, a
+ * password saved since then is not overwritten: `CredentialSupersededError`,
+ * and nothing is written or revoked.
  */
-export async function setPassword(userId: string, passwordHash: string, actorUserId: string): Promise<PasswordChangeOutcome> {
-  return getDb().transaction((transaction) => applyPasswordChange(transaction, userId, passwordHash, actorUserId));
+export async function setPassword(
+  userId: string,
+  passwordHash: string,
+  actorUserId: string,
+  options: { credentialVersion?: Date } = {},
+): Promise<PasswordChangeOutcome> {
+  return getDb().transaction(async (transaction) => {
+    /* Before any of the account's rows, as `userAddressLockKey` states (#2151). */
+    await transaction.execute(sql`select pg_advisory_xact_lock(hashtextextended(${userAddressLockKey(userId)}, 0))`);
+    if (options.credentialVersion) await assertCredentialCurrent(transaction, userId, options.credentialVersion);
+    return applyPasswordChange(transaction, userId, passwordHash, actorUserId);
+  });
 }
 
 /** True when `userId` already has a password to challenge for recent authentication (ADR-0023 §5). */
@@ -911,27 +1126,73 @@ export async function assertNotRefusedPassword(userId: string, password: string)
   }
 }
 
-/** The one answer for a setup or recovery token that is unknown, spent or expired. */
+/** The one answer for a link that cannot be used, whatever the reason. */
 function setupTokenInvalid(): AuthError {
   return new AuthError("setup_token_invalid", "This setup link is no longer valid", 400);
 }
 
 /**
- * Whose account an open setup or recovery token names. One that is unknown,
- * spent or expired is refused here, before the setup route hashes anything,
- * so only somebody holding a live link reaches the gate's proven lane. A pure
+ * What decides whether a link can be used. The account's own state is read as
+ * subqueries, so a row lock on the token does not lock the account's row. The
+ * names are written out: drizzle leaves a column unqualified in a one-table
+ * select, where `user_id` would be the subquery's own.
+ */
+const setupTokenState = {
+  userId: credentialSetupTokens.userId,
+  purpose: credentialSetupTokens.purpose,
+  expiresAt: credentialSetupTokens.expiresAt,
+  consumedAt: credentialSetupTokens.consumedAt,
+  accountDisabled: sql<boolean>`exists (
+    select 1 from users owner
+    where owner.id = credential_setup_tokens.user_id and owner.disabled_at is not null
+  )`,
+  hasPassword: sql<boolean>`exists (
+    select 1 from local_credentials password
+    where password.user_id = credential_setup_tokens.user_id
+  )`,
+};
+
+/**
+ * Refuses a link that is unknown, spent or expired, or whose account is
+ * disabled, and a `reset` whose account has no password left to replace
+ * (ADR-0055 §5): one answer for all of them.
+ */
+function assertSetupTokenUsable<Row extends {
+  purpose: string;
+  expiresAt: Date;
+  consumedAt: Date | null;
+  accountDisabled: boolean;
+  hasPassword: boolean;
+}>(row: Row | undefined): asserts row is Row {
+  if (!row || row.consumedAt || row.expiresAt.getTime() <= Date.now()) throw setupTokenInvalid();
+  if (row.accountDisabled) throw setupTokenInvalid();
+  if (row.purpose === "reset" && !row.hasPassword) throw setupTokenInvalid();
+}
+
+/** Refuses a `reset` link of somebody who is an administrator by now, as any dead link (ADR-0055 §5, §7). */
+async function assertResetAllowed(
+  row: { userId: string; purpose: string },
+  executor: ReturnType<typeof getDb> | Executor,
+): Promise<void> {
+  if (row.purpose === "reset" && !await mayResetByMail(row.userId, executor)) throw setupTokenInvalid();
+}
+
+/**
+ * Whose account a usable link names. One that cannot be used is refused here,
+ * before the setup route hashes anything, so only somebody holding a live link reaches the gate's proven lane. A pure
  * read, so the route can also hold a new password to the refused-password rule
  * before it spends anything; `consumeSetupToken` still decides the token under
- * its own row lock.
+ * its own locks.
  */
 export async function setupTokenOwner(token: string): Promise<string> {
   if (token.length === 0) throw setupTokenInvalid();
   const [row] = await getDb()
-    .select({ userId: credentialSetupTokens.userId, expiresAt: credentialSetupTokens.expiresAt, consumedAt: credentialSetupTokens.consumedAt })
+    .select(setupTokenState)
     .from(credentialSetupTokens)
     .where(eq(credentialSetupTokens.tokenHash, setupTokenDigest(token)))
     .limit(1);
-  if (!row || row.consumedAt || row.expiresAt.getTime() <= Date.now()) throw setupTokenInvalid();
+  assertSetupTokenUsable(row);
+  await assertResetAllowed(row, getDb());
   return row.userId;
 }
 
@@ -961,6 +1222,8 @@ export async function completePasswordRenewal(
 ): Promise<PasswordChangeOutcome> {
   const lapsed = () => new AuthError("password_change_lapsed", "This sign-in has lapsed; sign in again", 400);
   return getDb().transaction(async (transaction) => {
+    /* Before any of the account's rows, as `userAddressLockKey` states (#2151). */
+    await transaction.execute(sql`select pg_advisory_xact_lock(hashtextextended(${userAddressLockKey(userId)}, 0))`);
     const [row] = await transaction
       .select({
         requiredAt: localCredentials.passwordChangeRequiredAt,
@@ -987,36 +1250,49 @@ export interface ConsumedSetupToken extends PasswordChangeOutcome {
 }
 
 /**
- * Spends a setup or recovery token: verified, locked and consumed, and the
- * password set, in one transaction — `SELECT ... FOR UPDATE` on the token row
+ * Spends a setup, recovery or reset token: verified, locked and consumed, and
+ * the password set, in one transaction — `SELECT ... FOR UPDATE` on the token row
  * serialises two concurrent redemptions rather than racing them, so the
  * loser sees the row already consumed instead of setting a password nobody
- * will use. An unknown, already-consumed or expired token is the one
+ * will use. A link that cannot be used (`assertSetupTokenUsable`,
+ * `assertResetAllowed`) is the one
  * generic `setup_token_invalid`, exactly as an unrecognised invitation link
- * answers one generic state. The actor of the resulting `password_set` /
- * `password_changed` record is the token's own owner: whoever redeemed it is
+ * answers one generic state, and a refusal writes nothing.
+ *
+ * The account-lifecycle lock comes first, before the token's row: disabling
+ * an account and removing its password take the same lock, so neither can land
+ * between the check here and the new password's commit. The per-user lock is
+ * second, as `userAddressLockKey` states (#2151).
+ *
+ * The actor of the resulting `password_set` / `password_changed` record is
+ * the token's own owner: whoever redeemed it is
  * choosing their own password, administrator-issued link or not.
  */
 export async function consumeSetupToken(token: string, passwordHash: string): Promise<ConsumedSetupToken> {
   const tokenHash = setupTokenDigest(token);
 
   return getDb().transaction(async (transaction) => {
+    await transaction.execute(sql`select pg_advisory_xact_lock(hashtextextended(${ACCOUNT_LIFECYCLE_LOCK_KEY}, 0))`);
+    /* Whose link it is, read without a lock because it never changes, so the
+       account's lock can be taken before the row's. The link itself is read
+       and judged below, under all three. */
+    const [owner] = await transaction
+      .select({ userId: credentialSetupTokens.userId })
+      .from(credentialSetupTokens)
+      .where(eq(credentialSetupTokens.tokenHash, tokenHash))
+      .limit(1);
+    if (owner) {
+      await transaction.execute(sql`select pg_advisory_xact_lock(hashtextextended(${userAddressLockKey(owner.userId)}, 0))`);
+    }
     const [row] = await transaction
-      .select({
-        id: credentialSetupTokens.id,
-        userId: credentialSetupTokens.userId,
-        purpose: credentialSetupTokens.purpose,
-        expiresAt: credentialSetupTokens.expiresAt,
-        consumedAt: credentialSetupTokens.consumedAt,
-      })
+      .select({ id: credentialSetupTokens.id, ...setupTokenState })
       .from(credentialSetupTokens)
       .where(eq(credentialSetupTokens.tokenHash, tokenHash))
       .for("update")
       .limit(1);
 
-    if (!row || row.consumedAt || row.expiresAt.getTime() <= Date.now()) {
-      throw setupTokenInvalid();
-    }
+    assertSetupTokenUsable(row);
+    await assertResetAllowed(row, transaction);
 
     await transaction
       .update(credentialSetupTokens)
@@ -1041,9 +1317,9 @@ export async function consumeSetupToken(token: string, passwordHash: string): Pr
  * each of them is a way somebody could otherwise be locked out or let in:
  *
  *  - **A link binds to the session's user, never to a request parameter.**
- *    `linkIdentity` is called by the callback with the user id that was sealed
- *    into the transaction by the route that checked the session and
- *    re-challenged the person. Nothing a browser writes reaches it.
+ *    `linkIdentity` is called by the callback with the user id and session id
+ *    that were sealed into the transaction by the route that checked the
+ *    session and re-challenged the person. Nothing a browser writes reaches it.
  *  - **A provider account belongs to one Orbit account.** The unique index on
  *    `(issuer, subject)` is the authority; `link_exists` is that index
  *    speaking, and an identity is never moved from one user to another.
@@ -1061,6 +1337,8 @@ export interface LinkedIdentity {
   issuer: string;
   linkedAt: Date;
   lastLoginAt: Date;
+  /** At the provider the instance uses now, so it signs its owner in. */
+  current: boolean;
 }
 
 /** The caller's own sign-in methods (ADR-0023 §6). */
@@ -1124,14 +1402,20 @@ export async function listMethods(userId: string): Promise<SignInMethods> {
     .from(externalIdentities)
     .where(eq(externalIdentities.userId, userId))
     .orderBy(asc(externalIdentities.createdAt));
+  const issuer = usableIssuer();
 
   /* The subject is deliberately absent: it is the provider's opaque
      identifier for the person, it is of no use on the screen, and the issuer
      plus the dates are what a reader needs to recognise the account. */
   return {
     local: { set: Boolean(credential), changedAt: credential?.changedAt ?? null },
-    oidc: identities,
+    oidc: identities.map((identity) => ({ ...identity, current: identity.issuer === issuer })),
   };
+}
+
+/** The callback's own answer for a transaction that can no longer be used. */
+function linkTransactionInvalid(): AuthError {
+  return new AuthError("invalid_state", "The sign-in transaction is invalid or has expired", 400);
 }
 
 /**
@@ -1143,13 +1427,35 @@ export async function listMethods(userId: string): Promise<SignInMethods> {
  * the sealed transaction IS the carried authorisation, and it is the only
  * thing that says which account the returning identity belongs to.
  *
+ * The session that began the link must still be live. One ended since, by a
+ * password change, a sign-out or a revocation, links nothing.
+ *
  * An identity that already has a row is refused rather than moved or
  * duplicated — including one already on this same account, where the link
  * being asked for simply already exists.
  */
-export async function linkIdentity(userId: string, identity: VerifiedIdentity): Promise<{ identityId: string }> {
+export async function linkIdentity(
+  userId: string,
+  identity: VerifiedIdentity,
+  options: { sessionId: string },
+): Promise<{ identityId: string }> {
+  if (!options.sessionId) throw linkTransactionInvalid();
   return getDb().transaction(async (transaction) => {
     await transaction.execute(sql`select pg_advisory_xact_lock(hashtextextended(${ACCOUNT_LIFECYCLE_LOCK_KEY}, 0))`);
+    /* The lock a password save takes, so one under way has ended the session
+       before it is read here. */
+    await transaction.execute(sql`select pg_advisory_xact_lock(hashtextextended(${userAddressLockKey(userId)}, 0))`);
+
+    const [began] = await transaction
+      .select({ id: sessions.id })
+      .from(sessions)
+      .where(and(
+        eq(sessions.id, options.sessionId),
+        eq(sessions.userId, userId),
+        gt(sessions.expiresAt, new Date()),
+      ))
+      .limit(1);
+    if (!began) throw linkTransactionInvalid();
 
     const [existing] = await transaction
       .select({ id: externalIdentities.id })
@@ -1209,6 +1515,8 @@ export async function unlinkLocal(
 
   return getDb().transaction(async (transaction) => {
     await transaction.execute(sql`select pg_advisory_xact_lock(hashtextextended(${ACCOUNT_LIFECYCLE_LOCK_KEY}, 0))`);
+    /* Second, and before any of the account's rows (`userAddressLockKey`). */
+    await transaction.execute(sql`select pg_advisory_xact_lock(hashtextextended(${userAddressLockKey(userId)}, 0))`);
 
     const [credential] = await transaction
       .select({ userId: localCredentials.userId })
@@ -1224,6 +1532,7 @@ export async function unlinkLocal(
     if (!identities.some((identity) => identity.issuer === issuer)) throw lastMethod();
 
     await transaction.delete(localCredentials).where(eq(localCredentials.userId, userId));
+    await endSignInApprovals(transaction, userId, new Date());
     await transaction.insert(auditLog).values({
       householdId: null,
       actorUserId: userId,
@@ -1532,9 +1841,14 @@ async function commitProviderLinkRemoval(
   return { ...counts, recipients };
 }
 
-/** The bounded word for a member whose send threw rather than answered. */
+/**
+ * The bounded word for a member whose send threw rather than answered. A
+ * member disabled since the pre-flight is refused by `sendSetupLink`, and
+ * ends as one disabled before it does.
+ */
 function failureReason(error: unknown): string {
   const code = (error as { code?: unknown } | null)?.code;
+  if (code === "account_disabled") return "member_disabled";
   return typeof code === "string" && /^[a-z_]+$/u.test(code) ? code : "unknown";
 }
 
@@ -1549,8 +1863,8 @@ function failureReason(error: unknown): string {
  *
  * A member is stranded when the removal leaves them no password and no
  * usable identity, and is not disabled: a disabled member's links go and they
- * are recorded as `member_disabled`, but nobody is mailed and nothing waits
- * on them. An identity is usable only while provider sign-in is on and only
+ * are recorded as `member_disabled`, also when they are disabled between the
+ * pre-flight and their mail, but nobody is mailed and nothing waits on them. An identity is usable only while provider sign-in is on and only
  * at the configured issuer; an identity at any other issuer, or any identity
  * while `ORBIT_AUTH_OIDC` is false, does not count.
  *

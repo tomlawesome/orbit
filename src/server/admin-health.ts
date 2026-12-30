@@ -4,6 +4,7 @@ import { getImapIngestionConfig, getImapIngestionWorkerHealth } from "@/server/m
 import { getDocumentConfig } from "@/server/documents/config";
 import { parseClamAvSignatureDate, readClamAvVersion } from "@/server/documents/scanner";
 import { getTikaHealth } from "@/server/documents/tika";
+import { addressLimitsHealth, type AddressLimitsHealth } from "@/server/http/address-limits";
 
 /**
  * The real answer to "what services is this instance running" (#1000),
@@ -78,6 +79,8 @@ export interface AdministratorServiceHealth {
 export interface AdministratorHealth {
   build: AdministratorBuildInfo;
   services: AdministratorServiceHealth[];
+  /** The limits on wrong passwords by visitor address (ADR-0054 section 7). */
+  addressLimits: AddressLimitsHealth;
 }
 
 /** `process.env.ORBIT_VERSION`/`ORBIT_CHANNEL`/`ORBIT_REVISION`, each null when unset or empty. */
@@ -189,6 +192,9 @@ async function probeDocumentParser(checkedAt: string): Promise<AdministratorServ
  */
 export async function getAdministratorHealth(): Promise<AdministratorHealth> {
   const checkedAt = new Date().toISOString();
+  /* Read before the probes are waited for: the administrator's own request has
+     just been noted, and one that arrives meanwhile must not answer for it. */
+  const addressLimits = addressLimitsHealth();
   try {
     const [database, mailboxIngestion, virusScanner, documentParser] = await Promise.all([
       probeDatabase(checkedAt),
@@ -199,6 +205,7 @@ export async function getAdministratorHealth(): Promise<AdministratorHealth> {
     return {
       build: readBuildInfo(),
       services: [database, probeNotificationWorker(checkedAt), mailboxIngestion, virusScanner, documentParser],
+      addressLimits,
     };
   } catch {
     // Belt and braces: every probe above already catches its own failure, so
@@ -213,6 +220,7 @@ export async function getAdministratorHealth(): Promise<AdministratorHealth> {
         down("virus-scanner"),
         down("document-parser"),
       ],
+      addressLimits,
     };
   }
 }

@@ -435,7 +435,8 @@ describe("a forged record", () => {
 
     const { verdict, rest } = (await gate(api)).get(MAIL.id);
     if (verdict === "skip") expect(rest).toEqual([keyFor(MAIL), String(jobOf(MAIL)), String(PIPELINE), head(), jobUrl(jobOf(MAIL)), DOCKER]);
-    expect(written()).not.toMatch(/666|6\.6\.6|e{40}/u);
+    // As whole words: a key is a hash, new on each run, and may hold 666 by chance.
+    expect(written()).not.toMatch(/\b(?:666|6\.6\.6|e{40}|forged)\b/u);
   });
 });
 

@@ -24,8 +24,9 @@ const mocks = vi.hoisted(() => {
     password: ["hashNewPassword"],
     logout: ["providerLogoutFor"],
     credentials: ["verifyCredential", "assertNotRefusedPassword", "completePasswordRenewal", "consumeSetupToken", "setupTokenOwner", "createLocalUser",
-      "listMethods", "unlinkLocal", "unlinkIdentity", "hasLocalCredential", "setPassword", "hasAnyLocalCredential", "linkIdentity"],
+      "listMethods", "unlinkLocal", "unlinkIdentity", "hasLocalCredential", "setPassword", "hasAnyLocalCredential", "linkIdentity", "recordSupersededSignIn"],
     approvals: ["secondFactorConfigured", "startSignInApproval", "decideSignInApproval", "collectSignInApproval", "resendSignInApproval", "readDeniedSignInNotice"],
+    mail: ["outgoingMailReady"],
     maintenance: ["assertOutsideMaintenance"],
     boot: ["getBootPhase"],
     contact: ["readPublicContactAddress"],
@@ -48,6 +49,7 @@ vi.mock("orbit/lib/auth/password", async (original) => ({ ...(await original()),
 vi.mock("orbit/lib/auth/provider-logout", async (original) => ({ ...(await original()), ...mocks.groups.logout }));
 vi.mock("orbit/server/local-credentials", async (original) => ({ ...(await original()), ...mocks.groups.credentials }));
 vi.mock("orbit/server/sign-in-approvals", async (original) => ({ ...(await original()), ...mocks.groups.approvals }));
+vi.mock("orbit/server/invitations/send", async (original) => ({ ...(await original()), ...mocks.groups.mail }));
 vi.mock("orbit/server/maintenance", async (original) => ({ ...(await original()), ...mocks.groups.maintenance }));
 vi.mock("orbit/server/boot", async (original) => ({ ...(await original()), ...mocks.groups.boot }));
 vi.mock("orbit/server/instance-contact", async (original) => ({ ...(await original()), ...mocks.groups.contact }));
@@ -74,16 +76,19 @@ const TOKEN = "this-browsers-own-session";
 const EXPIRES = new Date("2030-01-01T00:10:00.000Z");
 const RESEND = new Date("2030-01-01T00:01:00.000Z");
 const REFUSED = new Date("2026-11-17T09:00:00.000Z");
+/** The credential versions a password check and a save hand out. */
+const VERSION = new Date("2026-12-01T10:00:00.000Z");
+const SAVED_VERSION = new Date("2026-12-01T10:05:00.000Z");
 
 const SESSION = "__Host-orbit-session";
 const PENDING = "__Host-orbit-pending";
 const HOLD = "__Host-orbit-password-change";
-const TRANSACTION = "__Secure-orbit-oidc";
-const CLAIM = "__Secure-orbit-claim";
+const TRANSACTION = "__Host-orbit-oidc";
+const CLAIM = "__Host-orbit-claim";
 const NEW_SESSION_LINE = `${SESSION}=new-session; Max-Age=3600; Path=/; HttpOnly; Secure; Priority=High; SameSite=Lax`;
 const NO_SESSION_LINE = `${SESSION}=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Lax`;
 const NO_PENDING_LINE = `${PENDING}=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Lax`;
-const NO_TRANSACTION_LINE = `${TRANSACTION}=; Max-Age=0; Path=/api/auth/callback; HttpOnly; Secure; SameSite=Lax`;
+const NO_TRANSACTION_LINE = `${TRANSACTION}=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Lax`;
 const NO_CLAIM_LINE = `${CLAIM}=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Lax`;
 
 let router;
@@ -123,9 +128,10 @@ beforeEach(() => {
   mocks.completeAuthorization.mockResolvedValue({ identity: { subject: "sub" }, idToken: "id-token" });
   mocks.provisionIdentity.mockResolvedValue({ id: "u1", disabledAt: null });
   mocks.hashNewPassword.mockResolvedValue("a hash");
-  mocks.verifyCredential.mockResolvedValue({ outcome: "verified", userId: "u1" });
+  mocks.verifyCredential.mockResolvedValue({ outcome: "verified", userId: "u1", credentialVersion: VERSION });
   mocks.secondFactorConfigured.mockResolvedValue(true);
   mocks.startSignInApproval.mockResolvedValue({ claim: "the-claim", expiresAt: EXPIRES, canResendAt: RESEND, limited: false });
+  mocks.completePasswordRenewal.mockResolvedValue({ replaced: true, sessionsRevoked: 0, credentialVersion: SAVED_VERSION });
   mocks.setupTokenOwner.mockResolvedValue("u1");
   mocks.consumeSetupToken.mockResolvedValue({ userId: "u1" });
   mocks.createLocalUser.mockResolvedValue({ id: "u1" });
@@ -133,6 +139,8 @@ beforeEach(() => {
   mocks.collectSignInApproval.mockResolvedValue({ state: "waiting" });
   mocks.resendSignInApproval.mockResolvedValue({ state: "unknown" });
   mocks.hasAnyLocalCredential.mockResolvedValue(true);
+  // Mail is not set up here, so the reset link is not offered even though a password account exists.
+  mocks.outgoingMailReady.mockResolvedValue(false);
   mocks.readPublicContactAddress.mockResolvedValue(null);
   mocks.getBootPhase.mockReturnValue("running");
 });
@@ -263,7 +271,7 @@ describe("the sign-in routes while the encryption key is unusable (#1405), throu
     expect(await locked.json()).toEqual({
       configured: true,
       claimed: true,
-      methods: { local: true, oidc: true, localAccounts: true, secondFactor: true },
+      methods: { local: true, oidc: true, localAccounts: true, secondFactor: true, passwordReset: false },
       phase: "running",
       encryptionKey: "unusable",
       contactAddress: null,
@@ -346,6 +354,23 @@ describe("cookies already written when a sign-in fails, through the router (#132
       expect(response.headers.getSetCookie()).toEqual([NO_TRANSACTION_LINE]);
     });
 
+    it("a sealed transaction under the name it had before it was host-bound is not read: the incomplete-response screen, no session (#2151 API-R5)", async () => {
+      const sealed = await crypto.sealLoginTransaction(TRANSACTION_FIELDS, CONFIG);
+      const response = await send("/api/auth/callback?code=the-code&state=the-state", { cookies: { "__Secure-orbit-oidc": sealed } });
+      expectErrorScreen(response, "invalid_request");
+      expect(response.headers.getSetCookie()).toEqual([NO_TRANSACTION_LINE]);
+      expect(mocks.completeAuthorization).not.toHaveBeenCalled();
+      expect(mocks.createSession).not.toHaveBeenCalled();
+    });
+
+    it("a bootstrap claim carried under the name its cookie had before it was host-bound is refused (#2151 API-R5)", async () => {
+      mocks.isClaimed.mockResolvedValue(false);
+      const response = await post("/api/auth/bootstrap/local", { email: "ned@harlow.example", displayName: "Ned", password: PASSWORD }, { cookies: { "__Secure-orbit-claim": await seals.sealClaimProof(CONFIG) } });
+      expect(response.status).toBeGreaterThanOrEqual(400);
+      expect(mocks.createLocalUser).not.toHaveBeenCalled();
+      expect(mocks.createSession).not.toHaveBeenCalled();
+    });
+
     it("an old session that cannot be deleted: the new one was made, and is not handed out", async () => {
       mocks.deleteSessionToken.mockRejectedValue(new Error("the database went away"));
       const response = await comeBack({}, { [SESSION]: TOKEN });
@@ -358,7 +383,7 @@ describe("cookies already written when a sign-in fails, through the router (#132
       ["the provider cannot be reached", () => mocks.discoverProvider.mockRejectedValue(new errors.AuthError("discovery_failed", "no answer", 502)), {}, "discovery_failed"],
       ["the account is disabled", () => mocks.provisionIdentity.mockResolvedValue({ id: "u1", disabledAt: REFUSED }), {}, "account_disabled"],
       ["a step-up is refused", () => mocks.completeStepUp.mockRejectedValue(new errors.AuthError("step_up_failed", "too old", 401)), { stepUpSessionId: "s1", intent: "archive_export" }, "step_up_failed"],
-      ["the identity is somebody else's", () => mocks.linkIdentity.mockRejectedValue(new errors.AuthError("link_exists", "taken", 409)), { linkUserId: "u1" }, "link_exists"],
+      ["the identity is somebody else's", () => mocks.linkIdentity.mockRejectedValue(new errors.AuthError("link_exists", "taken", 409)), { linkUserId: "u1", linkSessionId: "s1" }, "link_exists"],
     ])("%s: the transaction is cleared, and nothing else is written", async (_why, fail, more, code) => {
       fail();
       const response = await comeBack(more);
@@ -381,12 +406,12 @@ describe("cookies already written when a sign-in fails, through the router (#132
       ["the account was disabled meanwhile", () => new errors.AuthError("account_disabled", "disabled", 403), 401, "credentials_invalid"],
       ["the password was refused once", () => new errors.PasswordChangeRequiredError("u1", REFUSED), 403, "password_recovery_required"],
       ["the session cannot be made", () => new Error("the database went away"), 502, "provider_error"],
-    ])("with no second factor, %s: the old wait is still cleared, and no session is set", async (_why, error, status, code) => {
+    ])("with no second factor, %s: no session is set, and the old wait is left until a session exists", async (_why, error, status, code) => {
       mocks.secondFactorConfigured.mockResolvedValue(false);
       mocks.createSession.mockRejectedValue(error());
       const response = await logIn({ cookies: { [PENDING]: "an-old-claim", [SESSION]: TOKEN } });
       await expectError(response, status, code);
-      expect(response.headers.getSetCookie()).toEqual([NO_PENDING_LINE]);
+      expect(response.headers.getSetCookie()).toEqual([]);
       expect(mocks.deleteSessionToken).toHaveBeenCalledExactlyOnceWith(TOKEN);
     });
 
@@ -458,11 +483,106 @@ describe("the client's address an approval is judged on (#1033), through the rou
 
   it("is the one the shell passes, and never one a header claims", async () => {
     await expectWaiting(await logIn({ headers: { "user-agent": "a browser", "x-forwarded-for": "198.51.100.9" } }, { clientAddress: () => "203.0.113.5" }));
-    expect(mocks.startSignInApproval).toHaveBeenCalledExactlyOnceWith("u1", { userAgent: "a browser", clientAddress: "203.0.113.5" });
+    expect(mocks.startSignInApproval).toHaveBeenCalledExactlyOnceWith("u1", { userAgent: "a browser", clientAddress: "203.0.113.5" }, { credentialVersion: VERSION });
   });
 
   it("is null when the shell cannot say, and the sign-in goes on", async () => {
     await expectWaiting(await logIn({ headers: { "user-agent": "a browser" } }, { clientAddress: () => { throw new Error("no address"); } }));
-    expect(mocks.startSignInApproval).toHaveBeenCalledExactlyOnceWith("u1", { userAgent: "a browser", clientAddress: null });
+    expect(mocks.startSignInApproval).toHaveBeenCalledExactlyOnceWith("u1", { userAgent: "a browser", clientAddress: null }, { credentialVersion: VERSION });
+  });
+});
+
+describe("a password saved while a sign-in or a save was under way, through the router", () => {
+  /** The error the mint throws; a missing class fails the test that needs it, not the file. */
+  function superseded() {
+    expect(errors.CredentialSupersededError, "CredentialSupersededError is not exported from the auth errors").toBeTypeOf("function");
+    return new errors.CredentialSupersededError();
+  }
+  /** Everything a caller can see of an answer. */
+  async function shape(response) {
+    return { status: response.status, headers: [...response.headers].sort(), body: await response.text() };
+  }
+  const signedInRequest = (json) => post("/api/auth/local/password", json, {
+    headers: { "x-csrf-token": crypto.createCsrfToken(TOKEN, CONFIG.sessionSecret) },
+    cookies: { [SESSION]: TOKEN },
+  });
+
+  describe("POST /api/auth/local/login", () => {
+    it("a session refused for a password saved meanwhile answers as a wrong password and leaves the old wait and session cookies alone", async () => {
+      mocks.secondFactorConfigured.mockResolvedValue(false);
+      mocks.createSession.mockRejectedValue(superseded());
+      const response = await logIn({ cookies: { [PENDING]: "an-old-claim", [SESSION]: TOKEN } });
+      await expectError(response, 401, "credentials_invalid");
+      expect(response.headers.getSetCookie()).toEqual([]);
+    });
+  });
+
+  describe("POST /api/auth/local/setup", () => {
+    const consumed = { userId: "u1", purpose: "setup", replaced: false, sessionsRevoked: 0, credentialVersion: SAVED_VERSION };
+
+    it("the version the save returned goes to the session", async () => {
+      mocks.consumeSetupToken.mockResolvedValue(consumed);
+      expect((await setUp()).status).toBe(200);
+      expect(mocks.createSession).toHaveBeenCalledTimes(1);
+      expect(mocks.createSession.mock.calls[0][3]).toMatchObject({ credentialVersion: SAVED_VERSION });
+    });
+
+    it("a session refused for a password saved since answers setup_token_invalid and writes no cookie", async () => {
+      mocks.consumeSetupToken.mockResolvedValue(consumed);
+      mocks.createSession.mockRejectedValue(superseded());
+      const response = await setUp();
+      await expectError(response, 400, "setup_token_invalid");
+      expect(response.headers.getSetCookie()).toEqual([]);
+    });
+  });
+
+  describe("POST /api/auth/local/password", () => {
+    const outcome = { replaced: true, sessionsRevoked: 2, credentialVersion: SAVED_VERSION };
+    const receipt = { userId: "u1", intent: "password_change", method: "password", credentialVersion: VERSION };
+    const body = { password: PASSWORD, currentPassword: "the old password" };
+
+    beforeEach(() => {
+      mocks.hasLocalCredential.mockResolvedValue(true);
+      mocks.requireRecentAuthentication.mockResolvedValue(receipt);
+      mocks.assertNotRefusedPassword.mockResolvedValue(undefined);
+      mocks.setPassword.mockResolvedValue(outcome);
+    });
+
+    it("the version of the confirmation goes to the save", async () => {
+      expect((await signedInRequest(body)).status).toBe(200);
+      expect(mocks.setPassword).toHaveBeenCalledTimes(1);
+      expect(mocks.setPassword.mock.calls[0].slice(0, 3)).toEqual(["u1", "a hash", "u1"]);
+      expect(mocks.setPassword.mock.calls[0][3]).toMatchObject({ credentialVersion: VERSION });
+    });
+
+    it("a save refused because the password was replaced answers as a wrong current password does, with no cookie, and is counted once", async () => {
+      mocks.requireRecentAuthentication.mockRejectedValue(new errors.AuthError("recent_authentication_required", "Confirm it is you before making this change", 403));
+      const wrong = await shape(await signedInRequest(body));
+      mocks.requireRecentAuthentication.mockResolvedValue(receipt);
+      mocks.setPassword.mockRejectedValue(superseded());
+
+      const late = await signedInRequest(body);
+      const answer = await shape(late.clone());
+
+      expect(answer.status).toBe(403);
+      expect(answer).toEqual(wrong);
+      expect(late.headers.getSetCookie()).toEqual([]);
+      expect(mocks.recordSupersededSignIn).toHaveBeenCalledExactlyOnceWith("u1");
+      expect(mocks.createSession).not.toHaveBeenCalled();
+    });
+
+    it("the version the save returned goes to the new session", async () => {
+      expect((await signedInRequest(body)).status).toBe(200);
+      expect(mocks.createSession).toHaveBeenCalledTimes(1);
+      expect(mocks.createSession.mock.calls[0][3]).toMatchObject({ credentialVersion: SAVED_VERSION });
+    });
+
+    it("a new session refused for a password saved since still reports the change, and sets no cookie", async () => {
+      mocks.createSession.mockRejectedValue(superseded());
+      const response = await signedInRequest(body);
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ changed: true, sessionsRevoked: 2 });
+      expect(response.headers.getSetCookie()).toEqual([]);
+    });
   });
 });

@@ -1157,7 +1157,7 @@ export const DOOR_STATES = [
     await page.fill("#idpassword", "a fixture password");
     await page.fill("#idagain", "a fixture password");
     await page.click("#idbtn");
-    await page.waitForSelector(".note.after .quietline");
+    await page.waitForSelector("h1#cardask");
   } },
   { name: "/approve/<token>", slug: "approve", state: "open", reach: async (page) => {
     await throughRouter(page, "/approve/pocket-measure-placeholder-token", {

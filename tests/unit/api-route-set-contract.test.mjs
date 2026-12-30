@@ -122,9 +122,16 @@ const EXPECTED_ROUTES = [
   // Sets or changes the signed-in caller's own password (M7 slice 8, #911,
   // ADR-0023 §6-§7): a session route, guarded by `write()`.
   "/api/auth/local/password",
+  // Asks for a link to reset a forgotten password (#2172, ADR-0055): signed
+  // out by design, answers 202 for every input, called by the sign-in door.
+  "/api/auth/local/reset",
   // Spends a setup or recovery link and signs its owner in (M7 slice 8,
   // #911, ADR-0023 §3): signed out by design, called by `/setup/<token>`.
   "/api/auth/local/setup",
+  // #2172: whether a setup, recovery or reset link is still good, asked by
+  // `/setup/<token>`'s load before it draws a form. Signed out by design; it
+  // writes nothing.
+  "/api/auth/local/setup/view",
   "/api/auth/login",
   // The caller's own sign-in methods and their removal (M7, ADR-0023 §6).
   "/api/auth/methods",

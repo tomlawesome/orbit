@@ -59,13 +59,13 @@ export const POST = api(
     try {
       pending = await collectSignInApproval(
         claim,
-        (userId, recordMint) => createSession(
+        (userId, recordMint, credentialVersion) => createSession(
           userId,
           config,
           event.request.headers.get("user-agent"),
           /* The spend's record that it minted this session commits with the
              session itself (#1943 SEC-H1). */
-          { alsoInTransaction: recordMint },
+          { alsoInTransaction: recordMint, credentialVersion },
         ),
       );
     } catch (error) {

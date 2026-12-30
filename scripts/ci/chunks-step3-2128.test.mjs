@@ -194,11 +194,11 @@ describe("B. the chunk jobs in ci/chunks-jobs.yml (points 4 to 7)", () => {
     expect(pattern.exec(jobsCode)?.[0] ?? null).toBeNull();
   });
 
-  it("7: chunks:kit gets `tags: [light]` and nothing else", () => {
+  it("7: chunks:kit gets `tags: [orbit-build]` and nothing else (#1741)", () => {
     const kit = jobBlocksOf.get("chunks:kit");
     expect(kit, "chunks:kit").toBeDefined();
     expect(keysOf(kit)).toEqual(["tags"]);
-    expect(topValue(kit, "tags")?.replaceAll(/\s/gu, "")).toBe("[light]");
+    expect(topValue(kit, "tags")?.replaceAll(/\s/gu, "")).toBe("[orbit-build]");
   });
 
   it("7: guard: the file's own default still puts a job on the big runner", () => {
@@ -226,10 +226,17 @@ const verdictFor = (event, job) => {
 };
 
 describe("C. chunks:plan and chunks:run (points 11 to 14)", () => {
-  it("11: chunks:plan runs on the light runner", () => {
+  it("11: chunks:plan runs on the orbit-build runner, as classify does (#1741)", () => {
     const plan = ciBlocks.get("chunks:plan");
     expect(plan, "chunks:plan in .gitlab-ci.yml").toBeDefined();
-    expect(topValue(plan, "tags")?.replaceAll(/\s/gu, "")).toBe("[light]");
+    expect(topValue(plan, "tags")?.replaceAll(/\s/gu, "")).toBe("[orbit-build]");
+  });
+
+  it("11: chunks:plan changes only its tag: it sets stage, tags and rules, and the rules are *chunks_rules (#1741)", () => {
+    const plan = ciBlocks.get("chunks:plan");
+    expect(keysOf(plan)).toEqual(["stage", "tags", "rules"]);
+    expect(topValue(plan, "stage")).toBe("classify");
+    expect(topValue(plan, "rules")).toBe("*chunks_rules");
   });
 
   // Amended: by stage, so that on a promotion nothing long starts before release_readiness has passed (#1860).

@@ -6,6 +6,7 @@ import { signInApprovals, signInApprovalSends } from "@/db/schema";
 import { createLocalUserAndSendSetupLink } from "@/server/local-credentials/setup-mail";
 import type { SmtpNotification } from "@/server/notification-worker";
 import { resendSignInApproval, startSignInApproval } from "@/server/sign-in-approvals";
+import { credentialVersionOf, storePassword } from "./support/auth";
 import { cleanupIntegrationEnvironment, createIntegrationFixture, type IntegrationFixture } from "./support/fixtures";
 
 /**
@@ -41,6 +42,7 @@ async function account(): Promise<string> {
     { email: `acct-${crypto.randomUUID()}@example.invalid`, displayName: "Accounting Person" },
     { mailer: { async sendEmail() {} } },
   );
+  await storePassword(created.user.id);
   return created.user.id;
 }
 
@@ -85,7 +87,7 @@ describe("#1915 A-F1: a slot is given back when no mail was handed to the mailer
     neverCalled.calls = 0;
     vi.stubEnv("APP_URL", "");
 
-    const result = await startSignInApproval(userId, FACTS, { mailer: neverCalled });
+    const result = await startSignInApproval(userId, FACTS, { credentialVersion: await credentialVersionOf(userId), mailer: neverCalled });
 
     expect(result).toMatchObject({ limited: false, sendError: "unknown" });
     expect(neverCalled.calls).toBe(0);
@@ -96,7 +98,7 @@ describe("#1915 A-F1: a slot is given back when no mail was handed to the mailer
     const userId = await account();
     vi.stubEnv("APP_URL", "");
     for (let attempt = 0; attempt < 7; attempt += 1) {
-      const result = await startSignInApproval(userId, FACTS, { mailer: neverCalled });
+      const result = await startSignInApproval(userId, FACTS, { credentialVersion: await credentialVersionOf(userId), mailer: neverCalled });
       expect(result, `attempt ${attempt}`).toMatchObject({ limited: false, sendError: "unknown" });
     }
     expect(await sendsInTheHour(userId)).toBe(0);
@@ -117,7 +119,7 @@ describe("#1915 A-F1: a slot is given back when no mail was handed to the mailer
 describe("#1915 A-F1: a slot stays counted when the outcome is unknown (never undercount)", () => {
   it("open: a mail handed to SMTP whose reply is lost keeps its slot", async () => {
     const userId = await account();
-    const result = await startSignInApproval(userId, FACTS, { mailer: timingOut });
+    const result = await startSignInApproval(userId, FACTS, { credentialVersion: await credentialVersionOf(userId), mailer: timingOut });
     expect(result).toMatchObject({ limited: false });
     expect(result.sendError).not.toBeNull();
     expect(await sendsInTheHour(userId)).toBe(1);

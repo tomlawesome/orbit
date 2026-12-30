@@ -27,6 +27,8 @@ export interface MinimalRequestEvent {
   cookies: CookieSink;
   params: Record<string, string>;
   url: URL;
+  /** No proxy is named here, so nothing is counted by address (#2173). */
+  addressLimitKey: () => null;
 }
 
 /**
@@ -141,7 +143,7 @@ export function createRequestEvent(call: RouteCall): { event: MinimalRequestEven
   } as RequestInit);
   const jar = createCookieJar(request.headers.get("cookie"));
   return {
-    event: { request, cookies: jar.cookies, params: call.params ?? {}, url: new URL(call.url) },
+    event: { request, cookies: jar.cookies, params: call.params ?? {}, url: new URL(call.url), addressLimitKey: () => null },
     applyTo: jar.applyTo,
   };
 }

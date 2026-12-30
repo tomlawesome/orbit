@@ -40,6 +40,8 @@ vi.mock("orbit/lib/env", () => ({ getAuthConfig: mocks.getAuthConfig }));
 vi.mock("orbit/server/sign-in-approvals", () => ({ collectSignInApproval: mocks.collectSignInApproval }));
 
 const config = { appUrl: "https://orbit.example" };
+/** What the spend hands the mint: the version of the password the approval proved. */
+const VERSION = new Date("2026-12-01T10:00:00.000Z");
 
 function event() {
   return {
@@ -72,7 +74,7 @@ describe("POST /api/auth/local/login/pending session minting (#1151 SR1-R7)", ()
       // collectSignInApproval does, so this proves the route hands it one
       // that actually mints a session rather than calling createSession
       // itself afterward.
-      const session = await mintSession("u1", recordMint);
+      const session = await mintSession("u1", recordMint, VERSION);
       return { state: "approved", userId: "u1", session };
     });
     mocks.createSession.mockResolvedValue({ token: "new-token", expiresAt: new Date() });
@@ -86,7 +88,7 @@ describe("POST /api/auth/local/login/pending session minting (#1151 SR1-R7)", ()
     expect(await response.json()).toEqual({ state: "approved", authenticated: true });
     expect(mocks.collectSignInApproval).toHaveBeenCalledWith("the-claim", expect.any(Function));
     /* The spend's record of the mint rides in the session's own transaction (#1943 SEC-H1). */
-    expect(mocks.createSession).toHaveBeenCalledWith("u1", config, "test", { alsoInTransaction: recordMint });
+    expect(mocks.createSession).toHaveBeenCalledWith("u1", config, "test", { alsoInTransaction: recordMint, credentialVersion: VERSION });
     expect(mocks.setSessionCookie).toHaveBeenCalledWith(expect.anything(), "new-token", config);
   });
 
@@ -113,5 +115,23 @@ describe("POST /api/auth/local/login/pending session minting (#1151 SR1-R7)", ()
     expect(response.status).toBeGreaterThanOrEqual(500);
     expect(mocks.createSession).toHaveBeenCalledTimes(1);
     expect(mocks.createSession).toHaveBeenCalledWith("u1", config, "test", { alsoInTransaction: recordMint });
+  });
+
+  it("hands the version the spend read to the session, and answers unknown when the approval says so", async () => {
+    mocks.collectSignInApproval.mockImplementation(async (_claim, mintSession) => {
+      await mintSession("u1", recordMint, VERSION);
+      return { state: "unknown" };
+    });
+    mocks.createSession.mockResolvedValue({ token: "new-token", expiresAt: new Date() });
+
+    const { POST } = await import(
+      "../../src/server/http/routes/auth/local/login/pending.ts"
+    );
+    const response = await POST(event());
+
+    expect(mocks.createSession).toHaveBeenCalledTimes(1);
+    expect(mocks.createSession.mock.calls[0][3]).toMatchObject({ alsoInTransaction: recordMint, credentialVersion: VERSION });
+    expect(await response.json()).toEqual({ state: "unknown" });
+    expect(mocks.setSessionCookie).not.toHaveBeenCalled();
   });
 });

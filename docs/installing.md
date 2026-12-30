@@ -77,6 +77,10 @@ says `frame-ancestors 'none'`. The three sign-in pages built ahead of time
 where `frame-ancestors` has no effect, so the `X-Frame-Options` header covers
 them. A proxy need not add either.
 
+A page opened from a setup or reset link also answers `Referrer-Policy:
+no-referrer`, so the browser never passes the link on to another address. If
+your proxy sets that header itself, let Orbit's stand on `/setup/`.
+
 ## What runs where
 
 Orbit runs as a few Docker containers on one machine. Your browser talks only

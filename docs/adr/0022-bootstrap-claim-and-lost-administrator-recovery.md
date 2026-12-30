@@ -108,7 +108,7 @@ unclaimed:
   beside the code (revised at build, 2026-09-09: the first draft said a
   persisted row keyed on the literal `bootstrap`, but migration 0038 has no
   table that can hold one, and a restart replaces the code the counter
-  guards, so a counter with the same lifetime loses nothing). Success mints a sealed cookie `__Secure-orbit-claim` (JWE,
+  guards, so a counter with the same lifetime loses nothing). Success mints a sealed cookie `__Host-orbit-claim` (JWE,
   audience `bootstrap-claim`, **5 minute** TTL). Failure is the generic
   `bootstrap_invalid`.
 - `GET /api/auth/login` (the OIDC start) requires that cookie and seals
@@ -267,3 +267,12 @@ always be claimed.
 The compare no longer goes through the verification gate either. The gate
 bounds the memory password hashing takes (ADR-0021 §4); a compare takes none,
 and waiting there could refuse the right code when many people sign in at once.
+
+## Amendment (2026-12-28): a named proxy is trusted
+
+"Trusted-local source", in the alternatives above, was turned down because
+Orbit trusts no `X-Forwarded-*` header, so every request behind a reverse proxy
+looks local. [ADR-0054](0054-address-limits-behind-a-named-proxy.md) adds
+`ORBIT_TRUSTED_PROXIES`. For a request whose peer is a proxy the operator
+named, Orbit now reads `X-Forwarded-For`; for every other peer it still reads
+nothing. The claim code is not limited by address (ADR-0054 section 5).
