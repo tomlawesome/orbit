@@ -1292,6 +1292,7 @@ timeout on this one case rather than a global raise.
 ## scripts/install.update-interrupts.test.mjs "install.sh: the bound on `compose up` (#1518) > ORBIT_INSTALLER_COMPOSE_UP_TIMEOUT_SECONDS=2: an update whose start never ends fails as a failed start, the start is stopped, and the update is rolled back"
 
 - 2026-12-12 · !1599 fix/2107-audit-h b756d8a99 · pipeline 7341 / fast 2/5 (job 87118) · `a rollback completed event: expected -1 to be greater than 24` (no rollback-completed event) on a loaded runner (the shard took 933 s); the change touches neither install.sh nor this test. The file passed on this host on the same tree (exit 0). First sighting.
+- 2026-12-30 · !1679 605467d16 · pipeline 8990 / test:node:install-update-recover (job 109151, retried as job 109172) · the same line: the update failed as it should, but no rollback-completed event followed. The change touches neither install.sh nor this test. Second sighting.
 
 ## tests/integration/document-upload-stream.test.ts "one upload in a warmed process raises its peak memory by less than the document's base64 size (#1567) > holds under ceil(size / 3) * 4 bytes for a warm upload": the PDF, the progressive 40 Mpx JPEG padded to the size limit, and "holds the unpadded progressive 40 Mpx JPEG's first and warm growth"
 

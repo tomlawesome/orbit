@@ -1,5 +1,5 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
-import { answerTo } from "./support/answers";
+import { answerTo, UNANSWERED } from "./support/answers";
 import { settleArrival } from "./support/arrival";
 import { claimInstanceAsAdministrator } from "./support/bootstrap";
 import { householdRegister, sessionHeaders } from "./support/households";
@@ -236,6 +236,7 @@ async function restoreFixturePassword(browser: Browser, renewed: string | null):
       const saved = await page.request.post("/api/auth/local/login/new-password", {
         headers: { Origin: new URL(page.url()).origin },
         data: { password: interim, passwordAgain: interim },
+        timeout: UNANSWERED,
       });
       expect(saved.status(), "the marked password could not be renewed").toBe(200);
       current = interim;
@@ -244,6 +245,7 @@ async function restoreFixturePassword(browser: Browser, renewed: string | null):
     const restored = await page.request.post("/api/auth/local/password", {
       headers: await sessionHeaders(page),
       data: { password: OUTSIDER().password, currentPassword: current },
+      timeout: UNANSWERED,
     });
     expect(restored.status(), "the fixture password could not be put back").toBe(200);
   } finally {
@@ -336,7 +338,9 @@ test("\"this wasn't me\" turns the sign-in away, and the next sign-in must choos
   /* The refused password is refused again, in the card's own words. */
   await page.fill("#idpassword", OUTSIDER().password);
   await page.fill("#idagain", OUTSIDER().password);
+  const turnedAway = answerTo(page, "POST /api/auth/local/login/new-password", 400);
   await page.locator("#idbtn").click();
+  await turnedAway;
   await expect(renew.locator(".err.shown")).toHaveText("That is the password that was refused. Choose a different one.", { timeout: 30_000 });
 
   /* A new one saves, signs in, and goes home. */
@@ -344,7 +348,9 @@ test("\"this wasn't me\" turns the sign-in away, and the next sign-in must choos
   await page.fill("#idpassword", renewed);
   await page.fill("#idagain", renewed);
   renewedPassword = renewed;
+  const saved = answerTo(page, "POST /api/auth/local/login/new-password");
   await page.locator("#idbtn").click();
+  await saved;
   await settleArrival(page);
   await expect(page).toHaveURL(/\/home$/, { timeout: 30_000 });
   const session = await page.request.get("/api/auth/session", { maxRetries: 2 });
@@ -360,6 +366,7 @@ test("\"this wasn't me\" turns the sign-in away, and the next sign-in must choos
   const restored = await page.request.post("/api/auth/local/password", {
     headers: await sessionHeaders(page),
     data: { password: OUTSIDER().password, currentPassword: renewed },
+    timeout: UNANSWERED,
   });
   expect(restored.status(), "the fixture password could not be put back").toBe(200);
   outsiderAtRisk = false;
