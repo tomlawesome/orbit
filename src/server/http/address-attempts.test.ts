@@ -334,8 +334,7 @@ describe("when every key is banned, or every key has an attempt in progress (#21
     expect(f.attempts.size).toBe(LIMIT);
     expect(f.attempts.begin("banned-1")).toBeNull();
     expect(admitted(f.attempts, "banned-0")).toBe(true);
-    /* 409,600 failures: 5 s on a quiet machine, over 15 s on a busy runner. */
-  }, 60_000);
+  });
 
   it("4096 keys all with an attempt in progress: an attempt from a new key goes ahead, and nothing is stored for it", () => {
     const f = fixture();
