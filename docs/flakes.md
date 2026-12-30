@@ -1480,3 +1480,11 @@ timeout on this one case rather than a global raise.
 ## tests/e2e/v19-document-preview.spec.ts:208 "the preview's pager turns a multi-page document in place, and the reader opens on its page" — mobile-chromium
 
 - 2026-12-30 · dev 1fc3cfea5 · pipeline 8966 / smoke 2/2 (job 108899) · page 2 not shown within 20 s; passed on retry. The test database waited up to 55 s for the runner's disk in this job (#2193); possibly the cause. First sighting.
+
+## src/server/http/address-attempts.test.ts "when every key is banned, or every key has an attempt in progress (#2173) > 4096 banned keys and one more failing key: size stays 4096 and the ban that was ending soonest is gone"
+
+- 2026-12-30 · !1679 53061b11a · pipeline 8992 / test:node:server (job 109240, retried as 109249) · went over its 15 s limit (409,600 calls, 5 s on a quiet machine); passed on retry. The longer limit is commit 1bf7e7b2e and lands with #2195. First sighting.
+
+## tests/integration/local-sign-in.test.ts "local sign-in (ADR-0023 §4) > answers seven wrong passwords alike for a real account and for an address nobody has"
+
+- 2026-12-30 · !1684 74ba99ec2 (docs and one unit test's limit) · pipeline 9005 / test:integration:auth (job 109564, retried as 109571) · `Test timed out in 15000ms`: 15 sign-ins, each a slow password check, on a loaded runner; passed on retry, in a job that took half as long. First sighting.
