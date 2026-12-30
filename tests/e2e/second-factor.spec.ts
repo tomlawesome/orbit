@@ -1,4 +1,5 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
+import { answerTo } from "./support/answers";
 import { settleArrival } from "./support/arrival";
 import { claimInstanceAsAdministrator } from "./support/bootstrap";
 import { householdRegister, sessionHeaders } from "./support/households";
@@ -172,7 +173,11 @@ async function typeThePassword(page: Page): Promise<number> {
   await expect(email).toBeVisible({ timeout: 30_000 });
   await page.fill("#idemail", OUTSIDER().email);
   await page.fill("#idpassword", OUTSIDER().password);
+  /* The sign-in's own answer first (#2193): in CI it has taken longer than
+     the card's 30 s (#2194). */
+  const answered = answerTo(page, "POST /api/auth/local/login");
   await page.locator("#idbtn").click();
+  await answered;
   return mark;
 }
 
