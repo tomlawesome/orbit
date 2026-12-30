@@ -1460,6 +1460,27 @@ timeout on this one case rather than a global raise.
 
 - 2026-12-28 · !1676 ebae283b (no product code) · pipeline 8834 / test:integration:mail-in (job 106325, retried as job 106405) · `Test timed out in 15000ms`; passed in the next pipeline (job 106470). First sighting.
 
-## tests/e2e/second-factor.spec.ts:262 "a password alone signs nobody in: the emailed approval is what opens the door" — desktop-chromium
+## tests/e2e/second-factor.spec.ts:262 "a password alone signs nobody in: the emailed approval is what opens the door" — desktop-chromium (#2193)
 
-- 2026-12-30 · !1679 84bd82678 · pipeline 8957 / smoke 2/2 (job 108769, retried as job 108970, passed) · `.card.waiting` not visible within 30 s: the sign-in's answer had not come, and the button was still disabled. The mail server logged the approval mail's sender about 25 s after the press, so the request was moving, not stuck; the other tests of the same minutes ran two to three times slower than in the retry. What held it is not known. First sighting.
+- 2026-12-30 · !1679 84bd82678 · pipeline 8957 / smoke 2/2 (job 108769, retried as job 108970, passed) · `.card.waiting` not visible within 30 s: the sign-in's answer had not come. First sighting.
+- 2026-12-30 · dev 1fc3cfea5 · pipeline 8966 / smoke 2/2 (job 108899) · the same line. The test database waited up to 55 s for the runner's disk in this job, and every request that saves was slow. Second sighting.
+
+## tests/e2e/v19-create.spec.ts:287 "the card and the lane show the nothing-extracted sentence, and the save attaches the photo" — mobile-chromium
+
+- 2026-12-30 · dev 1fc3cfea5 · pipeline 8966 / smoke 1/2 (job 108898) · the sentence not shown within 20 s; on the retry the item not saved within 30 s. !1679's smoke 1/2, same product code, passed. The runner's disk was very slow (#2193). First sighting.
+
+## tests/e2e/v19-mail-sender-check.spec.ts:125 "a member sends the check email from the settings mail screen, opens the link, and the relay starts listening" — mobile-chromium
+
+- 2026-12-30 · dev 1fc3cfea5 · pipeline 8966 / smoke 2/2 (job 108899) · `send it again` not shown within 5 s; the retry then met the half-done state. !1679's retried smoke 2/2, same product code, passed. The runner's disk was very slow (#2193). First sighting.
+
+## tests/e2e/archive-slot.spec.ts:302 "two uploads from different accounts both arrive at once; a second from the same account is 429" — desktop-chromium
+
+- 2026-12-30 · dev 1fc3cfea5 · pipeline 8966 / smoke 2/2 (job 108899) · no landing within 20 s of signing in; passed on retry. The runner's disk was very slow (#2193). First sighting.
+
+## tests/e2e/v19-arrival.spec.ts:147 "the newcomer's arrival: the climb, the labelled sky, the real count, the question" — desktop-chromium
+
+- 2026-12-30 · dev 1fc3cfea5 · pipeline 8966 / smoke 2/2 (job 108899) · still counting after 5 s; passed on retry. The runner's disk was very slow (#2193). First sighting.
+
+## tests/e2e/v19-document-preview.spec.ts:208 "the preview's pager turns a multi-page document in place, and the reader opens on its page" — mobile-chromium
+
+- 2026-12-30 · dev 1fc3cfea5 · pipeline 8966 / smoke 2/2 (job 108899) · page 2 not shown within 20 s; passed on retry. The runner's disk was very slow (#2193). First sighting.
