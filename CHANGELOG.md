@@ -4,6 +4,39 @@ What changed in each Orbit release, for the people who run and use it.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and Orbit uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.15] - 2026-12-30
+
+Nothing you must do before or after this update. It makes one small database change by itself. There is one new setting, `ORBIT_TRUSTED_PROXIES`, and Orbit works as before if you leave it unset.
+
+### Added
+
+- If you forget your password, press "forgot your password?" on the sign-in page and Orbit emails you a link to choose a new one. It needs outgoing mail to be set up. Administrators cannot reset by email: another administrator sends them a setup link, and the primary administrator uses the recovery link made on the server (#2172).
+- When a reset or recovery link replaces a password, Orbit emails the account to say so (#2172).
+- Orbit can limit wrong passwords by the visitor's address. After 5 within 5 minutes that address has to wait, and 100 within a day block it for a day. It is off until you name your reverse proxy in `ORBIT_TRUSTED_PROXIES`; private addresses, such as those on your home network, are never limited (#2173).
+- An unfinished update that can be neither carried on nor undone now has a way out: `ORBIT_UPDATE_FORWARD=yes ./update.sh` installs the current release fresh over it and keeps your data. The update and Repair both name the command when it applies (#2028).
+
+### Changed
+
+- Only a household's owners and administrators can download its archive (#2151).
+- Invitation mail is spaced out: one a minute and five an hour from one system to the same address (#2151).
+- A disabled account can no longer be sent a setup link; enable it first (#2151).
+- Ollama is updated to 0.40.26 (was 0.40.25), and Orbit's own image is built on a newer base image (#2161).
+
+### Fixed
+
+- Repair and the update no longer send you back and forth over an unfinished update. When it no longer matches its record, Repair can set it aside without deleting anything (#2021).
+- An update that was undone, but whose previous version does not start, now says so and points to Repair instead of repeating the same undo (#2050).
+- An update or Repair that is stopped while it puts files back or tidies up no longer leaves a folder that both refuse (#1990, #2023).
+- Repair starts the version named in Orbit's own settings, even if your shell has `ORBIT_IMAGE` set to another one (#2106).
+- Settings offers to link your account at the current sign-in provider when you are linked only at an earlier one (#2151).
+- The maintenance page shows the expected end for a planned window that has not opened yet (#2151).
+- If Orbit cannot load a part it needs at start-up, the log now says which. If `ORIGIN` and `APP_URL` differ, which breaks invitation and approval links, Orbit warns at start-up (#2151).
+- The inbox no longer says it is listening when the mailbox is off, and the archive card no longer shows one file's preview against another file (#1990).
+
+### Security
+
+- This update includes security fixes for sign-in, so please install it soon.
+
 ## [0.3.14] - 2026-12-27
 
 Nothing to do before or after this update: there is no new setting, no database change, no Compose change and no change of ports.
